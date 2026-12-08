@@ -9,19 +9,22 @@ from __future__ import annotations
 import json
 import os
 import signal
+import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts import ContractRefusal
-from benchhand_contracts.models.jobs.job_schema import JobHandle, JobRecord, JobStatus
+from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
 from benchhand_core.jobs import JobError, JobNotSucceeded, JobService, JobSpec, UnknownJob
+from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.errors import JobResultTooLarge
+from benchhand_core.jobs.journal import RowRefused, RowRule
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from conftest import Pids
-from job_support import FAMILY, LEAVER, LINGERER, python, running, wait_until
+from job_support import FAMILY, LEAVER, LINGERER, python, rows, running, unkeyed, wait_until
 
 STARTUP_SECONDS = 120.0
 
@@ -35,21 +38,19 @@ def finished(service: JobService, job_id: str) -> JobHandle:
 
 def test_start_records_a_running_job_in_its_own_group(service: JobService, project: Path, pids: Pids) -> None:
     marker = project / "pids"
-    handle = service.start(JobSpec("kernel/build", python(FAMILY, str(marker))))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(FAMILY, str(marker)))))
     child, _ = pids.family(marker)
     assert (handle.status, handle.kind) == (JobStatus.running, "kernel/build")
-    path = project / ".benchhand" / "runs" / f"{handle.job_id}.json"
-    record = json.loads(path.read_text())
-    supervisor = record["process"]["pid"]
-    assert record["owner"]["pid"] == os.getpid()
+    row = rows(project)[handle.job_id]
+    supervisor = row["process"]["pid"]
+    assert row["owner"]["pid"] == os.getpid()
     assert os.getsid(child) == supervisor  # under the supervisor...
     assert os.getpgid(child) not in (supervisor, os.getpgrp())  # ...in a process group of its own
-    assert (path.parent / ".gitignore").read_text() == "*\n"
 
 
 def test_a_job_that_exits_zero_succeeds_with_its_result(service: JobService, project: Path) -> None:
     code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"ok\": true}')"
-    handle = service.start(JobSpec("kernel/build", python(code)))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code))))
     done = finished(service, handle.job_id)
     assert (done.status, done.exit_code, done.error) == (JobStatus.succeeded, 0, None)
     assert done.finished_at is not None
@@ -62,24 +63,24 @@ def test_a_result_path_can_be_chosen(service: JobService, project: Path) -> None
     target = project / "out" / "answer.txt"
     target.parent.mkdir()
     code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('42')"
-    handle = service.start(JobSpec("kernel/build", python(code), result_path=target))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code), result_path=target)))
     finished(service, handle.job_id)
     assert service.result(handle.job_id) == target.resolve()
 
 
 def test_success_without_a_result_file_has_no_result_path(service: JobService) -> None:
-    handle = service.start(JobSpec("kernel/build", python("pass")))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
     assert finished(service, handle.job_id).result_path is None
     with pytest.raises(JobNotSucceeded):
         service.result(handle.job_id)
 
 
 def test_a_job_that_exits_nonzero_or_dies_of_a_signal_fails(service: JobService) -> None:
-    failing = service.start(JobSpec("kernel/build", python("import sys; sys.exit(3)")))
+    failing = service.start(unkeyed(JobSpec("kernel/build", python("import sys; sys.exit(3)"))))
     done = finished(service, failing.job_id)
     assert (done.status, done.exit_code, done.error) == (JobStatus.failed, 3, "the job exited with status 3")
     killed = service.start(
-        JobSpec("kernel/build", python("import os, signal; os.kill(os.getpid(), signal.SIGUSR1)"))
+        unkeyed(JobSpec("kernel/build", python("import os, signal; os.kill(os.getpid(), signal.SIGUSR1)")))
     )
     done = finished(service, killed.job_id)
     assert (done.status, done.exit_code) == (JobStatus.failed, -signal.SIGUSR1)
@@ -89,14 +90,14 @@ def test_a_job_that_exits_nonzero_or_dies_of_a_signal_fails(service: JobService)
 
 def test_output_goes_to_the_log_not_to_the_service(service: JobService) -> None:
     handle = service.start(
-        JobSpec("kernel/build", python("import sys; print('out'); print('err', file=sys.stderr)"))
+        unkeyed(JobSpec("kernel/build", python("import sys; print('out'); print('err', file=sys.stderr)")))
     )
     done = finished(service, handle.job_id)
     assert sorted(Path(done.log_path).read_text().split()) == ["err", "out"]
 
 
 def test_progress_is_recorded_while_running_and_dropped_after(service: JobService, project: Path) -> None:
-    handle = service.start(JobSpec("kernel/build", python("import time; time.sleep(600)")))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
     job_id = handle.job_id
     assert (handle.progress.fraction, handle.progress.message) == (None, None)
     service.report_progress(job_id, fraction=0.25, message="building")
@@ -115,7 +116,7 @@ def test_progress_is_recorded_while_running_and_dropped_after(service: JobServic
 
 def test_cancel_kills_a_family_that_ignores_sigterm(service: JobService, project: Path, pids: Pids) -> None:
     marker = project / "pids"
-    handle = service.start(JobSpec("collision/sweep", python(FAMILY, str(marker))))
+    handle = service.start(unkeyed(JobSpec("collision/sweep", python(FAMILY, str(marker)))))
     child, grandchild = pids.family(marker)
     cancelled = service.cancel(handle.job_id)
     assert (cancelled.status, cancelled.exit_code) == (JobStatus.cancelled, -signal.SIGKILL)
@@ -125,7 +126,7 @@ def test_cancel_kills_a_family_that_ignores_sigterm(service: JobService, project
 
 
 def test_cancel_of_a_job_that_ended_keeps_its_status(service: JobService) -> None:
-    handle = service.start(JobSpec("kernel/build", python("pass")))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
     done = finished(service, handle.job_id)
     assert service.cancel(handle.job_id) == done
     assert done.status == JobStatus.succeeded
@@ -135,7 +136,7 @@ def test_a_process_left_behind_by_a_finished_job_is_killed(
     service: JobService, project: Path, pids: Pids
 ) -> None:
     marker = project / "grandchild"
-    handle = service.start(JobSpec("kernel/build", python(LEAVER, str(marker))))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(LEAVER, str(marker)))))
     assert finished(service, handle.job_id).status == JobStatus.succeeded
     grandchild = int(marker.read_text())
     pids.known.append(grandchild)
@@ -146,14 +147,14 @@ def test_a_group_that_outlives_its_command_is_killed_on_cancel(
     service: JobService, project: Path, pids: Pids
 ) -> None:
     marker = project / "pids"
-    handle = service.start(JobSpec("kernel/build", python(LINGERER, str(marker))))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(LINGERER, str(marker)))))
     child, grandchild = pids.family(marker)
     service.cancel(handle.job_id)
     pids.assert_gone(child, grandchild)
 
 
 def test_reap_finishes_ended_jobs_without_being_asked_about_them(service: JobService) -> None:
-    handle = service.start(JobSpec("kernel/build", python("pass")))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
     reaped: list[JobHandle] = []
     assert wait_until(lambda: reaped.extend(service.reap()) or reaped, STARTUP_SECONDS)
     assert [(h.job_id, h.status) for h in reaped] == [(handle.job_id, JobStatus.succeeded)]
@@ -162,42 +163,43 @@ def test_reap_finishes_ended_jobs_without_being_asked_about_them(service: JobSer
 def test_closing_the_service_cancels_running_jobs(project: Path, pids: Pids) -> None:
     marker = project / "pids"
     with JobService(project, grace_seconds=0.2) as service:
-        handle = service.start(JobSpec("kernel/build", python(FAMILY, str(marker))))
+        handle = service.start(unkeyed(JobSpec("kernel/build", python(FAMILY, str(marker)))))
         child, grandchild = pids.family(marker)
     pids.assert_gone(child, grandchild)
     assert JobService(project).status(handle.job_id).status == JobStatus.cancelled
 
 
-def test_closing_stops_every_job_even_when_one_record_is_lost(project: Path, pids: Pids) -> None:
+def test_closing_stops_every_job_even_when_one_row_is_lost(project: Path, pids: Pids) -> None:
     service = JobService(project, grace_seconds=0.2)
     markers = [project / "first", project / "second"]
-    handles = [service.start(JobSpec("kernel/build", python(FAMILY, str(m)))) for m in markers]
+    handles = [service.start(unkeyed(JobSpec("kernel/build", python(FAMILY, str(m))))) for m in markers]
     family = [pids.family(marker) for marker in markers]
-    record = project / ".benchhand" / "runs" / f"{handles[0].job_id}.json"
-    saved = record.read_text()
-    record.unlink()
+    database = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    with database:
+        database.execute("DELETE FROM jobs WHERE job_id = ?", (handles[0].job_id,))
+    database.close()
     with pytest.raises(ExceptionGroup) as raised:
         service.close()
-    assert [type(error) for error in raised.value.exceptions] == [UnknownJob]
-    pids.assert_gone(*family[0], *family[1])  # the lost record spared neither job
-    record.write_text(saved)
-    service.close()  # the kept outcome is written now
-    assert [service.status(h.job_id).status for h in handles] == [JobStatus.cancelled] * 2
+    [refused] = raised.value.exceptions
+    assert isinstance(refused, RowRefused) and refused.rule is RowRule.no_row
+    pids.assert_gone(*family[0], *family[1])  # the lost row spared neither job
+    assert [service.status(h.job_id).status for h in handles] == [JobStatus.cancelled] * 2  # kept in memory
+    assert rows(project)[handles[1].job_id]["status"] == "cancelled"
 
 
 def test_list_jobs_and_unknown_ids(service: JobService) -> None:
-    first = service.start(JobSpec("kernel/build", python("pass")))
-    second = service.start(JobSpec("kernel/build", python("pass")))
+    first = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
+    second = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
     assert {h.job_id for h in service.list_jobs()} == {first.job_id, second.job_id}
     with pytest.raises(UnknownJob):
         service.status("nonexistent")
 
 
-def test_concurrent_starts_get_distinct_records(service: JobService, project: Path) -> None:
+def test_concurrent_starts_get_distinct_rows(service: JobService, project: Path) -> None:
     handles: list[JobHandle] = []
 
     def start() -> None:
-        handles.append(service.start(JobSpec("kernel/build", python("pass"))))
+        handles.append(service.start(unkeyed(JobSpec("kernel/build", python("pass")))))
 
     threads = [threading.Thread(target=start) for _ in range(6)]
     for thread in threads:
@@ -205,32 +207,36 @@ def test_concurrent_starts_get_distinct_records(service: JobService, project: Pa
     for thread in threads:
         thread.join()
     assert len({h.job_id for h in handles}) == 6
-    assert len(list((project / ".benchhand" / "runs").glob("*.json"))) == 6
+    assert set(rows(project)) == {h.job_id for h in handles}
 
 
-def test_a_program_that_cannot_start_leaves_no_record(service: JobService, project: Path) -> None:
+def test_a_program_that_cannot_start_ends_its_row_failed(service: JobService, project: Path) -> None:
+    """FR-050: the row is committed before the spawn, so a spawn that fails marks it failed with
+    jobs.launch_failed, and nothing runs."""
     with pytest.raises(FileNotFoundError):
-        service.start(JobSpec("kernel/build", ["benchhand-no-such-program"]))
-    assert list((project / ".benchhand" / "runs").glob("*.json")) == []
-    assert list((project / ".benchhand" / "runs").glob("*.log")) == []
+        service.start(unkeyed(JobSpec("kernel/build", ["benchhand-no-such-program"])))
+    [row] = rows(project).values()
+    assert (row["status"], row["process"], row["error"]) == ("failed", None, service_module.LAUNCH_FAILED)
+    assert row["finishedAt"] is not None
+    assert [h.status for h in service.list_jobs()] == [JobStatus.failed]
 
 
 def _refused_start(
     root: Path, monkeypatch: pytest.MonkeyPatch, result_path: Path | None = None
 ) -> ContractRefusal:
     """Start a job in a service of `root` and return the refusal, checking that no worker was spawned and
-    nothing was recorded."""
+    no row was committed."""
     spawned: list[object] = []
     monkeypatch.setattr(service_module, "SupervisedProcess", lambda *args, **kwargs: spawned.append(args))
     root.mkdir(parents=True)
     with JobService(root, grace_seconds=0.5) as jobs:
         with pytest.raises(ContractRefusal) as refused:
-            jobs.start(JobSpec("kernel/build", python("pass"), result_path=result_path))
+            jobs.start(unkeyed(JobSpec("kernel/build", python("pass"), result_path=result_path)))
         assert jobs.list_jobs() == []
-        assert jobs._live == {}
+        journaled = jobs.start_report.journal_available
     assert spawned == []
-    runs = root / ".benchhand" / "runs"
-    assert [*runs.glob("*.json"), *runs.glob("*.log")] == []
+    assert not journaled or rows(root) == {}
+    assert not (root / ".benchhand" / "logs" / "jobs").exists()
     return refused.value
 
 
@@ -255,28 +261,28 @@ def test_a_result_path_the_handle_refuses_starts_nothing(
 
 def test_a_job_needs_a_valid_kind_and_a_command(service: JobService, project: Path) -> None:
     with pytest.raises(ValueError, match="kind"):
-        service.start(JobSpec("Render", python("pass")))
+        service.start(unkeyed(JobSpec("Render", python("pass"))))
     with pytest.raises(ValueError):
-        service.start(JobSpec("kernel/build", []))
-    assert list((project / ".benchhand" / "runs").glob("*.json")) == []
+        service.start(unkeyed(JobSpec("kernel/build", [])))
+    assert rows(project) == {}
 
 
 def test_a_job_it_does_not_own_cannot_be_cancelled_while_its_owner_runs(
     service: JobService, project: Path
 ) -> None:
-    handle = service.start(JobSpec("kernel/build", python("import time; time.sleep(600)")))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
     other = JobService(project)
     with pytest.raises(JobError, match="owned by process"):
         other.cancel(handle.job_id)
-    assert other.recovery.removed == ()
+    assert other.status(handle.job_id).status is JobStatus.running
 
 
 def test_progress_after_the_command_exited_is_dropped_even_if_nobody_reaped_it(
     service: JobService, project: Path
 ) -> None:
-    handle = service.start(JobSpec("kernel/build", python("pass")))
-    supervisor = json.loads((project / ".benchhand" / "runs" / f"{handle.job_id}.json").read_text())
-    assert wait_until(lambda: not running(supervisor["process"]["pid"]), STARTUP_SECONDS)
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
+    supervisor = rows(project)[handle.job_id]["process"]["pid"]
+    assert wait_until(lambda: not running(supervisor), STARTUP_SECONDS)
     after = service.report_progress(handle.job_id, fraction=0.9)
     assert (after.status, after.progress.fraction) == (JobStatus.succeeded, None)
 
@@ -284,28 +290,29 @@ def test_progress_after_the_command_exited_is_dropped_even_if_nobody_reaped_it(
 def test_a_failed_final_write_is_retried_with_the_same_outcome(
     service: JobService, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    handle = service.start(JobSpec("kernel/build", python("import time; time.sleep(600)")))
-    write = service._store.write
+    """FR-008: a final write that fails keeps the outcome in memory, answers it, and writes it at the next call."""
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
+    write = journal_module._write
     broken = [True]
 
-    def flaky(record: JobRecord) -> None:
-        if broken[0] and record.status is JobStatus.cancelled:
-            raise OSError("disk full")
-        write(record)
+    def flaky(connection: sqlite3.Connection, columns: Any) -> None:
+        if broken[0] and columns.status == "cancelled":
+            raise sqlite3.OperationalError("disk I/O error")
+        write(connection, columns)
 
-    monkeypatch.setattr(service._store, "write", flaky)
-    with pytest.raises(OSError, match="disk full"):
-        service.cancel(handle.job_id)
-    with pytest.raises(OSError, match="disk full"):
-        service.status(handle.job_id)  # the outcome is kept, and written again on every ask
+    monkeypatch.setattr(journal_module, "_write", flaky)
+    assert service.cancel(handle.job_id).status is JobStatus.cancelled  # the real outcome, not an error
+    assert service.status(handle.job_id).status is JobStatus.cancelled  # asked again: still from memory
+    assert rows(project)[handle.job_id]["status"] == "running"  # the journal still waits for it
     broken[0] = False
-    assert service.status(handle.job_id).status == JobStatus.cancelled  # not failed by the signal
+    assert service.status(handle.job_id).status is JobStatus.cancelled  # not failed by the signal
+    assert rows(project)[handle.job_id]["status"] == "cancelled"  # written at this call
 
 
 def test_a_directory_is_no_result(service: JobService, project: Path) -> None:
     target = project / "out"
     target.mkdir()
-    handle = service.start(JobSpec("kernel/build", python("pass"), result_path=target))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"), result_path=target)))
     assert finished(service, handle.job_id).result_path is None
     with pytest.raises(JobNotSucceeded):
         service.result(handle.job_id)
@@ -316,8 +323,8 @@ def test_a_result_over_the_fixed_cap_is_refused_before_it_is_read(service: JobSe
     of exactly the cap is returned."""
     assert RESULT_MAX_BYTES == 8 * 1024 * 1024
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
-    at_cap = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES))))
-    over = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
+    at_cap = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES)))))
+    over = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1)))))
 
     assert finished(service, at_cap.job_id).status is JobStatus.succeeded
     assert service.result(at_cap.job_id).stat().st_size == RESULT_MAX_BYTES
@@ -329,7 +336,7 @@ def test_a_result_over_the_fixed_cap_is_refused_before_it_is_read(service: JobSe
 
 def test_the_result_read_returns_a_result_of_exactly_the_cap(service: JobService) -> None:
     code = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').write(b'x' * {RESULT_MAX_BYTES})"
-    handle = service.start(JobSpec("kernel/build", python(code)))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code))))
     assert finished(service, handle.job_id).status is JobStatus.succeeded
     assert service.read_result(handle.job_id) == b"x" * RESULT_MAX_BYTES
 
@@ -338,7 +345,7 @@ def test_an_oversized_result_is_refused_before_its_content_is_read(
     service: JobService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
-    handle = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1)))))
     assert finished(service, handle.job_id).status is JobStatus.succeeded
     reads: list[int] = []
     real_open = open
@@ -360,7 +367,7 @@ def test_the_result_read_is_bounded_even_when_the_file_grew_after_the_size_check
     service: JobService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
-    handle = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1)))))
     assert finished(service, handle.job_id).status is JobStatus.succeeded
     real_fstat = os.fstat
 
@@ -380,7 +387,7 @@ def test_a_result_replaced_by_a_fifo_is_refused_without_blocking(
     """PR #228 review r2: the read opens non-blocking and refuses a path that isn't a regular file (FR-051), so a
     FIFO with no writer, swapped in after the handle saw a regular file, doesn't hang it."""
     code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}')"
-    handle = service.start(JobSpec("kernel/build", python(code)))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code))))
     done = finished(service, handle.job_id)
     assert done.status is JobStatus.succeeded
     delivered = service._delivered_result
@@ -402,7 +409,7 @@ def test_a_result_replaced_by_a_directory_is_refused_and_its_descriptor_closed(
     """PR #228 r2 delta check: a directory swapped in after the handle check is refused as not a regular file, and
     the descriptor the read opened is closed."""
     code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}')"
-    handle = service.start(JobSpec("kernel/build", python(code)))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code))))
     assert finished(service, handle.job_id).status is JobStatus.succeeded
     delivered = service._delivered_result
 
@@ -446,7 +453,7 @@ def test_a_log_over_the_bound_keeps_its_leading_text_then_one_truncation_line(pr
     bound = 1000
     code = "import sys; sys.stdout.write('line of worker output\\n' * 500)"
     with JobService(project, grace_seconds=0.5, log_max_bytes=bound) as service:
-        done = finished(service, service.start(JobSpec("kernel/build", python(code))).job_id)
+        done = finished(service, service.start(unkeyed(JobSpec("kernel/build", python(code)))).job_id)
     log = Path(done.log_path).read_bytes()
     notice = f"benchhand: log truncated at {bound} bytes\n".encode()
     expected_head = (b"line of worker output\n" * 500)[:bound]
@@ -469,7 +476,7 @@ def test_a_log_is_bounded_while_the_job_still_runs(project: Path) -> None:
     notice = f"benchhand: log truncated at {bound} bytes\n".encode()
     expected = (b"line of worker output\n" * 500)[:bound] + b"\n" + notice
     with JobService(project, grace_seconds=0.5, log_max_bytes=bound) as service:
-        handle = service.start(JobSpec("kernel/build", python(code)))
+        handle = service.start(unkeyed(JobSpec("kernel/build", python(code))))
         log = Path(handle.log_path)
         assert wait_until(marker.exists, 120)  # the worker has written everything and is still alive
         assert wait_until(lambda: log.read_bytes().endswith(notice), 60)
@@ -482,7 +489,7 @@ def test_a_log_is_bounded_while_the_job_still_runs(project: Path) -> None:
 def test_a_job_that_writes_past_the_bound_still_succeeds(project: Path) -> None:
     code = "import sys; sys.stdout.write('a' * (300 * 1024)); sys.stderr.write('b' * (300 * 1024))"
     with JobService(project, grace_seconds=0.5, log_max_bytes=100) as service:
-        done = finished(service, service.start(JobSpec("kernel/build", python(code))).job_id)
+        done = finished(service, service.start(unkeyed(JobSpec("kernel/build", python(code)))).job_id)
     assert done.status is JobStatus.succeeded
     assert done.exit_code == 0
     assert len(Path(done.log_path).read_bytes()) <= 100 + 1 + len(b"benchhand: log truncated at 100 bytes\n")
@@ -498,14 +505,16 @@ def test_a_log_bound_below_the_contract_minimum_is_refused_before_any_io(project
 
 def test_a_log_within_the_bound_is_left_as_written(project: Path) -> None:
     with JobService(project, grace_seconds=0.5, log_max_bytes=1000) as service:
-        done = finished(service, service.start(JobSpec("kernel/build", python("print('x' * 999)"))).job_id)
+        done = finished(
+            service, service.start(unkeyed(JobSpec("kernel/build", python("print('x' * 999)")))).job_id
+        )
     assert Path(done.log_path).read_text() == "x" * 999 + "\n"  # exactly 1000 bytes: not over
 
 
 def test_the_default_log_bound_is_the_contracts_16_mib(project: Path) -> None:
     code = "import sys; sys.stdout.write('a' * (16 * 1024 * 1024 + 5))"
     with JobService(project, grace_seconds=0.5) as service:
-        done = finished(service, service.start(JobSpec("kernel/build", python(code))).job_id)
+        done = finished(service, service.start(unkeyed(JobSpec("kernel/build", python(code)))).job_id)
     log = Path(done.log_path).read_bytes()
     assert log.startswith(b"a" * 16 * 1024 * 1024 + b"\nbenchhand: log truncated at 16777216 bytes\n")
     assert len(log) == 16 * 1024 * 1024 + 1 + len(b"benchhand: log truncated at 16777216 bytes\n")
@@ -513,14 +522,14 @@ def test_the_default_log_bound_is_the_contracts_16_mib(project: Path) -> None:
 
 def test_a_log_keeps_a_credential_shaped_string_byte_for_byte(service: JobService) -> None:
     code = f"import sys; sys.stdout.write({CREDENTIAL_SHAPED!r} + '\\n')"
-    done = finished(service, service.start(JobSpec("kernel/build", python(code))).job_id)
+    done = finished(service, service.start(unkeyed(JobSpec("kernel/build", python(code)))).job_id)
     assert Path(done.log_path).read_text() == CREDENTIAL_SHAPED + "\n"
 
 
 def test_a_result_keeps_a_credential_shaped_string_byte_for_byte(service: JobService) -> None:
     body = '{"note": "Bearer abc.def.ghi", "api_key": "sk-live-0123456789abcdef"}'  # gitleaks:allow (a seeded fake credential)
     code = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write({body!r})"
-    job_id = service.start(JobSpec("kernel/build", python(code))).job_id
+    job_id = service.start(unkeyed(JobSpec("kernel/build", python(code)))).job_id
     finished(service, job_id)
     assert service.read_result(job_id) == body.encode()
     mode = service.result(job_id).stat().st_mode & 0o777

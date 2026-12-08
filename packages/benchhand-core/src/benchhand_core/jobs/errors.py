@@ -12,7 +12,7 @@ class JobError(RuntimeError):
 
 
 class UnknownJob(JobError):
-    """No record of that job id."""
+    """No job of that id in this session or the journal."""
 
 
 class JobNotSucceeded(JobError):
@@ -20,7 +20,7 @@ class JobNotSucceeded(JobError):
 
 
 class RecordError(JobError):
-    """A run record is unreadable or does not match the job contract."""
+    """A job's journal row fails a read rule of the job contract."""
 
 
 class JobResultTooLarge(JobError):

@@ -645,6 +645,15 @@ class JobJournal:
             self._connection.close()
             self._connection = None
 
+    def flush(self) -> bool:
+        """Write the queued writes, first in first out, as every other call does first (FR-008). False when
+        contention or a failed write stopped it, with the rest still queued; True once the queue is empty, which
+        turning the journal off also makes it."""
+        try:
+            return self._flush()
+        except JournalUnavailable:
+            return True
+
     def read(self, job_id: str) -> JobJournalEntry | UnverifiableEntry | None:
         """The entry of `job_id`, the rule its row fails, or None when it has no row. A job with a queued write
         answers its latest queued entry, the outcome the service holds (FR-008)."""

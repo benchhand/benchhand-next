@@ -2,21 +2,27 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The job service: long jobs as private process groups, with run records, progress and cancellation.
+"""The job service: long jobs as private process groups, with live state in memory and one journal row each.
 
-A job is a command started under a supervisor (supervisor.py) that runs it in a process group of
-its own and kills the whole group when the command ends or the service process does. Each job has a
-run record under <project>/.benchhand/runs/ (store.py). Records and handles are the JobRecord and
-JobHandle models generated from contracts/jobs/job.schema.json.
+A job is a command started under a supervisor (supervisor.py) that runs it in a process group of its own and kills
+the whole group when the command ends or the service process does. Each job of the session is held in memory, and
+every answer about it comes from there (spec 004 FR-001). Its journal row in the `jobs` table of
+`.benchhand/state.sqlite` (journal.py) is committed as `queued` before the worker is spawned, then written `running`
+and then final (FR-003 to FR-005, FR-050). A journal that is off or busy at a start leaves that job in memory only
+(FR-007). A write the journal can't take waits for the next call, and the answer keeps the real outcome (FR-008).
+Rows and handles are the JobJournalEntry and JobHandle models generated from contracts/jobs/job.schema.json.
 
-The service has no threads. `status`, `list_jobs`, `cancel`, `report_progress` and `reap` notice
-jobs that ended, reap the supervisor and write the final status. The host calls `reap`
-periodically so ended jobs do not wait for the next question about them.
+A job's log and, by default, the output file its worker writes are under `.benchhand/logs/jobs/` (FR-006, research
+R9). Nothing is written under `.benchhand/runs/`, the old per-job folder: when it exists, the start report names it
+with the action to delete it, and it is never read or deleted (FR-002, research R17).
 
-This service signals only the supervisors it started and still holds unreaped; no process id read
-from a record is ever signalled, since the id may have been reused. On construction the service
-cleans up: it removes the records of jobs whose processes are gone, leaves the records of jobs
-whose owner still runs, and reports what it cannot judge without touching it.
+The service has no threads. `status`, `list_jobs`, `cancel`, `report_progress` and `reap` notice jobs that ended,
+reap the supervisor and write the final status. The host calls `reap` periodically so ended jobs do not wait for the
+next question about them.
+
+This service signals only the supervisors it started and still holds unreaped; no process id read from a row is
+ever signalled, since the id may have been reused. A job another service started is answered from its row, and it
+is cancelled only once its owner and its supervisor are both gone.
 """
 
 from __future__ import annotations
@@ -36,30 +42,46 @@ from typing import Any
 from benchhand_contracts import ContractRefusal, ContractViolation, violations
 from benchhand_contracts.models.jobs.job_schema import (
     JobHandle,
+    JobJournalEntry,
     JobProgress,
-    JobRecord,
     JobStatus,
     ProcessIdentity,
+    ReRunCall,
 )
+from pydantic import JsonValue
 
-from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobResultTooLarge, RecordError
+from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobResultTooLarge, RecordError, UnknownJob
 from benchhand_core.jobs.identity import Unsupported, process_identity, process_runs, require_posix
+from benchhand_core.jobs.journal import (
+    JobJournal,
+    JournalBusy,
+    JournalOffReason,
+    JournalUnavailable,
+    LocalStateDatabase,
+    UnverifiableEntry,
+)
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, BoundedLog, SupervisedProcess
-from benchhand_core.jobs.store import RecordStore
+from benchhand_core.middleware.digest import arguments_digest
+from benchhand_core.storage.layout import ProjectLayout
 
-TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled})
+TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
 JOB_ID_LENGTH = 12
 JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
 JOB_HANDLE_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobHandle"
 JOB_FILE_PATH_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobFilePath"
+IDEMPOTENCY_KEY_FIELD = "idempotency_key"  # the jobs.start descriptor's key field (contracts/jobs/tools.tsp)
+LAUNCH_FAILED = "jobs.launch_failed: the job's program could not be started"  # FR-050
+LEGACY_RUN_FOLDER_ACTION = (
+    "delete .benchhand/runs/ by hand once no server runs for the project; nothing reads it"
+)
 
 
 @dataclass(frozen=True)
 class JobSpec:
     """What to run. `env` is added to the service's environment. The job writes its result to
-    `result_path`, which defaults to <runs>/<jobId>.result, and finds it in BENCHHAND_JOB_RESULT
-    (its id is in BENCHHAND_JOB_ID)."""
+    `result_path`, which defaults to .benchhand/logs/jobs/<jobId>.output.json, and finds it in
+    BENCHHAND_JOB_RESULT (its id is in BENCHHAND_JOB_ID)."""
 
     kind: str
     argv: Sequence[str]
@@ -69,29 +91,51 @@ class JobSpec:
 
 
 @dataclass(frozen=True)
-class UnverifiableRecord:
+class JobStart:
+    """One start (data-model.md): the tool whose call starts the job, that call's arguments with the idempotency key
+    included, what to run, and the call to name when the kept result is gone, None for a re-run of the original call
+    under a fresh key (FR-032). The key is the arguments' `idempotency_key`, and the row's `inputsDigest` is the
+    arguments digest without it, as spec 011's audit computes it (FR-020, middleware.digest)."""
+
+    tool: str
+    arguments: Mapping[str, JsonValue]
+    spec: JobSpec
+    recovery_action: ReRunCall | None = None
+
+
+@dataclass(frozen=True)
+class LegacyRunFolder:
+    """A `.benchhand/runs/` left by an earlier version, and what to do with it (research R17)."""
+
     path: Path
-    reason: str
+    action: str = LEGACY_RUN_FOLDER_ACTION
 
 
 @dataclass(frozen=True)
-class Recovery:
-    """What the cleanup at construction found. `removed`: ids of records whose processes are gone.
-    `orphaned`: ids of jobs whose owner ended but whose supervisor still runs; it ends the job
-    itself, and nothing here signals it. `unverifiable`: records that cannot be judged."""
+class StartReport:
+    """What the service found when it started (FR-007, research R17). `journal_off_reason` is None while the
+    journal is available. `pruned`: the job ids whose finished rows the journal pruned. `legacy_run_folder`: a
+    leftover `.benchhand/runs/`, named once, never read or deleted."""
 
-    removed: tuple[str, ...] = ()
-    orphaned: tuple[str, ...] = ()
-    unverifiable: tuple[UnverifiableRecord, ...] = ()
+    journal_off_reason: JournalOffReason | None
+    pruned: tuple[str, ...] = ()
+    legacy_run_folder: LegacyRunFolder | None = None
+
+    @property
+    def journal_available(self) -> bool:
+        return self.journal_off_reason is None
 
 
-@dataclass(frozen=True)
-class _Outcome:
-    """How a job ended, kept until its final record is written."""
+@dataclass
+class _Job:
+    """One job of this session. `entry` is its state, which every answer comes from; it is journaled when
+    `journaled`. `output` is the file its worker writes its result to. `process` is the supervisor until reaped."""
 
-    status: JobStatus
-    exit_code: int | None
-    error: str | None
+    entry: JobJournalEntry
+    output: Path
+    journaled: bool
+    progress: JobProgress = field(default_factory=lambda: JobProgress(fraction=None, message=None))
+    process: SupervisedProcess | None = None
 
 
 def _now() -> str:
@@ -120,28 +164,48 @@ def _rule(violation: ContractViolation) -> str:
     return violation.schema_path.rsplit("/", 1)[-1] if violation.schema_path else violation.message
 
 
-def handle_of(record: JobRecord) -> JobHandle:
-    """The handle of a run record. `result_path` is set once the job succeeded and wrote its result."""
-    result = Path(record.result_path)
-    delivered = record.status is JobStatus.succeeded and result.is_file()
+def _handle(
+    entry: JobJournalEntry, progress: JobProgress | None = None, output: Path | None = None
+) -> JobHandle:
+    """The handle of a job. `result_path` is set once the job succeeded and wrote its result to `output`; a row of
+    another service holds no output path until the result finaliser (B5), so its handle has none."""
+    delivered = output is not None and entry.status is JobStatus.succeeded and output.is_file()
     return JobHandle(
-        job_id=record.job_id,
-        kind=record.kind,
-        status=record.status,
-        progress=record.progress.model_copy(),
-        result_path=str(result) if delivered else None,
-        log_path=record.log_path,
-        exit_code=record.exit_code,
-        error=record.error,
-        created_at=record.created_at,
-        started_at=record.started_at,
-        finished_at=record.finished_at,
+        job_id=entry.job_id,
+        kind=entry.kind,
+        idempotency_key=entry.idempotency_key,
+        inputs_digest=entry.inputs_digest,
+        status=entry.status,
+        progress=(progress or JobProgress(fraction=None, message=None)).model_copy(),
+        result_path=str(output) if delivered else None,
+        log_path=entry.log_path,
+        exit_code=entry.exit_code,
+        error=entry.error,
+        created_at=entry.created_at,
+        started_at=entry.started_at,
+        finished_at=entry.finished_at,
     )
 
 
-def _revised(record: JobRecord, **changes: Any) -> JobRecord:
-    """A validated copy of `record` with `changes`."""
-    return JobRecord.model_validate(record.model_dump() | changes)
+def _handle_of(job: _Job) -> JobHandle:
+    return _handle(job.entry, job.progress, job.output)
+
+
+def _revised(entry: JobJournalEntry, **changes: Any) -> JobJournalEntry:
+    """A validated copy of `entry` with `changes`."""
+    return JobJournalEntry.model_validate(entry.model_dump() | changes)
+
+
+def _ended(entry: JobJournalEntry, code: int | None, *, cancelled: bool) -> JobJournalEntry:
+    """`entry` with its final status. `code` is None only for a job whose process is gone and whose status nobody
+    saw."""
+    if cancelled or code is None:
+        status, error = JobStatus.cancelled, "the job was cancelled"
+    elif code == 0:
+        status, error = JobStatus.succeeded, None
+    else:
+        status, error = JobStatus.failed, _describe_exit(code)
+    return _revised(entry, status=status, exit_code=code, error=error, finished_at=_now())
 
 
 def _describe_exit(code: int) -> str:
@@ -165,122 +229,174 @@ class JobService:
         self.project_root = Path(project_root).resolve()
         self.grace_seconds = grace_seconds
         self._log_max_bytes = log_max_bytes
-        self._store = RecordStore(self.project_root)
-        self._live: dict[str, SupervisedProcess] = {}
-        self._pending: dict[str, _Outcome] = {}  # ended jobs whose final record is not yet written
+        self._layout = ProjectLayout(self.project_root)
+        self._jobs: dict[str, _Job] = {}
+        self._unwritten: dict[
+            str, JobJournalEntry
+        ] = {}  # rows the journal's full queue refused, written next call
         self._lock = threading.RLock()
         identity = process_identity(os.getpid())
         if identity is None:
             raise Unsupported("this process has no identity")
         self._owner = ProcessIdentity(pid=os.getpid(), identity=identity)
-        self.recovery = self._recover()
+        self._journal = JobJournal(LocalStateDatabase(self.project_root))
+        self.start_report = self._open()
+
+    def _open(self) -> StartReport:
+        pruning = self._journal.open()
+        runs = self._layout.machine / "runs"
+        return StartReport(
+            journal_off_reason=self._journal.off_reason,
+            pruned=pruning.pruned,
+            legacy_run_folder=LegacyRunFolder(runs) if runs.exists() else None,
+        )
 
     # -- starting ------------------------------------------------------------------------------
 
-    def start(self, spec: JobSpec) -> JobHandle:
-        """Start a job in its own process group and record it. A program that cannot be executed
-        from the job's cwd raises FileNotFoundError or PermissionError, as subprocess does. An
-        invalid kind raises pydantic's ValidationError (a ValueError). A log or result path the job contract
-        refuses raises ContractRefusal (a ValueError). Nothing stays recorded after any of them."""
+    def start(self, start: JobStart) -> JobHandle:
+        """Start a job in its own process group and journal it. Its row is committed as `queued` before the worker is
+        spawned (FR-050). A program that cannot be executed from the job's cwd raises FileNotFoundError or
+        PermissionError, as subprocess does, and its row ends `failed` with `jobs.launch_failed`. An invalid kind
+        or tool raises pydantic's ValidationError (a ValueError). A log or result path the job contract refuses
+        raises ContractRefusal (a ValueError). Neither of those two leaves a row. A start the journal can't confirm
+        raises StartUndetermined and spawns nothing."""
+        spec = start.spec
         if not spec.argv:
             raise ValueError("a job needs a command")
         cwd = Path(spec.cwd) if spec.cwd is not None else self.project_root
-        with self._lock, self._store.locked():
-            record = self._queue(spec, cwd)
-            try:
-                process = self._spawn(record, spec, cwd)
-                record = self._mark_running(record, process)
-            except BaseException:
-                self._store.delete(record.job_id, with_log=True)
-                raise
-            self._live[record.job_id] = process
-            return handle_of(record)
+        with self._lock:
+            self._catch_up()
+            job = self._queue(start)
+            self._jobs[job.entry.job_id] = job
+            self._spawn(job, spec, cwd)
+            return _handle_of(job)
 
     def _new_job_id(self) -> str:
         while True:
             job_id = uuid.uuid4().hex[:JOB_ID_LENGTH]
-            if not self._store.record_path(job_id).exists():
+            if job_id not in self._jobs:
                 return job_id
 
-    def _queue(self, spec: JobSpec, cwd: Path) -> JobRecord:
+    def _queue(self, start: JobStart) -> _Job:
         job_id = self._new_job_id()
-        result = (
-            Path(spec.result_path)
-            if spec.result_path is not None
-            else self._store.default_result_path(job_id)
-        )
-        result_path = str(result.resolve())
-        log_path = str(self._store.log_path(job_id))
-        _check_job_file_paths(logPath=log_path, resultPath=result_path)
-        record = JobRecord(
+        logs = self._layout.job_logs
+        spec = start.spec
+        output = Path(spec.result_path) if spec.result_path is not None else logs / f"{job_id}.output.json"
+        output = output.resolve()
+        log_path = str(logs / f"{job_id}.log")
+        _check_job_file_paths(logPath=log_path, resultPath=str(output))
+        arguments = dict(start.arguments)
+        entry = JobJournalEntry(
             job_id=job_id,
+            tool=start.tool,
             kind=spec.kind,
+            arguments=arguments,
+            idempotency_key=arguments.get(IDEMPOTENCY_KEY_FIELD),  # type: ignore[arg-type]  # the model checks it
+            inputs_digest=arguments_digest(arguments, IDEMPOTENCY_KEY_FIELD),
             status=JobStatus.queued,
-            progress=JobProgress(fraction=None, message=None),
-            argv=list(spec.argv),
-            cwd=str(cwd),
             host=socket.gethostname(),
             owner=self._owner,
             process=None,
-            result_path=result_path,
             log_path=log_path,
+            result_path=None,  # set by the result finaliser (B5)
+            result_sha256=None,
+            recovery_action=start.recovery_action,
             exit_code=None,
             error=None,
             created_at=_now(),
             started_at=None,
             finished_at=None,
         )
-        self._store.write(record)
-        return record
+        return _Job(entry, output, journaled=self._commit_queued(entry))
 
-    def _spawn(self, record: JobRecord, spec: JobSpec, cwd: Path) -> SupervisedProcess:
+    def _commit_queued(self, entry: JobJournalEntry) -> bool:
+        """Commit the `queued` row and read it back (FR-050 steps 1 and 2). False when the journal is off or busy:
+        the job then lives in memory only (FR-007). A commit or a read-back that fails raises StartUndetermined."""
+        try:
+            with self._journal.start() as transaction:
+                transaction.insert_queued(entry)
+        except (JournalUnavailable, JournalBusy):
+            return False
+        self._journal.confirm_queued(entry.job_id, self._owner)
+        return True
+
+    def _spawn(self, job: _Job, spec: JobSpec, cwd: Path) -> None:
+        entry = job.entry
         env = {
             **os.environ,
             **spec.env,
-            "BENCHHAND_JOB_ID": record.job_id,
-            "BENCHHAND_JOB_RESULT": record.result_path,
+            "BENCHHAND_JOB_ID": entry.job_id,
+            "BENCHHAND_JOB_RESULT": str(job.output),
         }
-        with open(record.log_path, "ab") as log:
-            return SupervisedProcess(
-                spec.argv,
-                cwd=cwd,
-                env=env,
-                output=BoundedLog(log, self._log_max_bytes),
-                grace_seconds=self.grace_seconds,
-            )
-
-    def _mark_running(self, record: JobRecord, process: SupervisedProcess) -> JobRecord:
-        running = _revised(
-            record,
-            status=JobStatus.running,
-            process=ProcessIdentity(pid=process.pid, identity=process.identity),
-            started_at=_now(),
-        )
         try:
-            self._store.write(running)
+            self._layout.job_logs.mkdir(parents=True, exist_ok=True)
+            with open(entry.log_path, "ab") as log:
+                process = SupervisedProcess(
+                    spec.argv,
+                    cwd=cwd,
+                    env=env,
+                    output=BoundedLog(log, self._log_max_bytes),
+                    grace_seconds=self.grace_seconds,
+                )
         except BaseException:
-            process.terminate()
+            self._record(
+                job, _revised(entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now())
+            )
             raise
-        return running
+        job.process = process
+        running = ProcessIdentity(pid=process.pid, identity=process.identity)
+        self._record(job, _revised(entry, status=JobStatus.running, process=running, started_at=_now()))
+
+    # -- the journal ---------------------------------------------------------------------------
+
+    def _record(self, job: _Job, entry: JobJournalEntry) -> None:
+        """Make `entry` the job's state, then journal it. A write the journal can't take now waits in its queue, or,
+        with that queue full, here; the next call writes it again (FR-008)."""
+        job.entry = entry
+        if not job.journaled:
+            return
+        self._unwritten.pop(entry.job_id, None)
+        try:
+            self._journal.write(entry)
+        except JournalBusy:
+            self._unwritten[entry.job_id] = entry
+
+    def _catch_up(self) -> None:
+        """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order."""
+        self._journal.flush()
+        for job_id, entry in list(self._unwritten.items()):
+            try:
+                self._journal.write(entry)
+            except JournalBusy:
+                return
+            del self._unwritten[job_id]
+
+    def _row(self, job_id: str) -> JobJournalEntry:
+        """The journal row of a job this session doesn't hold."""
+        try:
+            entry = self._journal.read(job_id)
+        except JournalUnavailable:
+            entry = None
+        if entry is None:
+            raise UnknownJob(f"no job {job_id!r}")
+        if isinstance(entry, UnverifiableEntry):
+            raise RecordError(f"the journal row of job {job_id} fails the rule {entry.rule.value}")
+        return entry
 
     # -- asking --------------------------------------------------------------------------------
 
     def status(self, job_id: str) -> JobHandle:
         with self._lock:
+            self._catch_up()
             self._reap_job(job_id)
-            return handle_of(self._store.read(job_id))
+            job = self._jobs.get(job_id)
+            return _handle_of(job) if job is not None else _handle(self._row(job_id))
 
     def list_jobs(self) -> list[JobHandle]:
-        """The handles of every readable record of this project."""
+        """The handles of every job this service started in this session (FR-001)."""
         with self._lock:
             self.reap()
-            handles = []
-            for path in self._store.paths():
-                try:
-                    handles.append(handle_of(self._store.read_path(path)))
-                except (RecordError, FileNotFoundError):
-                    continue
-            return handles
+            return [_handle_of(job) for job in self._jobs.values()]
 
     def result(self, job_id: str) -> Path:
         """The result file of a job that succeeded and wrote it. A file over ``RESULT_MAX_BYTES`` is refused with
@@ -325,94 +441,92 @@ class JobService:
     def report_progress(
         self, job_id: str, *, fraction: float | None = None, message: str | None = None
     ) -> JobHandle:
-        """Record the progress of a running job, as a provider `$/progress` notification
-        reports it. Progress that arrives after the job ended is dropped. Raises ValueError for
-        a fraction outside 0..1 or a message the contract's JobProgress does not allow."""
+        """Hold the progress of a running job in memory, as a provider `$/progress` notification reports it; the
+        row holds none. Progress that arrives after the job ended is dropped. Raises ValueError for a fraction
+        outside 0..1 or a message the contract's JobProgress does not allow."""
         JobProgress(fraction=fraction, message=message)
         with self._lock:
+            self._catch_up()
             self._reap_job(job_id)
-            record = self._store.read(job_id)
-            if record.status in TERMINAL:
-                return handle_of(record)
-            if job_id not in self._live:
+            job = self._jobs.get(job_id)
+            if job is None:
+                entry = self._row(job_id)
+                if entry.status in TERMINAL:
+                    return _handle(entry)
                 raise JobError(f"job {job_id} is not owned by this service")
-            progress = JobProgress(
-                fraction=record.progress.fraction if fraction is None else fraction,
-                message=record.progress.message if message is None else message,
-            )
-            revised = _revised(record, progress=progress)
-            self._store.write(revised)
-            return handle_of(revised)
+            if job.entry.status not in TERMINAL:
+                job.progress = JobProgress(
+                    fraction=job.progress.fraction if fraction is None else fraction,
+                    message=job.progress.message if message is None else message,
+                )
+            return _handle_of(job)
 
     # -- ending --------------------------------------------------------------------------------
 
     def reap(self) -> list[JobHandle]:
         """Finish every job of this service whose process ended. Returns their handles."""
         with self._lock:
-            return [handle for job_id in list(self._live) if (handle := self._reap_job(job_id)) is not None]
+            self._catch_up()
+            return [handle for job_id in list(self._jobs) if (handle := self._reap_job(job_id)) is not None]
 
     def _reap_job(self, job_id: str) -> JobHandle | None:
-        process = self._live.get(job_id)
-        if process is None or not process.exited():
+        job = self._jobs.get(job_id)
+        if job is None or job.process is None or not job.process.exited():
             return None
-        return self._finish(job_id, process, cancelled=False)
+        return self._finish(job, cancelled=False)
 
-    def _finish(self, job_id: str, process: SupervisedProcess, *, cancelled: bool) -> JobHandle:
-        """Stop the job if it still runs, reap its supervisor and write the final status. When the
-        write fails, the job's outcome is kept and the next call writes it again."""
-        outcome = self._pending.get(job_id)
-        if outcome is None:
-            outcome = self._pending[job_id] = _outcome_of(process.terminate(), cancelled=cancelled)
-        handle = self._write_final(self._store.read(job_id), outcome)
-        del self._live[job_id], self._pending[job_id]
-        return handle
-
-    def _write_final(self, record: JobRecord, outcome: _Outcome) -> JobHandle:
-        final = _revised(
-            record,
-            status=outcome.status,
-            exit_code=outcome.exit_code,
-            error=outcome.error,
-            finished_at=_now(),
-        )
-        self._store.write(final)
-        return handle_of(final)
+    def _finish(self, job: _Job, *, cancelled: bool) -> JobHandle:
+        """Stop the job if it still runs, reap its supervisor and record the final status. The outcome is the job's
+        state from here on, whatever becomes of its journal write (FR-008)."""
+        assert job.process is not None
+        code = job.process.terminate()
+        job.process = None
+        self._record(job, _ended(job.entry, code, cancelled=cancelled))
+        return _handle_of(job)
 
     def cancel(self, job_id: str) -> JobHandle:
         """Stop a job: SIGTERM to its process group, the grace period, then SIGKILL. A job that
         already ended keeps its status. Raises JobError for a job another process owns."""
         with self._lock:
-            record = self._store.read(job_id)
-            if record.status in TERMINAL:
-                return handle_of(record)
-            process = self._live.get(job_id)
-            if process is None:
-                return self._cancel_unowned(record)
-            return self._finish(job_id, process, cancelled=not process.exited())
+            self._catch_up()
+            job = self._jobs.get(job_id)
+            if job is None:
+                return self._cancel_unowned(self._row(job_id))
+            if job.process is None:
+                return _handle_of(job)
+            return self._finish(job, cancelled=not job.process.exited())
 
-    def _cancel_unowned(self, record: JobRecord) -> JobHandle:
-        state = self._judge(record)
+    def _cancel_unowned(self, entry: JobJournalEntry) -> JobHandle:
+        if entry.status in TERMINAL:
+            return _handle(entry)
+        state = _judge(entry)
         if state == "owned":
-            raise JobError(f"job {record.job_id} is owned by process {record.owner.pid}, which still runs")
+            raise JobError(f"job {entry.job_id} is owned by process {entry.owner.pid}, which still runs")
         if state == "orphaned":
             raise JobError(
-                f"job {record.job_id} lost its owner and is not signalled from here: its supervisor ends it"
+                f"job {entry.job_id} lost its owner and is not signalled from here: its supervisor ends it"
             )
         if state == "unverifiable":
-            raise JobError(f"job {record.job_id} cannot be checked from this host")
-        return self._write_final(record, _outcome_of(None, cancelled=True))
+            raise JobError(f"job {entry.job_id} cannot be checked from this host")
+        cancelled = _ended(entry, None, cancelled=True)
+        self._journal.write(cancelled)
+        return _handle(cancelled)
 
     def close(self) -> None:
-        """Stop every running job of this service. Each is stopped whatever its record holds, and
-        one that fails does not spare the others. The errors are raised together afterwards; a job
-        whose final record could not be written keeps its outcome, and the next call writes it."""
+        """Stop every running job of this service. Each is stopped whatever its row holds, and one that fails does
+        not spare the others. The errors are raised together afterwards; each outcome stays in memory. Then the
+        queued journal writes are written and the journal's connection is closed; a later call opens it again."""
         errors: list[Exception] = []
         with self._lock:
-            for job_id, process in list(self._live.items()):
+            for job in list(self._jobs.values()):
+                if job.process is None:
+                    continue
                 try:
-                    self._finish(job_id, process, cancelled=not process.exited())
+                    self._finish(job, cancelled=not job.process.exited())
                 except Exception as error:  # noqa: BLE001 - every job gets its turn
                     errors.append(error)
+            self._catch_up()
+            self._journal.close()
         if errors:
             raise ExceptionGroup("jobs that could not be closed", errors)
 
@@ -424,50 +538,17 @@ class JobService:
     ) -> None:
         self.close()
 
-    # -- cleanup -------------------------------------------------------------------------------
 
-    def _judge(self, record: JobRecord) -> str:
-        """`owned`: the owner still runs. `orphaned`: the owner is gone but the supervisor runs.
-        `stale`: nothing runs. `unverifiable`: another host, or no way to check."""
-        if record.host != socket.gethostname():
-            return "unverifiable"
-        try:
-            if process_runs(record.owner.pid, record.owner.identity):
-                return "owned"
-            if record.process is not None and process_runs(record.process.pid, record.process.identity):
-                return "orphaned"
-        except Unsupported:
-            return "unverifiable"
-        return "stale"
-
-    def _recover(self) -> Recovery:
-        removed: list[str] = []
-        orphaned: list[str] = []
-        unverifiable: list[UnverifiableRecord] = []
-        with self._store.locked():
-            for path in self._store.paths():
-                try:
-                    record = self._store.read_path(path)
-                except RecordError as error:
-                    unverifiable.append(UnverifiableRecord(path, str(error)))
-                    continue
-                except FileNotFoundError:
-                    continue
-                state = self._judge(record)
-                if state == "stale":
-                    self._store.delete(record.job_id, with_log=True)
-                    removed.append(record.job_id)
-                elif state == "orphaned":
-                    orphaned.append(record.job_id)
-                elif state == "unverifiable":
-                    unverifiable.append(UnverifiableRecord(path, f"a job recorded on host {record.host}"))
-        return Recovery(tuple(removed), tuple(orphaned), tuple(unverifiable))
-
-
-def _outcome_of(code: int | None, *, cancelled: bool) -> _Outcome:
-    """`code` is None only for a job whose process is gone and whose status nobody saw."""
-    if cancelled or code is None:
-        return _Outcome(JobStatus.cancelled, code, "the job was cancelled")
-    if code == 0:
-        return _Outcome(JobStatus.succeeded, 0, None)
-    return _Outcome(JobStatus.failed, code, _describe_exit(code))
+def _judge(entry: JobJournalEntry) -> str:
+    """`owned`: the owner still runs. `orphaned`: the owner is gone but the supervisor runs.
+    `stale`: nothing runs. `unverifiable`: another host, or no way to check."""
+    if entry.host != socket.gethostname():
+        return "unverifiable"
+    try:
+        if process_runs(entry.owner.pid, entry.owner.identity):
+            return "owned"
+        if entry.process is not None and process_runs(entry.process.pid, entry.process.identity):
+            return "orphaned"
+    except Unsupported:
+        return "unverifiable"
+    return "stale"
