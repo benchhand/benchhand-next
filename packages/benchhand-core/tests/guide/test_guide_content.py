@@ -6,8 +6,7 @@
 
 The guides sit beside the shipped flow, in flow/data/guides/, and flow.yaml names each by a path relative to itself.
 Each test reads the stages and roles from a loaded flow, never from flow.yaml by hand, and reads the guides as
-files. This unit covers nine stages. The others skip through COVERED, and the later unit adds its files and
-extends that list.
+files. COVERED lists the stages whose guides exist, and a stage outside it skips. All 13 stages are covered.
 """
 
 from __future__ import annotations
@@ -40,6 +39,10 @@ COVERED = (
     "intent",
     "specify",
     "concept",
+    "layout",
+    "parts",
+    "detail",
+    "bom",
     "analysis",
     "critique",
     "reconcile",
@@ -387,6 +390,23 @@ def test_every_covered_guide_has_an_example(stage: str, shipped_guides: dict[str
     assert fences(guide_text(shipped_guides, stage)) != []
 
 
+def test_every_rendered_role_fragment_of_the_fixture_has_the_shape_of_its_role(
+    stage: str, fixture_guides: dict[str, dict[str, str]]
+) -> None:
+    """Each role of the fixture flow renders one fragment. A lead fragment opens with a goal and holds validated
+    examples. A unit fragment opens with `You are` and holds no example: its brief and its report are prose."""
+    fragments = {name: text for name, text in rendered_fragments(SHIPPED, fixture_guides, (stage,)).items()}
+    assert f"{stage}/lead" in fragments
+    for name, text in fragments.items():
+        assert example_problems(text, name) == []
+        if name.endswith("/lead"):
+            goal = first_paragraph(text)
+            assert goal.startswith("Goal: ") and len(goal.split()) >= 12, name
+        else:
+            assert first_paragraph(text).startswith("You are "), name
+            assert fences(text) == [], name
+
+
 def test_an_example_with_an_unknown_id_fails() -> None:
     unknown = REQUIREMENTS.replace("requirements", "nothing")
     problems = example_problems(f"```yaml {unknown}\nrequirements: []\n```\n", "probe")
@@ -607,7 +627,13 @@ def test_a_guide_that_waits_for_approval_gives_the_path_for_a_gate_that_does_not
 
 @pytest.mark.parametrize(
     ("stage_name", "anchor"),
-    [("intent", "the-intent-gate"), ("concept", "the-variant-gate"), ("analysis", "the-analysis-gate")],
+    [
+        ("intent", "the-intent-gate"),
+        ("concept", "the-variant-gate"),
+        ("parts", "the-parts-gate"),
+        ("detail", "the-detail-gate"),
+        ("analysis", "the-analysis-gate"),
+    ],
 )
 def test_the_gate_section_gives_both_paths(
     stage_name: str, anchor: str, shipped_guides: dict[str, dict[str, str]]
@@ -654,8 +680,7 @@ def test_the_guide_paths_are_the_files_the_flow_names(shipped_guides: dict[str, 
 
 def test_all_stages_have_guides(shipped_guides: dict[str, dict[str, str]]) -> None:
     """SC-005, content part: the shipped flow names a lead guide for each of the 13 stages, and a file exists for each
-    covered stage. A later unit adds the other stages' files and names them in COVERED; until then those files are
-    the only ones missing."""
+    covered stage. Every stage is covered, so no file is missing."""
     assert len(STAGES) == 13
     assert set(shipped_guides) == set(STAGES)
     missing = [
@@ -668,9 +693,17 @@ def test_every_role_the_flow_names_has_a_fragment(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     fragments = rendered_fragments(SHIPPED, shipped_guides, COVERED)
-    assert {"analysis/cad-analyst", "critique/cad-mech-reviewer", "critique/cad-dfm-reviewer"} <= set(
-        fragments
-    )
+    assert {
+        "parts/cad-part-designer",
+        "parts/cad-sourcing-researcher",
+        "parts/cad-mech-reviewer",
+        "parts/cad-dfm-reviewer",
+        "detail/cad-part-designer",
+        "bom/cad-clerk",
+        "analysis/cad-analyst",
+        "critique/cad-mech-reviewer",
+        "critique/cad-dfm-reviewer",
+    } <= set(fragments)
     assert [name for name, text in fragments.items() if not text.strip()] == []
 
 
@@ -946,10 +979,21 @@ def test_a_stage_guide_has_the_gate_recorded_by_the_transition_after_its_inputs(
 # --- the gate order of the analysis, critique, reconcile, design-freeze and release guides ---------------------------
 
 # Flow contract, "Gate decisions": flow.transition records the gate decision itself, and flow.yaml's requirements need
-# the gate's inputs before it: the full check and the user's answer for the analysis gate, the dispositions for the
-# edge out of reconcile, the evidence digest and the sealed version for the design freeze, the frozen version and the
+# the gate's inputs before it: the version's fast checks for a provisional step, the full check and the user's answer
+# for the layout, parts, detail and analysis gates (and, for the parts gate, both light reviews), the reconciled
+# bill of materials for the edge out of bom, the dispositions for the edge out of reconcile, the evidence digest and the sealed version for the design freeze, the frozen version and the
 # user's answer for the release gate.
-NEW_GUIDES = ("analysis", "critique", "reconcile", "design_freeze", "release")
+NEW_GUIDES = (
+    "layout",
+    "parts",
+    "detail",
+    "bom",
+    "analysis",
+    "critique",
+    "reconcile",
+    "design_freeze",
+    "release",
+)
 
 
 def lead_prose(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> str:
@@ -1154,11 +1198,409 @@ def test_the_simulate_note_states_both_modes_and_keeps_driven_values_out_of_the_
     assert "Use it to solve a mechanism with coupled joints" not in note
 
 
-@pytest.mark.parametrize("stage_name", ("design_freeze", "release"))
+@pytest.mark.parametrize("stage_name", ("layout", "design_freeze", "release"))
 def test_a_key_gate_guide_has_no_path_for_a_gate_that_does_not_ask(
     stage_name: str, shipped_guides: dict[str, dict[str, str]]
 ) -> None:
-    """The design freeze and the release always ask the user (flow.yaml: policy.mode != "auto")."""
+    """The layout freeze, the design freeze and the release always ask the user (flow.yaml: policy.mode != "auto")."""
     text = lead_prose(shipped_guides, stage_name)
     assert not NON_ASKING_PATH.search(text)
     assert "does not ask" not in text
+
+
+# --- the gate order of the layout, parts, detail and bom guides ------------------------------------------------------
+
+
+def assert_in_order(text: str, markers: tuple[str, ...]) -> None:
+    """Every marker is in `text`, and each comes after the one before it."""
+    missing = [marker for marker in markers if marker not in text]
+    assert missing == [], missing
+    positions = [text.index(marker) for marker in markers]
+    assert positions == sorted(positions), dict(zip(markers, positions, strict=True))
+    assert len(set(positions)) == len(positions)
+
+
+PART_NUMBER = re.compile(r"[A-Z]{2,5}-[0-9]{4}")  # the pn scalar of contracts/record/common.tsp
+
+
+def example_values(node: object) -> list[str]:
+    """Every string value of a parsed example."""
+    if isinstance(node, str):
+        return [node]
+    children = node.values() if isinstance(node, dict) else node if isinstance(node, list) else []
+    return [value for child in children for value in example_values(child)]
+
+
+def foreign_part_numbers(text: str) -> list[str]:
+    """The part numbers of the parsed examples of `text` that are not lamp-arm part numbers (LMP-)."""
+    values = [value for fence in fences(text) for value in example_values(parse_yaml(fence.body))]
+    return sorted(
+        {value for value in values if PART_NUMBER.fullmatch(value) and not value.startswith("LMP-")}
+    )
+
+
+def test_examples_use_lamp_arm_part_numbers_only(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """The examples name parts of the lamp-arm example product, whose part numbers start with LMP."""
+    assert foreign_part_numbers(guide_text(shipped_guides, stage)) == []
+
+
+def test_the_part_number_check_sees_every_valid_prefix_length() -> None:
+    """The pn scalar allows two to five capital letters, so `AB-0001` and `WIDGT-0001` are part numbers too."""
+    for pn in ("AB-0001", "WIDGT-0001", "ABC-0001"):
+        assert foreign_part_numbers(
+            f"```yaml https://x.test/y.json\nPN: {pn}\nparts: [LMP-0001, {pn}]\n```\n"
+        ) == [pn]
+    assert foreign_part_numbers("```yaml https://x.test/y.json\nPN: LMP-0001\n```\n") == []
+
+
+def test_the_order_check_can_fail() -> None:
+    assert_in_order("one two three", ("one", "two", "three"))
+    with pytest.raises(AssertionError):
+        assert_in_order("one two three", ("one", "three", "two"))
+    with pytest.raises(AssertionError):
+        assert_in_order("one two", ("one", "four"))
+
+
+def test_the_layout_guide_builds_the_skeleton_after_the_variant_and_asks_before_the_human_step(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """Flow contract, "Gate decisions", and flow.yaml's layout_freeze: the provisional step needs the version's fast
+    checks, the human step needs the full check, and its approval cites the provisional decision. The design plan
+    (section 9, layout skeleton): `layout.from_concept` needs the chosen variant, and its inferred values are
+    assumptions that the user accepts or edits at the freeze."""
+    text = lead_prose(shipped_guides, "layout")
+    assert_in_order(
+        text,
+        (
+            "Call `layout.from_concept` once, with the chosen variant named",
+            "Record each part with `record.add_part`",
+            "List every assumption that `layout.from_concept` wrote",
+            "run its fast checks with `checks.run`",
+            "call `flow.transition` with the version",
+            "Run the full check on the same version",
+            "read the gate with `flow.gate_packet`",
+            "ask the user to approve the layout",
+            "Only after the user explicitly approves, call `flow.transition` with the gate action that the engine offers",
+        ),
+    )
+    assert "does not work before the variant gate has passed" in text
+    assert "The skeleton can never be frozen as it is" in text
+    assert "The user accepts or edits each assumption at the layout freeze" in text
+
+
+def test_the_layout_guide_lays_out_each_clearance_at_its_minimum_plus_the_margin(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """The prototype's clearance margin rule (flow.md, "Clearance margin"): interface margin, else the project's,
+    0.1 mm when absent; inside the margin warns, below the minimum fails."""
+    text = lead_prose(shipped_guides, "layout")
+    assert (
+        "the margin of the interface, else the margin of the project, which is 0.1 mm when the project sets none"
+        in text
+    )
+    assert "A 0.5 mm minimum is laid out at 0.6 mm" in text
+    assert "inside the margin is a warning, never a failure. Below the minimum it fails" in text
+
+
+HUMAN_TRANSITION = {
+    "layout": "Only after the user explicitly approves, call `flow.transition` with the gate action that the engine offers",
+    "parts": "Call `flow.transition` with the gate action that the engine offers",
+    "detail": "Call `flow.transition` with the gate action that the engine offers",
+}
+INTERVAL_ORDER = (
+    "Ask the user which",
+    "Only after the user has answered",
+    "record a design decision on the same version that accepts the unproved intervals",
+    "The flow finds that decision in the record",
+    "so do not put it in the approval",
+)
+
+
+def swap_paragraphs(text: str, first: str, second: str) -> str:
+    """`text` with the paragraph that holds `first` and the paragraph that holds `second` exchanged."""
+    paragraphs = text.split("\n\n")
+    one = next(i for i, paragraph in enumerate(paragraphs) if first in paragraph)
+    two = next(i for i, paragraph in enumerate(paragraphs) if second in paragraph)
+    assert one != two
+    paragraphs[one], paragraphs[two] = paragraphs[two], paragraphs[one]
+    return "\n\n".join(paragraphs)
+
+
+@pytest.mark.parametrize("stage_name", ("layout", "parts", "detail"))
+def test_a_staged_gate_guide_needs_the_interval_acceptance_before_the_human_step(
+    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """flow.yaml, the human step of layout_freeze, parts and detail: a same-version decision that accepts the unproved
+    intervals, or no unproved interval. The user answers first, and only then is the decision recorded. The engine
+    supplies its citation (docs/contract/flow.md, "Gate decisions")."""
+    text = lead_prose(shipped_guides, stage_name)
+    assert (
+        "the gate stays pending until a finer sweep clears them or the user explicitly accepts them" in text
+    )
+    assert_in_order(text, (*INTERVAL_ORDER, HUMAN_TRANSITION[stage_name]))
+    assert "cite it in the approval" not in text
+    # The interval paragraph comes before the paragraph that makes the human transition: swapped, the order fails.
+    fragment = rendered_fragments(SHIPPED, shipped_guides, (stage_name,))[f"{stage_name}/lead"]
+    swapped = one_line(swap_paragraphs(fragment, INTERVAL_ORDER[0], HUMAN_TRANSITION[stage_name]))
+    with pytest.raises(AssertionError):
+        assert_in_order(swapped, (*INTERVAL_ORDER, HUMAN_TRANSITION[stage_name]))
+
+
+def test_the_parts_guide_dispatches_accepts_builds_and_passes_the_provisional_gate_before_the_full_check(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    text = lead_prose(shipped_guides, "parts")
+    assert_in_order(
+        text,
+        (
+            "Dispatch the units",
+            "Wait for the final report of each unit",
+            "Accept a part delivery only when its scratch build passed",
+            "Merge only the accepted deliveries",
+            "build one integrated version and run its fast checks with `checks.run`",
+            "call `flow.transition` with the version",
+            "Run the full check on the same version, and start the light review beside it",
+            "Dispatch a `cad-mech-reviewer` and a `cad-dfm-reviewer`, read-only and in parallel",
+            "read the gate with `flow.gate_packet`",
+            "ask the user to approve the parts",
+            "Call `flow.transition` with the gate action that the engine offers",
+        ),
+    )
+    assert "The full check counts as done only after both reviews have returned" in text
+    assert "A report that says background work is still running is partial" in text
+
+
+def test_the_parts_gate_waits_for_both_light_reviews_and_has_a_major_finding_void_it(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """flow.yaml, the parts gate: the full step needs both light reviews returned and no MAJOR finding, and the
+    interpreter records the void of a MAJOR finding itself (docs/contract/flow.md, "Gate decisions")."""
+    text = lead_prose(shipped_guides, "parts")
+    gate = text[text.index("The parts gate runs in three steps") :]
+    assert "only after the full check passed, after both light reviews returned" in gate
+    no_ask = gate[gate.index("If the gate does not ask, make the transition yourself") :]
+    assert "both light reviews returned, no review finding is major" in no_ask
+    assert "A failing full check, a major finding of a light review" in gate
+    assert "The flow records a void that a check or a review causes" in gate
+
+
+def test_the_parts_guide_keeps_the_light_review_to_its_scope_and_gives_both_reviewers_one_fragment(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    fragments = rendered_fragments(SHIPPED, shipped_guides, ("parts",))
+    assert fragments["parts/cad-mech-reviewer"] == fragments["parts/cad-dfm-reviewer"]
+    review = one_line(fragments["parts/cad-mech-reviewer"])
+    assert "every torque path and every axial retainer, the anchorage of covers and mounts" in review
+    assert "Report every other check as untested" in review
+    assert "The final critique reviews them all" in review
+    assert "You are read-only: you edit, run and delegate nothing" in review
+    lead = lead_prose(shipped_guides, "parts")
+    assert "It is not the final critique" in lead
+
+
+def test_the_detail_guide_records_the_fits_then_builds_and_draws_in_the_full_check_before_it_asks(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """flow.yaml, the detail gate: the full step needs every drawing of the version published."""
+    text = lead_prose(shipped_guides, "detail")
+    assert_in_order(
+        text,
+        (
+            "Dispatch one unit for each group",
+            "Wait for the final report of each unit",
+            "Accept a part delivery only when its scratch build passed",
+            "Merge only the accepted deliveries",
+            "Record each fit on its interface with `record.add_interface`",
+            "build one integrated version and run its fast checks with `checks.run`",
+            "call `flow.transition` with the version",
+            "Run the full check on the same version with `checks.run`. It draws and publishes the drawing of every part",
+            "ask the user to approve the detail",
+            "Call `flow.transition` with the gate action that the engine offers",
+        ),
+    )
+    no_ask = text[text.index("If the gate does not ask, make the transition yourself") :]
+    assert "every drawing is published" in no_ask
+    assert "at most three made parts" in text
+
+
+def test_the_bom_stage_has_no_gate_and_moves_on_once_the_bill_of_materials_is_reconciled(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """flow.yaml: the edge bom -> analysis has the guard `record.bom.reconciled` and no gate, so the guide asks the user
+    for nothing and calls the transition after the check passed."""
+    text = lead_prose(shipped_guides, "bom")
+    assert_in_order(
+        text,
+        (
+            "Read the record with `record.read`",
+            "Reconcile each row against the part record and the built version",
+            "with `record.add_bom_row`",
+            "Run the bill of materials check on the built version with `checks.run`",
+            "When the check passes, call `flow.transition` to move to the analysis",
+        ),
+    )
+    assert "This stage has no gate" in text
+    assert "approv" not in text.lower()
+    assert "flow.gate_packet" not in listed_tools(
+        rendered_fragments(SHIPPED, shipped_guides, ("bom",))["bom/lead"]
+    )
+
+
+@pytest.mark.parametrize("stage_name", ("layout", "parts", "detail"))
+def test_a_human_gate_guide_takes_the_transition_inputs_from_the_offered_action(
+    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """docs/contract/flow.md names a `provisional` input that spec 012 does not define, so the guide builds neither
+    the approval nor the void by hand: it takes the inputs from the action the engine offers, adds the user's words,
+    and stops when none is offered. The release guide follows the same rule (bhn-9kpa)."""
+    text = lead_prose(shipped_guides, stage_name)
+    approval = text[text.index(HUMAN_TRANSITION[stage_name]) :]
+    approval = approval[: approval.index("The transition records the gate decision")]
+    assert_in_order(
+        approval,
+        (
+            "the gate action that the engine offers",
+            "pass the approval with the channel, who approved and their words",
+            "Take the rest of the call's inputs from it and do not build them yourself",
+            "If the engine offers no such action, tell the user that the call is not available yet",
+            "keep the gate open and stop",
+        ),
+    )
+    if stage_name == "layout":
+        # spec 001 FR-068, FR-069, FR-034: the approach is a commitment, which counts only under the project owner's
+        # explicit approval, channel `chat`.
+        assert_in_order(
+            text[text.index("Present the packet") :],
+            (
+                "only the project owner's explicit approval in chat counts",
+                "Approval by an app, or by anyone but the project owner, does not count",
+                "Only after the user explicitly approves, call `flow.transition` with the gate action that the engine offers",
+                "For this gate the channel is `chat` and who approved is the project owner",
+            ),
+        )
+    void = text[text.index("For a change the user names") :]
+    void = void[: void.index("Rebuild a fixed version")]
+    assert_in_order(
+        void,
+        (
+            "call `flow.transition` with the void action that the engine offers",
+            "pass the user's words as the approval",
+            "do not build them yourself",
+            "If the engine offers no void action",
+            "keep the gate open and stop",
+        ),
+    )
+    assert "cite the provisional decision" not in text
+    assert "as a void" not in text
+
+
+def test_the_layout_guide_lets_the_parts_stage_start_provisionally_with_its_inputs_open(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """docs/contract/flow.md: the provisional step of a gate lets the next stage start, and the human step freezes the
+    inputs. The guides must not forbid the start that they allow two paragraphs later."""
+    layout = lead_prose(shipped_guides, "layout")
+    assert "Do not start the parts stage before the layout freezes its interfaces" not in layout
+    assert "The parts stage may start provisionally, once the provisional gate passes" in layout
+    assert "are not frozen until the human gate passes" in layout
+    parts = lead_prose(shipped_guides, "parts")
+    assert "frozen layout" not in parts and "frozen interfaces" not in parts
+    assert "This stage may start provisionally, once the provisional gate of the layout passes" in parts
+    assert "are not frozen until the human gate of the layout passes" in parts
+
+
+def test_the_bom_guide_counts_quantities_the_way_the_validator_does(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """rules/bom.py `_quantities` counts the occurrences whose role is in BOM_ROLES, product and kit, and `totals`
+    multiplies each row's quantity by the quantities of its parent rows."""
+    text = one_line(lead_prose(shipped_guides, "bom"))
+    assert_in_order(
+        text,
+        (
+            "Count only the occurrences in the assembly whose role is product or kit, and leave out context and tooling",
+            "Multiply the quantity of each row by the quantities of its parent rows",
+            "a part with quantity 2 under a subassembly with quantity 3 totals 6",
+        ),
+    )
+    # rules/bom.py `_quantities` compares only a PN that has a BOM row and at least one explicit occurrence, so a
+    # level-0 assembly row with no occurrence is valid (test_record_validate.py).
+    assert_in_order(
+        text,
+        (
+            "For a part number that has a row and at least one explicit occurrence, the total over the rows must equal its count of occurrences",
+            "A part number with a row and no explicit occurrence, such as a level-0 assembly row, has no count to match",
+        ),
+    )
+    assert "The total of a part number over the rows must equal its count of occurrences" not in text
+    assert "counts the instances of the part in the assembly" not in text
+
+
+@pytest.mark.parametrize("stage_name", ("parts", "detail"))
+def test_a_part_unit_reads_the_result_of_a_long_build_with_the_job_result_tool(
+    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """spec 004 FR-049: `jobs.result` returns a finished job's kept result."""
+    fragment = rendered_fragments(SHIPPED, shipped_guides, (stage_name,))[f"{stage_name}/cad-part-designer"]
+    steps = one_line(fragment).partition(" Tools - ")[0]
+    assert "Run a long build as a job, and read its result with `jobs.result` when it ends" in steps
+    assert "jobs.result" in listed_tools(fragment)
+    assert "jobs.result" in tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+
+
+def test_the_clerk_copies_and_tabulates_and_never_judges(shipped_guides: dict[str, dict[str, str]]) -> None:
+    clerk = one_line(rendered_fragments(SHIPPED, shipped_guides, ("bom",))["bom/cad-clerk"])
+    assert "You copy, tabulate and summarise, and you do not judge" in clerk
+    assert (
+        "Never issue a verdict, an approval, a pass or fail call, a finding, a severity or a gate decision"
+        in clerk
+    )
+    assert "never over the bill of materials of the record" in clerk
+    assert "so that the gates cite the evidence and not your summary" in clerk
+
+
+# A unit changes no shared workflow state and makes no gate decision (the prototype's agent rules). The tools that do
+# that are the lead's: a transition, a write of the shared record, a seal and the layout skeleton.
+LEAD_ONLY_TOOLS = {
+    "flow.transition",
+    "layout.from_concept",
+    "version.seal",
+    "record.add_requirement",
+    "record.add_part",
+    "record.add_interface",
+    "record.add_evidence",
+    "record.add_bom_row",
+    "record.write_decision",
+}
+
+
+def test_no_unit_lists_a_tool_that_writes_the_shared_record_or_moves_the_flow(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    fragments = rendered_fragments(SHIPPED, shipped_guides, COVERED)
+    units = {name: text for name, text in fragments.items() if not name.endswith("/lead")}
+    assert {"parts/cad-part-designer", "detail/cad-part-designer", "bom/cad-clerk"} <= set(units)
+    offenders = {name: sorted(set(listed_tools(text)) & LEAD_ONLY_TOOLS) for name, text in units.items()}
+    assert {name: tools for name, tools in offenders.items() if tools} == {}
+
+
+def test_a_part_unit_opens_its_workspace_before_it_checks_and_delivers_only_after_the_check(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    fragments = rendered_fragments(SHIPPED, shipped_guides, ("parts", "detail"))
+    for name in ("parts/cad-part-designer", "detail/cad-part-designer"):
+        text = one_line(fragments[name]).partition(" Tools - ")[0]
+        assert_in_order(
+            text,
+            (
+                "Open your workspace with `work.init`",
+                "Edit the source files of those part numbers only",
+                "Build and check your workspace with `checks.run`",
+                "Deliver with `work.deliver` only after the scoped build passed",
+                "Send your final report",
+            ),
+        )
+        assert "Never retry by copying files by hand" in text
+        assert {"work.init", "work.deliver"} <= set(listed_tools(fragments[name]))

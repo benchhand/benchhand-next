@@ -56,6 +56,10 @@ Use it to record a part with its function, its material or an unknown, its servi
 
 Use it to record an interface between two parts, with its fit, its datums, its dimension states and how it is verified.
 
+## record.add_bom_row
+
+Use it to record one row of the bill of materials: the part number, its revision, its quantity, make or buy, its material, its process, its supplier and its mass. Take each value from the part record. Leave a value that no source gives empty, and never invent a part number, a price, a rating or a source.
+
 ## record.add_evidence
 
 Use it to record evidence bound to a requirement, a subject and a condition. Record only what a check or test showed. An unknown stays unknown.
@@ -112,6 +116,10 @@ Use it to run the checks that the flow selects for a version, in their fail-fast
 
 Use it to read the rest of a result that a tool returned in part, with the handle that result gave. It only reads.
 
+## jobs.result
+
+Use it to read the kept result of a job that has ended, with the job id of its handle. A job that is still queued or running, or was interrupted, has no result yet, and the call refuses it. A build that gives no result produced none. It only reads.
+
 ## fea.case_from_requirement
 
 Use it to write a finite-element case from a requirement: the part, the supports, the loads and the mesh, with the load of the use case. Check the face selectors and the units before you run the case.
@@ -155,3 +163,27 @@ Use it at the release, after the user approved the release gate; the release ite
 ## release.package
 
 Use it at the release stage, after the user has approved the release gate; the release iteration of `checks.run` runs it. It seals the package of the frozen version for a revision, and it refuses and seals nothing while an item is missing, stale or failing. Never reuse a revision.
+
+## work.init
+
+Use it to open the scratch workspace of one unit of work, and name every part number the unit may change. The unit writes only there, and the shared record stays untouched. If the workspace exists, resume it only for a retry that the brief names. Otherwise open it again clean.
+
+## work.deliver
+
+Use it when the scratch build of the unit passed, to hand the unit's own part directories to the lead. It accepts only the source files of the part numbers that the workspace named, and it refuses and writes nothing when a conflict exists. Never retry a refusal by copying files by hand: report the unit as blocked.
+
+## fits.lookup
+
+Use it to read the limits and the deviations of a fit, such as 5 H7/p6, and the clearance or the interference that it gives, before you record the fit on an interface. It only reads. The stack-up check runs through `checks.run`.
+
+## parts.search
+
+Use it to search the parts data for a purchased part. A hit gives a lead. Verify the identity, the rating and the interface against the record of the manufacturer or the supplier, and cite that source.
+
+## parts.show
+
+Use it to read one part that a search found, with its source. Cite the source, never the search.
+
+## bom.rollup
+
+Use it in a scratch workspace to draw up the rows of the bill of materials from the assembly and the part records. It writes its rows under the scratch folder, never over the record's bill of materials. The lead applies the rows.

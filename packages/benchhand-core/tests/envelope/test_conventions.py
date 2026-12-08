@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """How findings are worded (spec 008 B2; quickstart.md scenario 2): a finding about a measured quantity names its
-subject, the measured value with its unit and the limit, in its message (FR-012)."""
+subject, the measured value with its unit and the limit, in its message (FR-012) and in its ``measured`` and ``limit``
+quantities (B8)."""
 
 from __future__ import annotations
 
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import ContractRefusal, violations
 from benchhand_core.envelope.conventions import Bound, measurement_finding
 from benchhand_core.record.finding import Finding, Severity
 
@@ -42,6 +43,45 @@ def test_thin_wall_finding_names_the_part_the_thickness_and_the_limit() -> None:
 def test_thin_wall_finding_validates_against_the_finding_contract() -> None:
     document = thin_wall().model_dump(mode="json", exclude_none=True)
     assert violations(FINDING_ID, document) == []
+
+
+def test_thin_wall_finding_carries_the_measured_and_limit_quantity_with_their_unit() -> None:
+    document = thin_wall().model_dump(mode="json", exclude_none=True)
+    assert document["measured"] == {"value": 0.8, "units": "mm"}
+    assert document["limit"] == {"value": 1.2, "units": "mm"}
+    assert violations(FINDING_ID, document) == []
+
+
+def test_quantity_keeps_the_digits_that_tell_a_value_just_below_its_limit_from_the_limit() -> None:
+    found = measurement_finding(
+        code="check.wall_thin",
+        severity=Severity.error,
+        path="hw/checks/LMP-0001.json",
+        subject="LMP-0001",
+        what="wall thickness",
+        value=1.1999999,
+        limit=1.2,
+        unit="mm",
+        bound="minimum",
+    )
+    document = found.model_dump(mode="json", exclude_none=True)
+    assert document["measured"]["value"] == 1.1999999
+    assert document["limit"]["value"] == 1.2
+
+
+def test_a_unit_outside_the_quantity_unit_list_is_refused_not_written() -> None:
+    with pytest.raises(ContractRefusal, match="/measured/units"):
+        measurement_finding(
+            code="manufacturing.wall_too_thin",
+            severity=Severity.error,
+            path=PART_FILE,
+            subject="LMP-0001",
+            what="wall thickness",
+            value=0.8,
+            limit=1.2,
+            unit="thou",
+            bound="minimum",
+        )
 
 
 @pytest.mark.parametrize(
