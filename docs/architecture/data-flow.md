@@ -43,13 +43,13 @@ sequenceDiagram
   participant S as MCP server, jobs.* tools, Phase 3
   participant PH as Provider host, open phase
   participant J as JobService, on main
-  participant St as RecordStore, .benchhand/runs/, on main
+  participant St as JobJournal, the jobs table of .benchhand/state.sqlite, on main
   participant Sup as supervisor.py, on main
   participant C as Job command
 
   H->>S: a tool whose work can run past about 30 s
-  S->>J: start(JobSpec: kind, argv, cwd, env, result_path)
-  J->>St: write JobRecord, status queued
+  S->>J: start(JobStart: tool, arguments, JobSpec, recovery action)
+  J->>St: commit the row, status queued, and read it back
   J->>Sup: SupervisedProcess(argv)
   Sup->>C: start in a process group of its own, with BENCHHAND_JOB_ID and BENCHHAND_JOB_RESULT
   Sup-->>J: started, on the status fd
@@ -58,16 +58,16 @@ sequenceDiagram
   S-->>H: job handle
   opt progress
     PH->>J: report_progress(job_id, fraction, message) for a provider $/progress
-    J->>St: progress
+    J->>J: progress, held in memory only
   end
   H->>S: jobs.status(job_id)
   S->>J: status(job_id)
-  J->>J: reap: an ended job gets its final record
+  J->>J: reap: an ended job gets its final row
   J-->>S: JobHandle: status, progress
   alt cancel
     H->>S: cancel, through a jobs.* tool the plan doesn't name
     S->>J: cancel(job_id)
-    alt the record is already terminal
+    alt the job has already ended
       J-->>S: JobHandle with its final status, unchanged
     else a live job this service owns
       alt its supervisor still runs
@@ -79,7 +79,7 @@ sequenceDiagram
         J->>St: status succeeded for exit 0, else failed
         J-->>S: JobHandle: the status it wrote, succeeded or failed
       end
-    else another process owns it, its owner is gone but its supervisor runs, or another host recorded it
+    else another process owns it, its owner is gone but its supervisor runs, or another host journaled it
       J-->>S: JobError, and nothing is signalled
     else nothing runs it any more
       J->>St: status cancelled
@@ -281,7 +281,7 @@ sequenceDiagram
   - ADRs: [0011](../adr/0011-guidance-from-server.md), [0013](../adr/0013-provider-protocol.md), [0014](../adr/0014-flow-rules-cel.md), [0017](../adr/0017-contracts.md), [0018](../adr/0018-baseline-and-no-forms.md), each under "Decision".
   - Code on `main`: `benchhand_core/record/store.py` (`save_document`, `save_decision`: typed YAML, CSV and decision documents only).
 - (b) Long job:
-  - Code on `main`: `benchhand_core/jobs/service.py` (`JobService`, `JobSpec`; `cancel` and `_cancel_unowned` for the cancellation branches, `result` and `handle_of` for the optional result), `jobs/process.py` (`SupervisedProcess`), `jobs/supervisor.py`, `jobs/store.py` (`RecordStore`), `contracts/jobs/job.tsp` (`JobRecord`, `JobHandle`, `JobStatus`).
+  - Code on `main`: `benchhand_core/jobs/service.py` (`JobService`, `JobStart`, `JobSpec`; `cancel` and `_cancel_unowned` for the cancellation branches, `result` and `_handle` for the optional result), `jobs/process.py` (`SupervisedProcess`), `jobs/supervisor.py`, `jobs/journal.py` (`JobJournal`), `contracts/jobs/job.tsp` (`JobJournalEntry`, `JobHandle`, `JobStatus`).
   - `docs/design-plan.md`: [11. Adaptive interaction layer (D8)](../design-plan.md#11-adaptive-interaction-layer-d8) (the long-jobs row, the tasks adapter behind a flag), [Steps (phased)](../design-plan.md#steps-phased) (Phases 3 and 5); [Decisions](../design-plan.md#decisions), D4.
   - `docs/contract/provider-protocol.md`: [5. Notifications from the provider](../contract/provider-protocol.md#5-notifications-from-the-provider).
 - (c) Evidence and freeze:
