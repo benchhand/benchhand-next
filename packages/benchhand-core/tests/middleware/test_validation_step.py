@@ -560,7 +560,7 @@ def test_a_valid_payload_leaves_the_result_as_the_body_gave_it(tools: Tools) -> 
     result = tools.call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE))
 
     assert result.provenance is not None
-    assert without_stamp(result) == ok(PAYLOAD)
+    assert without_stamp(result).model_dump() == ok(PAYLOAD).model_dump()
 
 
 class AddsAnInvalidFinding(PassThroughStep):
