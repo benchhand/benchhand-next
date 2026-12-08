@@ -25,7 +25,20 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
   - `host` and `owner` are this host and this process;
   - `logPath` is `.benchhand/logs/jobs/<jobId>.log`;
   - `resultPath` and `resultSha256` are null.
-- The start commits that entry in one `JobJournal.start()` transaction and reads it back with `confirm_queued` before the spawn. It takes no job fence (`jobs/service.py:312-321`). A journal that is off or busy leaves the job in memory only. A failed commit or read-back raises `StartUndetermined` and spawns nothing.
+- The start commits that entry in one `JobJournal.start()` transaction and reads it back with `confirm_queued` before the spawn. It takes no job fence (`jobs/service.py:381-400`). A journal that is off leaves the job in memory only. A busy journal does the same for an unkeyed start, and a keyed start raises `JournalBusy` and spawns nothing.
+- A keyed start looks up the row that holds its key's claim inside that transaction (`jobs/service.py:402-422`). This is a subset of Part 2's key table, and it applies only when the row is of the same request, the same tool and inputs digest (`same_request`, `jobs/journal.py:509-511`):
+  - with no claim row, it inserts the entry with the claim;
+  - a `queued`, `running` or `succeeded` row is replayed. The start returns that job's handle, from memory when this session holds it, commits nothing and spawns nothing;
+  - a `failed`, `cancelled` or `interrupted` row gives up its claim to the new row, in the same transaction (the claim move below).
+
+  A claim row of another request makes the insert raise `RowRefused` (`one_live_claim`). A claim row that fails a read rule raises `RecordError`. Neither leaves a row, and `jobs.key_conflict` isn't raised.
+- A commit that raised, or a reread that failed, raises `StartUndetermined`, code `jobs.start_undetermined`, whose `retry` is a `ReRunCall` of the same call with its key. Nothing is spawned, and the service keeps the start as unconfirmed (`jobs/service.py:153-164,381-400`; `jobs/journal.py:161-171`). Each later call, after it writes the queued writes, rereads the row of each unconfirmed start with `JobJournal.reread`, a direct read of the file (`jobs/service.py:469-505`; `jobs/journal.py:776-784`):
+  - a `queued` row of that job, owned by this service, is spawned once;
+  - no row, or any other row, drops the start;
+  - a read that fails again keeps the start unconfirmed;
+  - a journal that is off drops it.
+
+  A retry of the same call (the same tool and the same canonical arguments digest, the key included) answers the spawned job's handle, whichever call spawned it, raises `StartUndetermined` again while the start is unconfirmed, and starts fresh once the start is dropped (`jobs/service.py:322-347`). `close` drops unconfirmed starts without spawning them, and a committed row of one stays `queued`.
 - After the spawn, the start records `running` with the process identity (`jobs/service.py:323-349`). A spawn that fails records the row `failed` with the error `jobs.launch_failed: ...` and raises what `subprocess` raised. A refused path or kind leaves no row.
 - The worker writes its result to `JobSpec.result_path`. The default is `.benchhand/logs/jobs/<jobId>.output.json`, which the start doesn't create. The log, the folder and the output keep the default modes. The service writes nothing under `.benchhand/runs/`.
 - Construction opens and prunes the journal and returns a `StartReport` (`jobs/service.py:106-127,245-253`). The report holds the journal's off reason, the pruned job ids, and a leftover `.benchhand/runs/` named with the action to delete it. The service never reads or deletes that folder, and it judges no row at start.
@@ -33,7 +46,7 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
 - Progress is held in memory only. A row has no progress (`jobs/service.py:441-463`). `list_jobs` lists this session's jobs (`jobs/service.py:395-399`).
 - `cancel` of a job of another service judges its row's owner and supervisor, `owned`, `orphaned`, `stale` or `unverifiable`, and signals nothing. Only a `stale` row is written `cancelled` (`jobs/service.py:487-513,542-554`).
 - `result` and `read_result` serve the worker's own result file, only for a `succeeded` job of this session. The fixed 8 MiB cap (`RESULT_MAX_BYTES`, `jobs/limits.py:42-44`) is checked when the result is read, and a file over it raises `JobResultTooLarge` (`jobs/service.py:401-439`). A worker output over the cap doesn't change a successful exit to `failed`.
-- A failure is a Python exception: `UnknownJob`, `JobNotSucceeded`, `RecordError` for a row that fails a read rule, `JobResultTooLarge`, and the journal's `JournalError` subclasses (`jobs/errors.py:10-29`; `jobs/service.py:374-386`). Only `JobResultTooLarge` has a stable code, `jobs.result_too_large` (`jobs/errors.py:26-29`). Part 2's finding codes are not raised.
+- A failure is a Python exception: `UnknownJob`, `JobNotSucceeded`, `RecordError` for a row that fails a read rule, `JobResultTooLarge`, and the journal's `JournalError` subclasses (`jobs/errors.py:10-29`; `jobs/service.py:374-386`). Only `JobResultTooLarge` and `StartUndetermined` have a stable code, `jobs.result_too_large` (`jobs/errors.py:26-29`) and `jobs.start_undetermined` (`jobs/journal.py:161-171`). The other Part 2 finding codes are not raised.
 - The service enforces no kind or provider admission and no running-job limit. It bounds a job's log while the job runs: the supervisor copies the worker's stdout and stderr through one pipe into the log, writes the first `log_max_bytes` bytes (`JobService(log_max_bytes=...)`, default 16 MiB, an int of at least 1 or `ValueError`), then one line `benchhand: log truncated at <N> bytes`, and reads and discards the rest so the job runs to completion (`jobs/supervisor.py`, `_copy_bounded`). Nothing is masked.
 
 ### The journal row
@@ -67,18 +80,18 @@ A row that fails a read rule is unverifiable. `JobJournal.read` returns an `Unve
 
 ### Claim lookup
 
-`StartTransaction.claim_holder(key)` selects the row whose `claim_key` is `key`. It returns the row's entry, an `UnverifiableEntry` when the row fails a read rule, or `None` (`jobs/journal.py:531-539`). A caller has to handle all three. Judging that row is Part 2's key table. The journal decides nothing from it.
+`StartTransaction.claim_holder(key)` selects the row whose `claim_key` is `key`. It returns the row's entry, an `UnverifiableEntry` when the row fails a read rule, or `None` (`jobs/journal.py:559-567`). A caller has to handle all three. The service's keyed start judges that row as described above, and Part 2's key table replaces that judgement. The journal decides nothing from it.
 
 ### The claim move
 
 SQLite checks a UNIQUE column per statement, so the old claim must go before the new one arrives. `StartTransaction.insert_queued(entry, move_claim_from=...)` does both inside one `BEGIN IMMEDIATE` transaction, in this order (`jobs/journal.py:547-557,587-593`; spec 004 FR-028, FR-050):
 
-1. Clear the old row's `claim_key`. Its entry keeps its request key. The journal refuses the clear (`claim_not_movable`) unless the old row holds that claim, ended `failed`, `cancelled` or `interrupted` (`_CLAIM_MOVES_FROM`, `jobs/journal.py:85`), and has the same tool and inputs digest as the new entry (`_same_request`, `jobs/journal.py:491-494`).
+1. Clear the old row's `claim_key`. Its entry keeps its request key. The journal refuses the clear (`claim_not_movable`) unless the old row holds that claim, ended `failed`, `cancelled` or `interrupted` (`_CLAIM_MOVES_FROM`, `jobs/journal.py:85`), and has the same tool and inputs digest as the new entry (`same_request`, `jobs/journal.py:509-511`).
 2. Insert the new row as `queued`, with the claim, the key in its entry and no process.
 
 A step that fails spoils the transaction: every later step raises the same error, and leaving the block rolls back all of it, even when the block caught the error (`jobs/journal.py:518-575`). So a refused insert never commits a claim that it cleared first.
 
-`_same_request` is the journal's own guard until the key table is built (`STUB(bhn-55v)`, `jobs/journal.py:491`). It isn't the key table.
+`same_request` is the journal's own guard until the key table is built (`STUB(bhn-55v)`, `jobs/journal.py:506`). It isn't the key table.
 
 ### Commit and confirmation
 
@@ -89,7 +102,7 @@ A step that fails spoils the transaction: every later step raises the same error
 - A `COMMIT` that the deadline interrupted, whose rollback is confirmed, raises `JournalBusy`. Any other `COMMIT` failure raises `StartUndetermined`: the row may or may not exist.
 - The hold is cooperative once the commit's I/O starts: SQLite writes and syncs the WAL to its end, so a commit begun just before the deadline may end after it (`jobs/journal.py:497-502`). Spec 004 FR-055 words the hold as a rollback deadline, and the code can't keep that wording for such a commit.
 
-`JobJournal.confirm_queued(job_id, owner)` reads the committed row back directly from the file, outside any transaction and never from the queue. The row must be `queued`, of `job_id`, with `owner` as its owner. Anything else, a failed read included, raises `StartUndetermined` (`jobs/journal.py:725-741`). Nothing in the journal spawns: the caller spawns only after a confirmation.
+`JobJournal.confirm_queued(job_id, owner)` reads the committed row back with `JobJournal.reread`, directly from the file, outside any transaction and never from the queue. The row must be `queued`, of `job_id`, with `owner` as its owner (`confirms_start`). Anything else, a failed read included, raises `StartUndetermined` (`jobs/journal.py:513-523,764-784`). `reread` itself returns the row, an `UnverifiableEntry` or `None`, and raises the journal's error when the read fails. Nothing in the journal spawns: the caller spawns only after a confirmation.
 
 ### Reads, queued writes and pruning
 
@@ -97,8 +110,9 @@ A step that fails spoils the transaction: every later step raises the same error
 - `JobJournal.write(entry)` writes `running` with its process, or a final status. Contention or a failed write queues the write, in order, for the next call. The queue holds `queue_max` writes, a constructor argument whose default is 256 (`JOURNAL_QUEUE_MAX`). With that many queued, a write first tries to flush the queue. It raises `JournalBusy`, and every queued write stays, only when it still has to be queued and the queue is still full. An identical repeat of the job's latest queued write is accepted even then, and adds nothing (`jobs/journal.py:101-103,600-612,669-696,804-816`).
 - `JobJournal.flush()` writes the queued writes, first in first out, and returns False when contention stopped it (`jobs/journal.py:648-656`). The service calls it at the start of each call.
 - A queued write that a row rule refuses when it is written is reported in `refused_writes` (`jobs/journal.py:185-190,804-816`).
-- `JobJournal.open()` and `JobJournal.prune()` delete the final rows whose `finishedAt` is older than `journal_retention_days`, and return the deleted job ids for the caller to delete their files. An unfinished row is never pruned (`jobs/journal.py:467-481,635-641,743-750`).
-- The journal doesn't enforce `journal_max_rows`, doesn't delete files and doesn't prune after a final write.
+- `JobJournal.open()` and `JobJournal.prune()` delete the final rows whose `finishedAt` is older than `journal_retention_days`. Then, while the table holds more than `journal_max_rows`, they delete the oldest final rows by `finishedAt` as a time. The prune reads each candidate's entry only when it deletes or reports that row. They return the deleted job ids. An unfinished row is never pruned, so unfinished rows alone can keep the table over the cap. A final row that fails a read rule is kept and reported (`jobs/journal.py:482-505,796-806`).
+- The service's start deletes each pruned row's files by job id under `.benchhand/logs/jobs/`: `<jobId>.log`, `<jobId>.output.json` and `<jobId>.result.json`. A result path that the caller chose isn't touched (`jobs/service.py:274-294`).
+- The journal doesn't prune after a final write.
 
 ### The database stand-in
 
@@ -124,8 +138,7 @@ Nothing below is true of the running code. Each item names the bead that builds 
 | Item | Requirement | Bead |
 | --- | --- | --- |
 | Key table, claim lookup and the keyed start in `jobs/keys.py` | FR-019 to FR-028, research R4, R5 | `bhn-55v` |
-| Commit, confirm, fence and spawn in the start | FR-050 | `bhn-10c0` |
-| The service on the journal, journal fallback, final-write retry, pruning at start | FR-001 to FR-009 | `bhn-5qa`, `bhn-mol-zg6.5` |
+| The job fence and the job runner of FR-050 steps 3 and 4 | FR-014, FR-050 | descoped by the owner security cut (§5); `bhn-f2f5` for interrupted judging |
 | Pruning after each final write | FR-007, FR-049 | `bhn-mol-zg6.6` |
 | Owner judgement and the `interrupted` answer | FR-011 to FR-018 | `bhn-f2f5` |
 | Inputs digest in the journal entry (written by the service cutover; the key table compares it) | FR-020, FR-049 | `bhn-5qa`, `bhn-55v` |
@@ -163,7 +176,7 @@ A fence is necessary and not sufficient:
 
 This table amends research R5. R5 looked a key up in the entries. A lookup goes through the claim column, because an old row that gave up its claim still carries the key in its entry. A start skips that row: it neither replays it nor conflicts with it. The `jobs.key_conflict` reason names the key, and its next action is `jobs.status` of the claiming job.
 
-`_same_request` in the journal (Part 1) stays a guard under this table, and the move itself is the one Part 1 describes.
+`same_request` in the journal (Part 1) stays a guard under this table, and the move itself is the one Part 1 describes.
 
 ### The inputs digest in the journal entry (`bhn-5qa`, `bhn-55v`)
 
@@ -175,7 +188,11 @@ A journal digest and the audit's arguments digest of the same call agree, becaus
 
 ### The launch sequence (`bhn-10c0`)
 
-The journal gives steps 1 and 2 (Part 1). The service has to run all of them, in this order (FR-050):
+The start runs steps 1 and 2, the claim lookup and move, `jobs.start_undetermined` and `jobs.launch_failed` as Part 1 describes. What Part 1 doesn't do is the job fence and the job runner below.
+
+Superseded by the owner security cut (§5), bhn-10c0: the start takes no job fence, and the worker stays the supervisor of `jobs/process.py`, which stops the job's group with TERM, then KILL after the grace period. Interrupted judging is `bhn-f2f5`'s.
+
+History: the service was to run all of these steps, in this order (FR-050):
 
 1. One start transaction: claim lookup, the claim move when the key table says so, and the insert of the `queued` row. Commit.
 2. Confirm the commit by a reread. It must show this job id, `queued`, and this service as the owner.
@@ -241,7 +258,7 @@ finalise(finished: FinishedJob) -> bytes
 
 ### Finding codes
 
-Each code is stable and has the finding contract's code pattern. Result is the envelope status. None of these is raised by the code (Part 1). The last column names the bead that builds it.
+Each code is stable and has the finding contract's code pattern. Result is the envelope status. None of these is raised by the code, apart from `jobs.start_undetermined` and the `jobs.launch_failed` error text (Part 1). The last column names the bead that builds it.
 
 | Code | When | Result | Bead |
 | --- | --- | --- | --- |
@@ -266,12 +283,12 @@ Two codes are retired and no code raises them: `jobs.arguments_too_large` (a sta
 
 ### Settings behaviour
 
-`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces `log_max_bytes` only, as a live bound on the log (Part 1). It enforces none of the rest. The journal prunes by age only, as Part 1 says:
+`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces `log_max_bytes` as a live bound on the log, and `journal_retention_days` and `journal_max_rows` at start (Part 1). It enforces none of the rest:
 
 | Field | Over the limit | Bead |
 | --- | --- | --- |
-| `journal_retention_days` | finished rows older than this are pruned at start and after each final write | `bhn-mol-zg6.5` (at start), `bhn-mol-zg6.6` (after each final write) |
-| `journal_max_rows` | the oldest finished rows, and their files, are pruned at start and after each final write | `bhn-mol-zg6.5` (at start), `bhn-mol-zg6.6` (after each final write) |
+| `journal_retention_days` | finished rows older than this are pruned, with their files, at start (Part 1) and after each final write | `bhn-mol-zg6.6` (after each final write) |
+| `journal_max_rows` | the oldest finished rows, and their files, are pruned at start (Part 1) and after each final write | `bhn-mol-zg6.6` (after each final write) |
 | `max_running_jobs` | `jobs.too_many_running` | `bhn-bfou` |
 | `log_max_bytes` | the log keeps the first `<N>` bytes of the worker's output, as written, then the line `benchhand: log truncated at <N> bytes`. The log never grows past that while the job runs, and the job isn't stopped (`jobs/supervisor.py`, `_copy_bounded`) | `bhn-mol-zg6.9` |
 | `writer_wait_ms` | `jobs.journal_busy`, nothing spawned | `bhn-bfou` |

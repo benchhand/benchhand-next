@@ -47,6 +47,7 @@ from benchhand_contracts.models.jobs.job_schema import (
     JobSettings,
     JobStatus,
     ProcessIdentity,
+    ReRunCall,
 )
 
 from benchhand_core.jobs.errors import JobError
@@ -159,10 +160,14 @@ class JournalWriteFailed(JournalError):
 
 class StartUndetermined(JournalError):
     """A start's commit raised, or its reread didn't confirm the row, so whether the row exists is unknown.
-    Nothing may be spawned (FR-050)."""
+    Nothing may be spawned (FR-050). `retry` is the next action, the same call with its key, which the service
+    sets; the journal, which doesn't know the call, leaves it None."""
 
-    def __init__(self) -> None:
+    code = "jobs.start_undetermined"
+
+    def __init__(self, retry: ReRunCall | None = None) -> None:
         super().__init__("the start's commit could not be confirmed; nothing was spawned")
+        self.retry = retry
 
 
 class OutcomesUnwritten(JournalError):
@@ -202,9 +207,9 @@ class RefusedWrite:
 @dataclass(frozen=True)
 class Pruning:
     """One prune (FR-009, research R15). `pruned`: the job ids deleted, whose files the caller deletes.
-    `kept_unverifiable`: final rows past the retention that fail a read rule, kept as written and reported
-    without their payload (FR-016). `skipped`: no prune ran, because the writer was busy or the journal is off,
-    which `JobJournal.available` tells apart."""
+    `kept_unverifiable`: final rows past the retention or the row cap that fail a read rule, kept as written and
+    reported without their payload (FR-016). `skipped`: no prune ran, because the writer was busy or the journal
+    is off, which `JobJournal.available` tells apart."""
 
     pruned: tuple[str, ...] = ()
     kept_unverifiable: tuple[UnverifiableEntry, ...] = ()
@@ -474,20 +479,41 @@ def _write(connection: sqlite3.Connection, columns: _Columns) -> None:
         _update(connection, columns)
 
 
-def _prune(connection: sqlite3.Connection, cutoff: str) -> Pruning:
-    """Delete the final rows that finished before `cutoff` and pass the read rules; keep and report the rest."""
+def _prune(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> Pruning:
+    """Delete the final rows that finished before `cutoff`, then, while the table holds more than `max_rows`,
+    the oldest final rows, by `finished_at` as a time (FR-009, FR-055). A row is deleted only when it passes the
+    read rules; one that doesn't is kept and reported. An unfinished row is never a candidate. The candidates are
+    read as rowids, aged ones first and each part oldest first, and a row's entry is read only once the loop
+    takes it, so the prune reads no entry it doesn't delete or report."""
     with _immediate(connection):
-        rows = connection.execute(
-            "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-            " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs"
-            " WHERE status IN (?, ?, ?, ?) AND finished_at < ?",
-            (*_FINAL_VALUES, cutoff),
-        ).fetchall()
-        entries = [_verified(row) for row in rows]
-        pruned = tuple(entry.job_id for entry in entries if isinstance(entry, JobJournalEntry))
-        kept = tuple(entry for entry in entries if isinstance(entry, UnverifiableEntry))
+        (total,) = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()
+        candidates = connection.execute(
+            # julianday() returns NULL for second 60; the service writes finished_at from datetime, which never does
+            "SELECT rowid, coalesce(finished_at < ?, 0) AS aged FROM jobs WHERE status IN (?, ?, ?, ?)"
+            " ORDER BY aged DESC, julianday(finished_at), finished_at, job_id",
+            (cutoff, *_FINAL_VALUES),
+        )
+        pruned: list[str] = []
+        kept: list[UnverifiableEntry] = []
+        for rowid, aged in candidates:
+            if not aged and total - len(pruned) <= max_rows:
+                break
+            entry = _verified(_row_at(connection, rowid))
+            if isinstance(entry, UnverifiableEntry):
+                kept.append(entry)
+            else:
+                pruned.append(entry.job_id)
+        candidates.close()
         connection.executemany("DELETE FROM jobs WHERE job_id = ?", [(job_id,) for job_id in pruned])
-    return Pruning(pruned, kept)
+    return Pruning(tuple(pruned), tuple(kept))
+
+
+def _row_at(connection: sqlite3.Connection, rowid: int) -> tuple[Any, ...]:
+    return connection.execute(
+        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
+        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE rowid = ?",
+        (rowid,),
+    ).fetchone()
 
 
 def _cutoff(retention_days: int) -> str:
@@ -499,9 +525,22 @@ def _cutoff(retention_days: int) -> str:
 
 
 # STUB(bhn-55v): keys.py's table of research R5 decides replay, conflict or a fresh run before the insert. This
-# check keeps the claim of one request off another request's run, inside the start transaction, until then.
-def _same_request(old: JobJournalEntry, new: JobJournalEntry) -> bool:
+# check keeps the claim of one request off another request's run, inside the start transaction, and the service's
+# keyed start replays or moves a claim only for the same request, until then.
+def same_request(old: JobJournalEntry, new: JobJournalEntry) -> bool:
     return old.tool == new.tool and old.inputs_digest == new.inputs_digest
+
+
+def confirms_start(
+    entry: JobJournalEntry | UnverifiableEntry | None, job_id: str, owner: ProcessIdentity
+) -> bool:
+    """Whether a reread row confirms a start (FR-050 step 2): `queued`, of `job_id`, with `owner` as its owner."""
+    return (
+        isinstance(entry, JobJournalEntry)
+        and entry.job_id == job_id
+        and entry.status is JobStatus.queued
+        and entry.owner == owner
+    )
 
 
 class _Hold:
@@ -596,7 +635,7 @@ class StartTransaction:
 
     def _clear_claim(self, job_id: str, new: _Columns) -> None:
         claim_key, old = _changeable(self._connection, job_id)
-        movable = old.status in _CLAIM_MOVES_FROM and _same_request(old, new.checked)
+        movable = old.status in _CLAIM_MOVES_FROM and same_request(old, new.checked)
         if new.idempotency_key is None or claim_key != new.idempotency_key or not movable:
             raise RowRefused(RowRule.claim_not_movable)
         self._connection.execute("UPDATE jobs SET claim_key = NULL WHERE job_id = ?", (job_id,))
@@ -605,7 +644,8 @@ class StartTransaction:
 class JobJournal:
     """The `jobs` table over a `JobsDatabase`, or off for the session with the reason (research R2, R3, R14).
 
-    Every call but `confirm_queued` first writes the writes that an earlier call queued, in order (FR-008)."""
+    Every call but `confirm_queued` and `reread` first writes the writes that an earlier call queued, in order
+    (FR-008)."""
 
     def __init__(
         self,
@@ -743,31 +783,38 @@ class JobJournal:
         self._commit(connection, hold)
 
     def confirm_queued(self, job_id: str, owner: ProcessIdentity) -> JobJournalEntry:
-        """Read the committed start back (FR-050 step 2): a direct read of the file, outside any transaction and
-        never from the queue. Its row must be `queued`, of `job_id`, with `owner` as its owner. Anything else,
-        a failed read included, raises `StartUndetermined`, and nothing may be spawned."""
+        """Read the committed start back (FR-050 step 2) with `reread`. Its row must be `queued`, of `job_id`, with
+        `owner` as its owner. Anything else, a failed read included, raises `StartUndetermined`, and nothing may
+        be spawned."""
         try:
-            connection = self._conn()
-            row = None if connection.in_transaction else self._run(partial(_row, job_id=job_id))
+            entry = self.reread(job_id)
         except JournalError:
             raise StartUndetermined() from None
-        entry = None if row is None else _verified(row)
-        if (
-            not isinstance(entry, JobJournalEntry)
-            or entry.status is not JobStatus.queued
-            or entry.owner != owner
-        ):
+        if not isinstance(entry, JobJournalEntry) or not confirms_start(entry, job_id, owner):
             raise StartUndetermined()
         return entry
 
+    def reread(self, job_id: str) -> JobJournalEntry | UnverifiableEntry | None:
+        """The committed row of `job_id`: a direct read of the file, outside any transaction and never from the
+        queue, so a start's unconfirmed row can be told from no row (FR-050). Raises `JournalError` when the read
+        fails, `JournalUnavailable` when the journal is off."""
+        connection = self._conn()
+        if connection.in_transaction:
+            raise JournalError("the journal's connection is still inside a transaction")
+        row = self._run(partial(_row, job_id=job_id))
+        return None if row is None else _verified(row)
+
     def prune(self) -> Pruning:
-        """Delete the finished rows whose `finishedAt` is older than `journal_retention_days` (FR-009, research
-        R15); the caller deletes their files. A queued or running row is never pruned, and a row that fails a
-        read rule stays as written and is reported (FR-016). Raises `JournalBusy` when the queued writes can't be
-        written first."""
+        """Delete the finished rows whose `finishedAt` is older than `journal_retention_days`, then the oldest
+        finished rows while the table holds more than `journal_max_rows` (FR-009, FR-055, research R15); the
+        caller deletes their files. A queued or running row is never pruned, so the table may stay over
+        `journal_max_rows`, and a row that fails a read rule stays as written and is reported (FR-016). Raises
+        `JournalBusy` when the queued writes can't be written first."""
         if not self._flush():
             raise JournalBusy()
-        return self._run(partial(_prune, cutoff=_cutoff(self._settings.journal_retention_days)))
+        settings = self._settings
+        cutoff = _cutoff(settings.journal_retention_days)
+        return self._run(partial(_prune, cutoff=cutoff, max_rows=settings.journal_max_rows))
 
     def _conn(self) -> sqlite3.Connection:
         if self._off is not None:

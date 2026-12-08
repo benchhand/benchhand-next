@@ -730,6 +730,56 @@ def test_an_unverifiable_final_row_is_never_pruned(project: Path, journal: JobJo
     assert has_row(project, entry.job_id)
 
 
+class TracedStateDatabase(LocalStateDatabase):
+    """The stand-in, recording each statement its connections run, as SQLite's trace callback reports it."""
+
+    def __init__(self, project_root: Path, statements: list[str]) -> None:
+        super().__init__(project_root)
+        self._statements = statements
+
+    def connect(self, wait_ms: int) -> sqlite3.Connection:
+        connection = super().connect(wait_ms)
+        connection.set_trace_callback(self._statements.append)
+        return connection
+
+
+def entry_reads(statements: list[str]) -> list[str]:
+    return [sql for sql in statements if "CAST(entry AS BLOB)" in sql]
+
+
+def test_the_prune_reads_the_entry_of_only_the_rows_it_prunes(project: Path, journal: JobJournal) -> None:
+    """FR-055: the prune reads no entry of a row it keeps, so a large table of large entries costs only the
+    rows it deletes, each read alone by its rowid."""
+    job_ids = [f"job00000000{n}" for n in range(1, 7)]
+    for days, job_id in zip((6, 5, 4, 3, 2, 1), job_ids, strict=True):
+        journal.write(
+            ended(started(journal, queued(job_id, key=None)), JobStatus.succeeded, ago(timedelta(days)))
+        )
+    statements: list[str] = []
+    with closing(JobJournal(TracedStateDatabase(project, statements))) as restarted:
+        assert restarted.open() == Pruning()
+    assert entry_reads(statements) == []  # nothing aged and the table under the cap: no entry read
+    statements.clear()
+    settings = JobSettings(journal_max_rows=4)
+    with closing(JobJournal(TracedStateDatabase(project, statements), settings)) as capped:
+        assert capped.open() == Pruning(tuple(job_ids[:2]))
+    reads = entry_reads(statements)
+    assert len(reads) == 2 and all("WHERE rowid = " in sql for sql in reads)
+
+
+def test_the_row_cap_prunes_the_earlier_of_two_rows_finished_in_the_same_second(
+    project: Path, journal: JobJournal
+) -> None:
+    """A timestamp's text doesn't order whole and fractional seconds: `41Z` is before `41.500Z` but sorts
+    after it."""
+    second = ago(timedelta(days=1)).removesuffix("Z")
+    for job_id, finished_at in (("job000000001", f"{second}Z"), ("job000000002", f"{second}.500Z")):
+        journal.write(ended(started(journal, queued(job_id, key=None)), JobStatus.succeeded, finished_at))
+    with closing(JobJournal(LocalStateDatabase(project), JobSettings(journal_max_rows=1))) as capped:
+        assert capped.open() == Pruning(("job000000001",))
+    assert has_row(project, "job000000002")
+
+
 def test_the_stand_in_carries_its_stub_marker() -> None:
     lines = inspect.getsource(journal_module).splitlines()
     declared = lines.index("class LocalStateDatabase:")
