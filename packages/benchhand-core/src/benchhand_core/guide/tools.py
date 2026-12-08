@@ -16,14 +16,17 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable, Sequence
 
+import pydantic
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.flow.guide_schema import GuideTool
 
-from benchhand_core.guide.fragments import GuideReader, section
+from benchhand_core.guide.fragments import FragmentInvalid, GuideReader, section
 
 __all__ = ["listed_tools", "relevant_tools"]
 
 _TOOLS_ANCHOR = "tools"
+_NOTE_SUBJECT = "tool notes"
+_NOTE_INVALID = "A tool's note in the tool notes is not text the guide contract takes, such as an empty note."
 _LISTED_TOOL = re.compile(r"^- `([^`]+)`$", re.MULTILINE)
 
 
@@ -43,7 +46,10 @@ def relevant_tools(
     """The tools relevant now, each with its note: ``checks``, the fragment's listed tools and the tools of
     ``next_actions``, each once, without any of ``checks_off``."""
     names = dict.fromkeys([*checks, *listed_tools(fragment), *(action.tool for action in next_actions)])
-    return [GuideTool(tool=name, note=_note(reader, name)) for name in names if name not in checks_off]
+    try:
+        return [GuideTool(tool=name, note=_note(reader, name)) for name in names if name not in checks_off]
+    except pydantic.ValidationError:
+        raise FragmentInvalid(_NOTE_SUBJECT, _NOTE_INVALID) from None
 
 
 def _note(reader: GuideReader, tool: str) -> str:

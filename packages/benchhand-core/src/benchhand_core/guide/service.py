@@ -30,6 +30,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import pydantic
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.flow.flow_schema import FlowGuides, FlowStages
@@ -45,7 +46,7 @@ from benchhand_core.envelope.builder import JOB_FOLLOW_UP_TOOL, ResultParts, bui
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 from benchhand_core.guide.tools import relevant_tools
 from benchhand_core.record.finding import Finding, Severity
-from benchhand_core.record.formats import parse_yaml
+from benchhand_core.record.formats import FormatError, parse_yaml
 
 __all__ = [
     "FLOW_GUIDE",
@@ -73,10 +74,11 @@ UNIT_UNKNOWN = "guide.unit_unknown"
 
 _GOAL = "Goal: "
 _REUSE_HEADER = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
-_TITLE = "# "
+_HEADING = re.compile(r"#{1,6}\s")
 _FLOW_SUBJECT = "shipped flow"
 _FLOW_UNREADABLE = "The shipped flow could not be read ({errno})."
-_NO_GOAL = "A lead guide fragment holds no paragraph after its title to give the stage's goal."
+_FLOW_INVALID = "The shipped flow is not valid YAML of the flow contract's stages."
+_NO_GOAL = "A lead guide fragment holds no paragraph after its opening heading to give the stage's goal."
 _ROLE_MESSAGE = "The flow names no such role."
 _ROLE_REASON = "The flow names no such role; call the guide as the lead."
 _ROLE_AGAIN = "call the guide as the lead"
@@ -237,7 +239,10 @@ def _stages(reader: GuideReader) -> FlowStages:
     except OSError as failure:
         name = errno.errorcode.get(failure.errno or 0, "OSError")
         raise FragmentInvalid(_FLOW_SUBJECT, _FLOW_UNREADABLE.format(errno=name)) from None
-    return FlowStages.model_validate(parse_yaml(data.decode("utf-8"))["stages"])
+    try:
+        return FlowStages.model_validate(parse_yaml(data.decode("utf-8"))["stages"])
+    except (UnicodeDecodeError, FormatError, pydantic.ValidationError, KeyError, TypeError):
+        raise FragmentInvalid(_FLOW_SUBJECT, _FLOW_INVALID) from None
 
 
 def _guides(stages: FlowStages, stage: Stage) -> FlowGuides:
@@ -267,10 +272,12 @@ def _render(reader: GuideReader, fragment: str) -> str:
 
 
 def _goal(lead: str) -> str:
-    """The first paragraph after the title of a lead fragment, without its ``Goal:`` label (research R15)."""
+    """The first paragraph after the opening heading of a lead fragment, of any level, without its ``Goal:``
+    label (research R15). A whole file opens with its title, and a section with its own heading."""
     lines = lead.splitlines()
-    if lines and lines[0].startswith(_TITLE):
-        lines = lines[1:]
+    first = next((index for index, line in enumerate(lines) if line.strip()), len(lines))
+    if first < len(lines) and _HEADING.match(lines[first]):
+        lines = lines[first + 1 :]
     paragraph: list[str] = []
     for line in lines:
         if line.strip():

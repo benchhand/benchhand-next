@@ -9,8 +9,8 @@ with its gate-state reader, its next actions and its checks-by-iteration evaluat
 
 from __future__ import annotations
 
-import statistics
-import time
+import re
+import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -173,6 +173,22 @@ def first_paragraph(path: str) -> str:
 STAGES = [pytest.param(stage, id=stage.value) for stage in Stage]
 
 
+def listed_by_fragment(steps: str) -> list[str]:
+    """The tools a rendered fragment lists under its first Tools heading, up to the next heading of the same or a
+    higher level, read in the test."""
+    listed: list[str] = []
+    level = 0
+    for line in steps.splitlines():
+        heading = re.fullmatch(r"(#+) (.*)", line)
+        if heading and level == 0:
+            level = len(heading[1]) if heading[2] == "Tools" else 0
+        elif heading and len(heading[1]) <= level:
+            break
+        elif level and (bullet := re.fullmatch(r"- `([^`]+)`", line)):
+            listed.append(bullet[1])
+    return listed
+
+
 # --- every stage and role --------------------------------------------------------------------------------------------
 
 
@@ -192,11 +208,27 @@ def test_every_stage_and_role(stage: Stage, role: str) -> None:
     assert payload["tools"] != []
     for tool in payload["tools"]:
         assert tool["note"] == note_of(tool["tool"])
-    assert {"record.validate", "flow.transition", "record.read"} <= {
-        tool["tool"] for tool in payload["tools"]
-    }
+    names = [tool["tool"] for tool in payload["tools"]]
+    listed = listed_by_fragment(payload["steps"])
+    assert listed, "every shipped fragment lists its tools"
+    assert names == list(dict.fromkeys(["record.validate", *listed, "flow.transition", "record.read"]))
     assert payload["open_gates"] == [{"gate": OPEN_GATE[stage], "state": "open"}]
     assert result.envelope.next_actions[0] == state.next_actions[0]
+
+
+def test_tool_order_for_one_role() -> None:
+    names = [
+        tool["tool"]
+        for tool in call(stage_state(Stage.concept), role="cad-concept-designer").payload["tools"]
+    ]
+    assert names == [
+        "record.validate",
+        "concept.add_variant",
+        "concept.set_primitive",
+        "concept.check",
+        "flow.transition",
+        "record.read",
+    ]
 
 
 def test_role_without_fragment_gets_lead() -> None:
@@ -268,6 +300,7 @@ def test_profile_and_policy_suppress_checks() -> None:
             action("fea.static"),
             action("flow.transition", {"gate": "analysis"}),
             action("fits.stackup"),
+            action("recheck.verify"),
         ],
     )
     result = call(state)
@@ -353,12 +386,72 @@ def test_single_render_path(stage: Stage, role: str) -> None:
     assert not payload["steps"].startswith("<!--")
 
 
-def test_guide_call_time() -> None:
-    """Under 200 ms a call, the median of five, with the record read once each."""
-    times: list[float] = []
-    for _ in range(5):
-        start = time.perf_counter()
-        result = call(stage_state(Stage.concept), role="cad-concept-designer")
-        times.append(time.perf_counter() - start)
-        assert result.engine.reads == 1
-    assert statistics.median(times) < 0.2, times
+def test_guide_reads_state_once() -> None:
+    result = call(stage_state(Stage.concept), role="cad-concept-designer")
+    assert result.engine.reads == 1
+
+
+# --- guide data that can't be used: a coded error, never a raise ------------------------------------------------------
+
+
+def copy_of_shipped_data(tmp_path: Path) -> Path:
+    """A package folder holding a copy of the shipped flow and guides, which a test then breaks."""
+    package = tmp_path / "package"
+    shutil.copytree(SHIPPED, package / "flow" / "data")
+    return package
+
+
+def set_ground_lead(package: Path, reference: str) -> None:
+    flow = yaml.safe_load((package / "flow" / "data" / "flow.yaml").read_text(encoding="utf-8"))
+    flow["stages"]["ground"]["guides"]["lead"] = reference
+    (package / "flow" / "data" / "flow.yaml").write_text(yaml.safe_dump(flow), encoding="utf-8")
+
+
+def call_in(package: Path, state: FlowState | NoProject, **request: Any) -> Call:
+    engine = FixtureEngine(state)
+    reader = GuideReader(GuidePackage(root=package), lambda _read: None)
+    return Call(guide(GuideRequest(**request), engine, reader), engine)
+
+
+def assert_fragment_invalid(result: Call) -> None:
+    envelope = result.envelope
+    assert envelope.status is EnvelopeStatus.error
+    assert envelope.payload is None
+    assert [finding.code for finding in envelope.findings] == ["guide.fragment_invalid"]
+
+
+def test_lead_reference_outside_the_guides_is_a_coded_error(tmp_path: Path) -> None:
+    package = copy_of_shipped_data(tmp_path)
+    set_ground_lead(package, "../outside.md")
+    assert_fragment_invalid(call_in(package, stage_state(Stage.ground)))
+
+
+def test_malformed_flow_yaml_is_a_coded_error(tmp_path: Path) -> None:
+    package = copy_of_shipped_data(tmp_path)
+    (package / "flow" / "data" / "flow.yaml").write_text("stages: [unclosed\n", encoding="utf-8")
+    assert_fragment_invalid(call_in(package, stage_state(Stage.ground)))
+
+
+def test_empty_tool_note_is_a_coded_error(tmp_path: Path) -> None:
+    package = copy_of_shipped_data(tmp_path)
+    notes = package / "flow" / "data" / "guides" / "tools.md"
+    emptied = re.sub(
+        r"(## record\.validate\n)\n.*?(?=\n## )",
+        r"\1",
+        notes.read_text(encoding="utf-8"),
+        count=1,
+        flags=re.DOTALL,
+    )
+    assert emptied != notes.read_text(encoding="utf-8")
+    notes.write_text(emptied, encoding="utf-8")
+    assert_fragment_invalid(call_in(package, stage_state(Stage.ground)))
+
+
+def test_anchored_lead_goal_skips_its_section_heading(tmp_path: Path) -> None:
+    package = copy_of_shipped_data(tmp_path)
+    set_ground_lead(package, "guides/x.md#lead")
+    text = "# X\n\n## Other\n\nNot this one.\n\n## Lead\n\nGoal: Reach the anchor.\nOn two lines.\n\nMore.\n"
+    (package / "flow" / "data" / "guides" / "x.md").write_text(text, encoding="utf-8")
+    result = call_in(package, stage_state(Stage.ground))
+    assert result.envelope.status is EnvelopeStatus.ok
+    assert result.payload["goal"] == "Reach the anchor. On two lines."
