@@ -113,7 +113,19 @@ def test_an_admin_descriptor_may_name_its_command_line() -> None:
     assert BenchhandToolDescriptorProvisional.model_validate(_descriptor("admin")).cli_command is None
 
 
-@pytest.mark.parametrize("command", ["provider cli_admin", "benchhand", "benchhand ", "benchhand  setup"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "provider cli_admin",
+        "benchhand",
+        "benchhand ",
+        "benchhand  setup",
+        "benchhand \t",
+        "benchhand \n",
+        "benchhand setup\nrm",
+        "benchhand setup ",
+    ],
+)
 def test_a_command_line_that_is_not_a_benchhand_command_is_refused(command: str) -> None:
     descriptor = {**_descriptor("admin"), "cli_command": command}
 

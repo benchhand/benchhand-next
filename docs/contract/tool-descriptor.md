@@ -16,11 +16,10 @@ Built:
 Planned, so nothing in the code does it yet:
 
 - the chain's steps: argument validation, the policy and stage check, the audit, provenance, the cache and telemetry
-- dispatch, including the refusal of an `admin` descriptor on the MCP and debug surfaces
 - the server, which registers MCP tools from the registry and leaves out a tool whose flag is off
 - the host receiving the bundled schemas
 
-Each of the six step positions of `Chain` passes the call through. The body receives its arguments as given, and `Chain` runs an admin body on any surface. A name the chain doesn't know raises `KeyError`. The sections below mark each planned behaviour.
+Each of the six step positions of `Chain` passes the call through. Dispatch comes first. It refuses an `admin` descriptor on the MCP and debug surfaces with a next action that names its command line: `cli_command` when the descriptor sets it, or else `benchhand` and the words of the tool's name. It also refuses a name the chain doesn't know and arguments that fail to parse. The sections below mark each planned behaviour.
 
 ## What the author writes
 
