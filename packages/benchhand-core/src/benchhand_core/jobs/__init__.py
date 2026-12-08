@@ -7,11 +7,20 @@ cancellation."""
 
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 
+from benchhand_core.jobs.checkpoints import (
+    Checkpoints,
+    CheckpointScope,
+    CheckpointStore,
+    MemoryCheckpointStore,
+)
 from benchhand_core.jobs.errors import JobError, JobNotSucceeded, RecordError, UnknownJob
 from benchhand_core.jobs.identity import Unsupported, process_identity
 from benchhand_core.jobs.service import JobService, JobSpec, JobStart, LegacyRunFolder, StartReport
 
 __all__ = [
+    "CheckpointScope",
+    "CheckpointStore",
+    "Checkpoints",
     "JobError",
     "JobHandle",
     "JobNotSucceeded",
@@ -19,6 +28,7 @@ __all__ = [
     "JobSpec",
     "JobStart",
     "LegacyRunFolder",
+    "MemoryCheckpointStore",
     "RecordError",
     "StartReport",
     "UnknownJob",
