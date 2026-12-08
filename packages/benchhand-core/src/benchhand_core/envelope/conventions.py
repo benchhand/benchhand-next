@@ -5,8 +5,8 @@
 """How a finding is worded so that a unit can act on it without opening another result file (spec 008 B2).
 
 A finding about a measured quantity names its subject, the measured value with its unit and the limit it was
-judged against, in its message (FR-012; prototype bead benchhand-u9o7). The structured ``measured`` and ``limit``
-quantities of ``common/finding`` follow in bhn-h84y, which fills them from the same arguments."""
+judged against, in its message (FR-012; prototype bead benchhand-u9o7), and in the structured ``measured`` and
+``limit`` quantities of ``common/finding`` (B8), which hold the same value, limit and unit."""
 
 from __future__ import annotations
 
@@ -45,10 +45,19 @@ def measurement_finding(  # noqa: PLR0913 - one measured quantity has this many 
 ) -> Finding:
     """A finding that the measured ``what`` of ``subject`` broke its ``limit``. The message reads
     ``LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum``: the subject, the value with its unit and the
-    limit with its unit. The caller judged the value, this only words the result; ``bound`` says which side of the
+    limit with its unit; ``measured`` and ``limit`` carry the same numbers as spec 005 quantities in ``unit``, which must
+    be one of the units of ``common/quantity``. The caller judged the value, this only words the result; ``bound`` says which side of the
     limit the value is on."""
     side = "below" if bound == "minimum" else "above"
     message = f"{subject} {what} {_number(value)} {unit} is {side} the {_number(limit)} {unit} {bound}"
     return Finding.model_validate(
-        {"code": code, "severity": severity, "path": path, "message": message, "subject": subject}
+        {
+            "code": code,
+            "severity": severity,
+            "path": path,
+            "message": message,
+            "subject": subject,
+            "measured": {"value": value, "units": unit},
+            "limit": {"value": limit, "units": unit},
+        }
     )
