@@ -114,7 +114,8 @@ def test_the_cycle_refusal_points_at_the_back_edge_not_at_a_value_the_copy_fixed
         ProviderManifest.model_validate(_cyclic_timeouts(loop))
     errors = refused.value.errors()
     assert [(error["rule"], error["quote"]) for error in errors] == [("i-json", None)]
-    assert errors[0]["pointer"].endswith("/again"), errors
+    pointer = errors[0]["pointer"]
+    assert isinstance(pointer, str) and pointer.endswith("/again"), errors
 
 
 def test_a_cycle_through_a_tuple_is_refused_not_recursed() -> None:
