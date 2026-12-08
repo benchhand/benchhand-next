@@ -108,20 +108,36 @@ def _stated(violation: ContractViolation) -> ContractViolation:
     return stated
 
 
-def _wire(value: Any) -> Any:
+def _wire(value: Any, open_copies: dict[int, Any] | None = None) -> Any:
     """``value`` as JSON would carry it: a model by ``to_wire``'s rules, an enum by its value, a tuple as a
-    list. A plain string stays a string, and a dict keeps its keys, so the schema sees what the caller gave."""
+    list. A plain string stays a string, and a dict keeps its keys, so the schema sees what the caller gave.
+
+    A container that holds itself is not copied again: the back-edge gets the copy still being built, so the copy
+    holds the same cycle at the same place and the schema check refuses it there with the i-json rule, instead of
+    the copy recursing forever. A container reached twice without holding itself is copied at each place."""
     if isinstance(value, SchemaCheckedModel):
         return value.to_wire()
     if isinstance(value, BaseModel):
         return value.model_dump(mode="json", by_alias=True, exclude_unset=True, warnings=False)
-    if isinstance(value, dict):
-        return {key: _wire(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_wire(item) for item in value]
     if isinstance(value, Enum):
-        return _wire(value.value)
-    return to_jsonable_python(value)
+        return _wire(value.value, open_copies)
+    if not isinstance(value, (dict, list, tuple)):
+        return to_jsonable_python(value)
+    open_copies = {} if open_copies is None else open_copies
+    if id(value) in open_copies:
+        return open_copies[id(value)]
+    copy: dict[Any, Any] | list[Any] = {} if isinstance(value, dict) else []
+    open_copies[id(value)] = copy
+    try:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                copy[key] = _wire(item, open_copies)  # type: ignore[index]
+        else:
+            for item in value:
+                copy.append(_wire(item, open_copies))  # type: ignore[union-attr]
+        return copy
+    finally:
+        del open_copies[id(value)]
 
 
 class SchemaCheckedModel(BaseModel):
