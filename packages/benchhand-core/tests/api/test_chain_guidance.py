@@ -31,19 +31,25 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
 from benchhand_core.record.finding import Finding, Severity
-from middleware.conftest import encoded, write_registry
+from contracts_gen.normalise import LiftedTool
+from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
+from contracts_gen.tools import write_tool_registry
+from middleware.conftest import encoded, tool_descriptor, write_registry
 
 from .conftest import READ, TOOLS, context, synthetic_descriptors
 
 ARGUMENTS = encoded({})
+VALID_ENVELOPE = {"status": "ok", "warm": False, "warm_reason": "cold", "findings": [], "next_actions": []}
 WARNING = Finding(
     code="synthetic.step_warning", severity=Severity.warning, path="benchhand.toml", message="w"
 )
 LATE_WARNING = Finding(
     code="synthetic.late_warning", severity=Severity.warning, path="hw/x.yaml", message="l"
 )
+ERROR = Finding(code="synthetic.step_error", severity=Severity.error, path="benchhand.toml", message="e")
 INFO = Finding(code="synthetic.body_info", severity=Severity.info, path="benchhand.toml", message="i")
 BODY_CODES = ["synthetic.body_info"]
+UNDER_THE_BUDGET = 4000
 
 
 @dataclass
@@ -92,6 +98,25 @@ def registry(tmp_path: Path) -> ToolRegistry:
     )
 
 
+ENVELOPE_TOOL = "synthetic.envelope_input"
+PAYLOAD_CONTRACT = "../tool/descriptor.schema.json#/$defs/ToolAnnotations"
+"""The packaged envelope contract, which stands in for an input contract that declares fields, as in
+``test_validation_step``. The synthetic tools take none, so no argument of theirs has a pointer."""
+
+
+@pytest.fixture
+def argument_registry(tmp_path: Path) -> ToolRegistry:
+    """A registry of one tool whose input contract is the envelope's, so a wrong ``status`` is refused at
+    ``/status``."""
+    descriptor = tool_descriptor(ENVELOPE_TOOL).model_dump(mode="json", exclude_none=True)
+    tool = LiftedTool("envelope/envelope.schema.json", None, descriptor, PAYLOAD_CONTRACT)
+    folder = tmp_path / "argument-tools"
+    write_tool_registry([tool], load_contracts(REPO_ROOT / SCHEMAS_OUT), REPO_ROOT / MODELS_OUT, folder)
+    return ToolRegistry.load(
+        {ENVELOPE_TOOL: body_with_an_info}, defined_flags=set(), enabled_flags=set(), folder=folder
+    )
+
+
 def steps_of(registry: ToolRegistry, **replaced: object) -> ChainSteps:
     """The real six steps, with the named ones replaced."""
     schemas = {name: registry.schemas(name) for name in TOOLS}
@@ -107,14 +132,16 @@ def assert_valid(result: Envelope) -> None:
 
 
 @pytest.mark.parametrize("surface", [Surface.mcp, Surface.cli])
-def test_validation_refusal_first(registry: ToolRegistry, surface: Surface) -> None:
-    result = registry.chain(ChainSlots()).call(READ, encoded({"stray": 1}), context(surface))
+def test_validation_refusal_first(argument_registry: ToolRegistry, surface: Surface) -> None:
+    result = argument_registry.chain(ChainSlots()).call(
+        ENVELOPE_TOOL, encoded(VALID_ENVELOPE | {"status": 5}), context(surface)
+    )
 
     assert result.status is EnvelopeStatus.error
     assert result.findings[0].code == findings.VALIDATION_ARGUMENT_INVALID
     assert result.findings[0].argument is not None
     pointer = result.findings[0].argument.pointer
-    assert pointer
+    assert pointer == "/status"
     assert result.guidance is not None
     assert f"{findings.VALIDATION_ARGUMENT_INVALID} " in result.guidance
     assert f'argument "{pointer}"' in result.guidance
@@ -139,9 +166,16 @@ def assert_warning_first_and_named(result: Envelope) -> None:
 
 
 def test_step_added_finding_ordered(registry: ToolRegistry) -> None:
-    result = added_before_the_body_findings(registry, Surface.mcp)
+    """A step's error goes ahead of the body's information finding, and the guidance names it as blocking."""
+    steps = steps_of(registry, cache=AddsOnTheWay(ERROR, []))
 
-    assert_warning_first_and_named(result)
+    result = chain_over(registry, steps).call(READ, ARGUMENTS, context(Surface.mcp))
+
+    assert [item.code for item in result.findings] == [ERROR.code, *BODY_CODES]
+    assert result.guidance is not None
+    assert result.guidance.startswith(f"The first finding blocks: {ERROR.code} ")
+    assert '"benchhand.toml"' in result.guidance
+    assert_valid(result)
 
 
 def test_cli_surface_refreshed(registry: ToolRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,6 +198,9 @@ def test_uncut_mcp_refreshed(registry: ToolRegistry) -> None:
     """An MCP result well under the budget is not cut, and still gets the order and guidance re-derived."""
     result = added_before_the_body_findings(registry, Surface.mcp)
 
+    assert len(result.model_dump_json()) < UNDER_THE_BUDGET
+    assert bounding.cuts(context(Surface.mcp))
+
     assert_warning_first_and_named(result)
 
 
@@ -171,17 +208,13 @@ def test_uncut_mcp_refreshed(registry: ToolRegistry) -> None:
 def test_a_finding_added_after_the_cut_is_appended_and_changes_neither_order_nor_guidance(
     registry: ToolRegistry, surface: Surface
 ) -> None:
-    refreshed_before = []
-    audit_seen: list[list[str | None]] = []
-    steps = steps_of(registry, audit=AddsOnTheWay(LATE_WARNING, audit_seen))
-    refreshed_before.append(
-        chain_over(registry, steps_of(registry)).call(READ, ARGUMENTS, context(surface)).guidance
-    )
+    without = chain_over(registry, steps_of(registry)).call(READ, ARGUMENTS, context(surface))
+    steps = steps_of(registry, audit=AddsOnTheWay(LATE_WARNING, []))
 
     result = chain_over(registry, steps).call(READ, ARGUMENTS, context(surface))
 
     assert [item.code for item in result.findings] == [*BODY_CODES, LATE_WARNING.code]
-    assert result.guidance == refreshed_before[0]
+    assert result.guidance == without.guidance
     assert_valid(result)
 
 
