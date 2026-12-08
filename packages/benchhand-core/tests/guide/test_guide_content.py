@@ -1116,11 +1116,15 @@ def test_the_release_guide_names_the_inputs_of_the_release_step_and_shows_the_bl
     packet = text.index("`flow.gate_packet`")
     blockers = text.index("It shows the release blockers before you ask")
     asks = text.index("Ask the user to approve the release")
-    call = text.index("call `flow.transition` as the release next action of the gate packet gives it")
+    call = text.index("call `flow.transition` with the release action that the engine offers")
     assert packet < blockers < asks < call
     step = text[call : text.index("After the approval")]
     assert "the frozen `version` from the design freeze" in step
-    assert "Take the rest of the call's inputs from that next action" in step
+    assert "Take the rest of the call's inputs from it and do not build them yourself" in step
+    # FR-057 promises the release action on the stage-check refusal, not in the gate packet: no packet source, and
+    # a stop when the engine offers none.
+    assert "next action of the gate packet" not in text
+    assert "If the engine offers no release action" in step and "keep the gate open and stop" in step
     assert "gate `release`, status `approved`" not in text
     assert (
         "the current freeze of the version and the evidence that the profile requires" in text[blockers:asks]
