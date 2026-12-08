@@ -99,3 +99,59 @@ Use it to start one viewer for the scene directory, and give the user its URL. E
 ## preview.stop
 
 Use it to stop the viewer when the gate has passed or the session ends. Tell the user first that the URL is going away.
+
+## flow.impact
+
+Use it after a change, to see which parts, dependents, cases and checks the change makes stale. Run only the stale ones again, and recheck from the earliest stage the change affects.
+
+## checks.run
+
+Use it to run the checks that the flow selects for a version, in their fail-fast order, and to read their results. Run it after you build a version, before a provisional gate, for the full check, and again for any result that has gone stale. A changed-only check or a smoke sweep is not a full check.
+
+## result.retrieve
+
+Use it to read the rest of a result that a tool returned in part, with the handle that result gave. It only reads.
+
+## fea.case_from_requirement
+
+Use it to write a finite-element case from a requirement: the part, the supports, the loads and the mesh, with the load of the use case. Check the face selectors and the units before you run the case.
+
+## fea.stop_reaction
+
+Use it for the reaction of a hard stop that a load path depends on. It reads the modeled contact, never a hand estimate. Run it before a finite-element case that names the stop's reaction.
+
+## motion.plan
+
+Use it to write a motion plan from the use cases, with named segments and a camera for each, and to check that the plan covers them. Revise the plan until its coverage passes.
+
+## motion.access
+
+Use it to check that an assembly step has its insertion path and its tool access. Nominal motion and a seated final geometry do not prove either.
+
+## motion.play
+
+Use it to check the play and the clearance of a joint or an interface against its criterion.
+
+## motion.simulate
+
+Use it to solve a mechanism with coupled joints in the assembly solver. Only the joints that the solver solved count as independent evidence.
+
+## recheck.verify
+
+Use it before you commit a change to the record, to check that the stamp of the last full recheck still matches the record. A refusal names the reason. Fix it, and verify again.
+
+## evidence.digest
+
+Use it at the design freeze, after all the required evidence is accepted, to get the digest of that evidence. The freeze records it beside the hash of the sealed manifest.
+
+## version.seal
+
+Use it at the design freeze to snapshot the record and the latest build outputs of a version. The user approves the sealed manifest, and the approval carries its hash.
+
+## docset.build
+
+Use it at the release, to build the guides that the record derives for the frozen version and the revision, with the UTC date of the release run. It states only what the record states, and infers no tool or process setting.
+
+## release.package
+
+Use it at the release stage, after the user has approved the release gate. It seals the package of the frozen version for a revision, and it refuses and seals nothing while an item is missing, stale or failing. Never reuse a revision.

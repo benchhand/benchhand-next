@@ -6,8 +6,8 @@
 
 The guides sit beside the shipped flow, in flow/data/guides/, and flow.yaml names each by a path relative to itself.
 Each test reads the stages and roles from a loaded flow, never from flow.yaml by hand, and reads the guides as
-files. This unit covers four stages. The others skip through COVERED, and the later units add their files and
-extend that list.
+files. This unit covers nine stages. The others skip through COVERED, and the later unit adds its files and
+extends that list.
 """
 
 from __future__ import annotations
@@ -35,9 +35,26 @@ FIXTURE_FLOW = PROTOTYPE_FLOW / "flow.yaml"
 SHIPPED_FLOW = SHIPPED / "flow.yaml"
 
 STAGES = [stage.value for stage in Stage]
-COVERED = ("ground", "intent", "specify", "concept")
+COVERED = (
+    "ground",
+    "intent",
+    "specify",
+    "concept",
+    "analysis",
+    "critique",
+    "reconcile",
+    "design_freeze",
+    "release",
+)
+
+
+def guide_file(stage_name: str) -> str:
+    """The guide file of a stage: its id with hyphens, as design_freeze has design-freeze.md."""
+    return f"guides/{stage_name.replace('_', '-')}.md"
+
+
 GUIDE_PATHS = tuple(
-    f"packages/benchhand-core/src/benchhand_core/flow/data/guides/{stage}.md" for stage in COVERED
+    f"packages/benchhand-core/src/benchhand_core/flow/data/{guide_file(stage)}" for stage in COVERED
 )
 
 REQUIREMENTS = "https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json"
@@ -589,7 +606,8 @@ def test_a_guide_that_waits_for_approval_gives_the_path_for_a_gate_that_does_not
 
 
 @pytest.mark.parametrize(
-    ("stage_name", "anchor"), [("intent", "the-intent-gate"), ("concept", "the-variant-gate")]
+    ("stage_name", "anchor"),
+    [("intent", "the-intent-gate"), ("concept", "the-variant-gate"), ("analysis", "the-analysis-gate")],
 )
 def test_the_gate_section_gives_both_paths(
     stage_name: str, anchor: str, shipped_guides: dict[str, dict[str, str]]
@@ -630,8 +648,30 @@ def test_the_guides_name_no_removed_profile_field(
 
 def test_the_guide_paths_are_the_files_the_flow_names(shipped_guides: dict[str, dict[str, str]]) -> None:
     paths = [shipped_guides[name]["lead"].partition("#")[0] for name in COVERED]
-    assert paths == [f"guides/{name}.md" for name in COVERED]
+    assert paths == [guide_file(name) for name in COVERED]
     assert all((REPOSITORY / path).is_file() for path in GUIDE_PATHS)
+
+
+def test_all_stages_have_guides(shipped_guides: dict[str, dict[str, str]]) -> None:
+    """SC-005, content part: the shipped flow names a lead guide for each of the 13 stages, and a file exists for each
+    covered stage. A later unit adds the other stages' files and names them in COVERED; until then those files are
+    the only ones missing."""
+    assert len(STAGES) == 13
+    assert set(shipped_guides) == set(STAGES)
+    missing = [
+        name for name in STAGES if not (SHIPPED / shipped_guides[name]["lead"].partition("#")[0]).is_file()
+    ]
+    assert missing == [name for name in STAGES if name not in COVERED]
+
+
+def test_every_role_the_flow_names_has_a_fragment(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    fragments = rendered_fragments(SHIPPED, shipped_guides, COVERED)
+    assert {"analysis/cad-analyst", "critique/cad-mech-reviewer", "critique/cad-dfm-reviewer"} <= set(
+        fragments
+    )
+    assert [name for name, text in fragments.items() if not text.strip()] == []
 
 
 # --- the tool notes and the no-project guide (FR-020, FR-032, FR-018; research R15) ----------------------------------
@@ -899,3 +939,82 @@ def test_a_stage_guide_has_the_gate_recorded_by_the_transition_after_its_inputs(
         assert text.index("ask the user to choose a route") < approves < text.index("`flow.transition`")
     else:
         assert text.index("export the handoff for layout and check it") < text.index("`flow.transition`")
+
+
+# --- the gate order of the analysis, critique, reconcile, design-freeze and release guides ---------------------------
+
+# Flow contract, "Gate decisions": flow.transition records the gate decision itself, and flow.yaml's requirements need
+# the gate's inputs before it: the full check and the user's answer for the analysis gate, the dispositions for the
+# edge out of reconcile, the evidence digest and the sealed version for the design freeze, the frozen version and the
+# user's answer for the release gate.
+NEW_GUIDES = ("analysis", "critique", "reconcile", "design_freeze", "release")
+
+
+def prose_of(stage_name: str) -> str:
+    """One line of the guide's prose, without its Tools list, so that a tool named in a step is the first mention."""
+    text = one_line((SHIPPED / guide_file(stage_name)).read_text(encoding="utf-8"))
+    return text.partition(" Tools - ")[0]
+
+
+@pytest.mark.parametrize("stage_name", NEW_GUIDES)
+def test_a_new_guide_leaves_the_gate_decision_to_the_transition(stage_name: str) -> None:
+    text = one_line((SHIPPED / guide_file(stage_name)).read_text(encoding="utf-8"))
+    assert "record the confirmation and the approval decision" not in text
+    assert "After the decision is recorded" not in text
+    assert "record the gate decision yourself" not in text
+
+
+def test_the_analysis_guide_passes_the_provisional_gate_after_the_fast_checks_and_asks_before_the_human_step() -> (
+    None
+):
+    text = one_line((SHIPPED / "guides" / "analysis.md").read_text(encoding="utf-8"))
+    fast = text.index("Run the fast checks of the version with `checks.run`")
+    provisional = text.index("call `flow.transition` with the version")
+    full = text.index("Run the full check on the same version")
+    asks = text.index("ask the user to approve the analysis")
+    human = text.index("Call `flow.transition` with the approval")
+    assert fast < provisional < full < asks < human
+    # The user's choice about the unproved intervals comes before the decision that records it.
+    assert text.index("ask which") < text.index("record a decision on the same version that says so")
+
+
+def test_the_critique_guide_moves_on_only_when_both_verdicts_are_in() -> None:
+    text = prose_of("critique")
+    assert text.index("When both verdicts are in, call `flow.transition`") > text.index(
+        "Keep the verdict of each reviewer"
+    )
+
+
+def test_the_reconcile_guide_records_dispositions_before_the_transition_and_asks_before_a_waiver() -> None:
+    text = prose_of("reconcile")
+    assert text.index("Record a disposition for each finding") < text.index("`flow.transition`")
+    assert text.index("ask the user first, and record the decision with the user's words only after") > 0
+
+
+def test_the_design_freeze_guide_seals_and_asks_before_the_transition() -> None:
+    text = prose_of("design_freeze")
+    digest = text.index("`evidence.digest`")
+    seal = text.index("`version.seal`")
+    packet = text.index("`flow.gate_packet`")
+    asks = text.index("Ask the user to approve the freeze")
+    transition = text.index("`flow.transition`")
+    assert digest < seal < packet < asks < transition
+    assert "Only after the user explicitly approves" in text
+
+
+def test_the_release_guide_asks_before_the_transition_and_seals_after_it() -> None:
+    text = prose_of("release")
+    packet = text.index("`flow.gate_packet`")
+    asks = text.index("Ask the user to approve the release")
+    transition = text.index("`flow.transition`")
+    package = text.index("`release.package`")
+    assert packet < asks < transition < package
+    assert "Only after the user explicitly approves" in text
+
+
+@pytest.mark.parametrize("stage_name", ("design_freeze", "release"))
+def test_a_key_gate_guide_has_no_path_for_a_gate_that_does_not_ask(stage_name: str) -> None:
+    """The design freeze and the release always ask the user (flow.yaml: policy.mode != "auto")."""
+    text = prose_of(stage_name)
+    assert not NON_ASKING_PATH.search(text)
+    assert "does not ask" not in text
