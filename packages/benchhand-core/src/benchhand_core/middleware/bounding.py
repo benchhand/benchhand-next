@@ -62,9 +62,15 @@ def _owners_after(
     have equal severity, so a stable order keeps them in step; a finding the cut made has no owner."""
     waiting: defaultdict[str, list[str | None]] = defaultdict(list)
     for finding, owner in zip(before, owners, strict=True):
-        waiting[finding.model_dump_json()].append(owner)
+        waiting[_identity(finding)].append(owner)
     owned: list[str | None] = []
     for finding in after:
-        queue = waiting[finding.model_dump_json()]
+        queue = waiting[_identity(finding)]
         owned.append(queue.pop(0) if queue else None)
     return owned
+
+
+def _identity(finding: BenchhandFinding) -> str:
+    """A key that equal findings share. The text of the fields, not JSON, so a finding holding a lone surrogate,
+    which a malformed body result can, still has one."""
+    return repr(finding.model_dump())

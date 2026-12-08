@@ -140,11 +140,11 @@ class StandInValidation(StandIn):
 
 @dataclass
 class StandInProvenance(StandIn):
-    """Stamps the envelope's guidance, standing in for the stamp, before it can fail, so a failure must undo it."""
+    """Stamps the envelope's warm reason, standing in for the stamp, before it can fail, so a failure must undo it."""
 
     def outbound(self, call: CallState) -> None:
         assert call.envelope is not None
-        call.envelope = call.envelope.model_copy(update={"guidance": STAMP})
+        call.envelope = call.envelope.model_copy(update={"warm_reason": STAMP})
         self._fail("outbound")
 
 
@@ -178,7 +178,7 @@ class StandInTelemetry(StandIn):
         if self.fails_on == chain_pass:
             call.add_finding(Finding(code="standin.telemetry", severity=Severity.info, path="x", message="m"))
             assert call.envelope is not None
-            call.envelope = call.envelope.model_copy(update={"guidance": "telemetry"})
+            call.envelope = call.envelope.model_copy(update={"warm_reason": "telemetry"})
         self._fail(chain_pass)
 
     def outbound(self, call: CallState) -> None:
@@ -261,6 +261,21 @@ def baseline(kind: str, tmp_path: Path) -> Envelope:
     return Scenario(kind).call(tmp_path / "baseline")
 
 
+AFTER_CUT = ("policy", "audit")
+"""The steps whose outbound or commit pass comes after the cut, so the warning they add is appended."""
+
+
+def without_guidance(result: Envelope) -> Envelope:
+    """``result`` with no guidance, which the cut call site re-derives from the findings present at the cut."""
+    return result.model_copy(update={"guidance": None})
+
+
+def without_warning(result: Envelope, code: str) -> Envelope:
+    """``result`` with no guidance and none of the findings coded ``code``, in the order the rest came."""
+    kept = [item for item in result.findings if item.code != code]
+    return without_guidance(result.model_copy(update={"findings": kept}))
+
+
 def chain_log_lines(project_root: Path) -> list[dict[str, str]]:
     path = project_root / CHAIN_LOG
     if not path.exists():
@@ -324,9 +339,9 @@ def test_an_inbound_audit_provenance_or_cache_failure_runs_the_body_and_warns(
     assert scenario.body_runs == 1
     expected = baseline("body", tmp_path)
     if step == "provenance":
-        assert expected.guidance == STAMP
-        expected = expected.model_copy(update={"guidance": None})
-    assert result.model_copy(update={"findings": result.findings[:-1]}) == expected
+        assert expected.warm_reason == STAMP
+        expected = expected.model_copy(update={"warm_reason": NO_PROVIDER_RAN})
+    assert without_warning(result, code).model_dump() == without_guidance(expected).model_dump()
     assert chain_codes(result) == [(code, Severity.warning)]
     assert_named_and_no_traceback(result, step)
     if step == "cache":
@@ -390,10 +405,12 @@ def test_an_outbound_or_commit_failure_keeps_the_outcome_and_warns_after_its_fin
     assert scenario.body_runs == body_runs_for(kind)
     expected = baseline(kind, tmp_path)
     if step == "provenance":
-        expected = expected.model_copy(update={"guidance": None})
-    *kept, warning = result.findings
-    assert result.model_copy(update={"findings": kept}) == expected
+        expected = expected.model_copy(update={"warm_reason": NO_PROVIDER_RAN})
+    warning = next(item for item in result.findings if item.code == code)
+    assert without_warning(result, code).model_dump() == without_guidance(expected).model_dump()
     assert (warning.code, warning.severity) == (code, Severity.warning)
+    if step in AFTER_CUT:
+        assert result.findings[-1] == warning, "a step after the cut appends its warning"
     assert result.status is expected.status
     assert_named_and_no_traceback(result, step)
     if step == "cache":
@@ -542,7 +559,7 @@ def test_an_envelope_a_failing_step_changed_in_place_is_restored() -> None:
     result = call_with_body(scenario, lambda call: fresh_body_result(kept))
 
     assert result.payload == {"value": "from the body"}
-    assert [item.code for item in result.findings] == ["example.kept", codes.PROVENANCE_NOT_STAMPED]
+    assert [item.code for item in result.findings] == [codes.PROVENANCE_NOT_STAMPED, "example.kept"]
 
 
 def test_a_report_a_failing_step_changed_in_place_is_restored() -> None:
@@ -738,8 +755,8 @@ def test_a_warning_on_a_refused_call_follows_all_the_refusals_findings(tmp_path:
     assert result.status is EnvelopeStatus.refused
     assert [item.code for item in result.findings] == [
         "example.refused",
-        "example.hint",
         codes.CACHE_FAILED,
+        "example.hint",
         codes.POLICY_FAILED,
     ]
 
@@ -771,8 +788,8 @@ def test_outbound_validations_error_goes_first_and_the_rest_keep_their_order(
         first,
         "b.error",
         "b.warning",
-        "b.info",
         codes.CACHE_FAILED,
+        "b.info",
     ]
 
 
@@ -797,7 +814,7 @@ def test_a_body_that_raises_gives_a_named_error_and_every_later_pass_runs(tmp_pa
     assert_findings_match_contract(result.findings)
     assert SEED not in result.model_dump_json()
     assert "Traceback" not in result.model_dump_json()
-    assert result.guidance == STAMP, "provenance acted outbound on the error envelope"
+    assert result.warm_reason == STAMP, "provenance acted outbound on the error envelope"
     assert scenario.audit().written == [EnvelopeStatus.error]
     assert [(line["code"], line["where"]) for line in chain_log_lines(tmp_path)] == [
         (codes.TOOL_FAILED, "tool.body")
