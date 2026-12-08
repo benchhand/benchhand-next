@@ -116,6 +116,10 @@ Use it to run the checks that the flow selects for a version, in their fail-fast
 
 Use it to read the rest of a result that a tool returned in part, with the handle that result gave. It only reads.
 
+## jobs.result
+
+Use it to read the kept result of a job that has ended, with the job id of its handle. A job that is still queued or running, or was interrupted, has no result yet, and the call refuses it. A build that gives no result produced none. It only reads.
+
 ## fea.case_from_requirement
 
 Use it to write a finite-element case from a requirement: the part, the supports, the loads and the mesh, with the load of the use case. Check the face selectors and the units before you run the case.
