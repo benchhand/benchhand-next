@@ -236,6 +236,7 @@ class JobService:
         self._unwritten: dict[
             str, JobJournalEntry
         ] = {}  # rows the journal's full queue refused, written next call
+        self._off_outcomes: set[str] = set()  # jobs whose write the journal, turned off, never took (FR-007)
         self._lock = threading.RLock()
         identity = process_identity(os.getpid())
         if identity is None:
@@ -355,24 +356,30 @@ class JobService:
 
     def _record(self, job: _Job, entry: JobJournalEntry) -> None:
         """Make `entry` the job's state, then journal it. A write the journal can't take now waits in its queue, or,
-        with that queue full, here; the next call writes it again (FR-008)."""
+        with that queue full, here; the next call writes it again (FR-008). A write the journal, turned off, never
+        takes is remembered for `close` to name (FR-007)."""
         job.entry = entry
         if not job.journaled:
             return
         self._unwritten.pop(entry.job_id, None)
         try:
-            self._journal.write(entry)
+            written = self._journal.write(entry)
         except JournalBusy:
             self._unwritten[entry.job_id] = entry
+            return
+        if written is JournalWrite.unavailable:
+            self._off_outcomes.add(entry.job_id)
 
     def _catch_up(self) -> None:
         """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order."""
         self._journal.flush()
         for job_id, entry in list(self._unwritten.items()):
             try:
-                self._journal.write(entry)
+                written = self._journal.write(entry)
             except JournalBusy:
                 return
+            if written is JournalWrite.unavailable:
+                self._off_outcomes.add(job_id)
             del self._unwritten[job_id]
 
     def _row(self, job_id: str) -> JobJournalEntry:
@@ -492,7 +499,8 @@ class JobService:
         """Stop a job: SIGTERM to its process group, the grace period, then SIGKILL. A job that
         already ended keeps its status. Raises JobError for a job another process owns. A stale job of another
         service is cancelled by its row alone, so a journal that went off before that write took it raises
-        JournalUnavailable and the job stays as its row holds it."""
+        JournalUnavailable, and a write the journal only queued raises JournalBusy; the job stays as its row holds
+        it, and the queued write is written at a later call (FR-008)."""
         with self._lock:
             self._catch_up()
             job = self._jobs.get(job_id)
@@ -515,9 +523,12 @@ class JobService:
         if state == "unverifiable":
             raise JobError(f"job {entry.job_id} cannot be checked from this host")
         cancelled = _ended(entry, None, cancelled=True)
-        if self._journal.write(cancelled) is JournalWrite.unavailable:
+        written = self._journal.write(cancelled)
+        if written is JournalWrite.unavailable:
             assert self._journal.off_reason is not None  # an unavailable write means the journal is off
             raise JournalUnavailable(self._journal.off_reason)
+        if written is JournalWrite.queued:
+            raise JournalBusy()
         return _handle(cancelled)
 
     def close(self) -> None:
@@ -525,7 +536,8 @@ class JobService:
         not spare the others. The errors are raised together afterwards; each outcome stays in memory. Then the
         queued journal writes are written and the journal's connection is closed; a later call opens it again.
         Writes the journal still can't take are raised among those errors as OutcomesUnwritten, naming their
-        jobs; they stay queued, and closing again writes them (FR-008)."""
+        jobs; they stay queued, and closing again writes them (FR-008). Jobs whose write a journal that turned off
+        never took are named there too; their outcome lives in memory only (FR-007)."""
         errors: list[Exception] = []
         with self._lock:
             for job in list(self._jobs.values()):
@@ -536,7 +548,9 @@ class JobService:
                 except Exception as error:  # noqa: BLE001 - every job gets its turn
                     errors.append(error)
             self._catch_up()
-            unwritten = tuple(dict.fromkeys((*self._journal.queued_writes, *self._unwritten)))
+            unwritten = tuple(
+                dict.fromkeys((*self._journal.queued_writes, *self._unwritten, *sorted(self._off_outcomes)))
+            )
             self._journal.close()
         if unwritten:
             errors.append(OutcomesUnwritten(unwritten))

@@ -167,7 +167,8 @@ class StartUndetermined(JournalError):
 
 class OutcomesUnwritten(JournalError):
     """A service closed with writes the journal hasn't taken, listed in `job_ids`. They stay queued in that
-    service's memory, and closing it again writes them (FR-008)."""
+    service's memory, and closing it again writes them (FR-008). A write the journal turned off before taking
+    is listed too; its outcome lives in that service's memory only (FR-007)."""
 
     def __init__(self, job_ids: tuple[str, ...]) -> None:
         super().__init__(f"the job journal hasn't taken the outcome of jobs {', '.join(job_ids)}")

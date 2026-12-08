@@ -39,7 +39,7 @@ from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.digest import arguments_digest, canonical_sha256
 from conftest import Pids
-from job_support import FAMILY, LEAVER, LINGERER, python, rows, running, unkeyed, wait_until
+from job_support import FAMILY, LEAVER, LINGERER, python, read_only_write, rows, running, unkeyed, wait_until
 
 STARTUP_SECONDS = 120.0
 
@@ -223,6 +223,22 @@ def test_closing_names_the_jobs_whose_final_write_the_journal_has_not_taken(
     assert rows(project)[handle.job_id]["status"] == "running"
     service.close()
     assert rows(project)[handle.job_id]["status"] == "cancelled"
+
+
+def test_closing_names_a_job_whose_final_write_turned_the_journal_off(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-007: a read-only database at an owned job's final write turns the journal off, so the outcome lives in
+    memory only. The close says so, naming the job, and its row stays as it was."""
+    service = JobService(project, grace_seconds=0.2)
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
+    monkeypatch.setattr(journal_module, "_write", read_only_write)
+    with pytest.raises(ExceptionGroup) as raised:
+        service.close()
+    [unwritten] = raised.value.exceptions
+    assert isinstance(unwritten, OutcomesUnwritten) and unwritten.job_ids == (handle.job_id,)
+    assert service.status(handle.job_id).status is JobStatus.cancelled  # kept in memory
+    assert rows(project)[handle.job_id]["status"] == "running"
 
 
 def test_list_jobs_and_unknown_ids(service: JobService) -> None:

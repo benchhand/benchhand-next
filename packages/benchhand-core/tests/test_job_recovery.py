@@ -17,17 +17,19 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
+from contextlib import closing
+from functools import partial
 from pathlib import Path
-from typing import Any
 
 import pytest
-from benchhand_contracts.models.jobs.job_schema import JobStatus
+from benchhand_contracts.models.jobs.job_schema import JobSettings, JobStatus
 from benchhand_core.jobs import JobError, JobService, JobSpec
 from benchhand_core.jobs import journal as journal_module
+from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.journal import JournalOffReason, JournalUnavailable
+from benchhand_core.jobs.journal import JobJournal, JournalBusy, JournalOffReason, JournalUnavailable
 from conftest import Pids
-from job_support import FAMILY, journal_row, python, rows, running, unkeyed, wait_until
+from job_support import FAMILY, journal_row, python, read_only_write, rows, running, unkeyed, wait_until
 
 
 def test_a_row_whose_ids_were_reused_is_cancelled_and_never_signalled(project: Path, pids: Pids) -> None:
@@ -82,17 +84,31 @@ def test_a_stale_job_whose_cancel_the_journal_cannot_take_is_not_reported_cancel
     no cancellation, so the caller is told and the row stays as it was."""
     journal_row(project, pids)
     service = JobService(project)
-
-    def read_only(connection: sqlite3.Connection, columns: Any) -> None:
-        error = sqlite3.OperationalError("attempt to write a readonly database")
-        error.sqlite_errorcode = sqlite3.SQLITE_READONLY  # type: ignore[attr-defined]
-        raise error
-
-    monkeypatch.setattr(journal_module, "_write", read_only)
+    monkeypatch.setattr(journal_module, "_write", read_only_write)
     with pytest.raises(JournalUnavailable) as raised:
         service.cancel("stale0000001")
     assert raised.value.reason is JournalOffReason.read_only
     assert rows(project)["stale0000001"]["status"] == "running"
+
+
+def test_a_stale_job_whose_cancel_the_journal_only_queued_is_not_reported_cancelled(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-008: a writer that holds the database through a stale cancel leaves the write queued. The caller is
+    told, the row stays as it was, and a later call writes the queued cancellation."""
+    monkeypatch.setattr(
+        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
+    )
+    journal_row(project, pids)
+    service = JobService(project)
+    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        with pytest.raises(JournalBusy):
+            service.cancel("stale0000001")
+        assert rows(project)["stale0000001"]["status"] == "running"
+        writer.execute("COMMIT")
+    assert service.status("stale0000001").status is JobStatus.cancelled
+    assert rows(project)["stale0000001"]["status"] == "cancelled"
 
 
 def test_a_job_whose_owner_runs_is_left_alone(project: Path, pids: Pids) -> None:

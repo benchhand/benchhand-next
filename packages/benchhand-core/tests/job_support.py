@@ -147,5 +147,12 @@ def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overri
     return running
 
 
+def read_only_write(connection: sqlite3.Connection, columns: Any) -> None:
+    """A stand-in for the journal's `_write` that fails as a read-only database does, which turns it off."""
+    error = sqlite3.OperationalError("attempt to write a readonly database")
+    error.sqlite_errorcode = sqlite3.SQLITE_READONLY  # type: ignore[attr-defined]
+    raise error
+
+
 def python(code: str, *args: str) -> list[str]:
     return [sys.executable, "-c", code, *args]
