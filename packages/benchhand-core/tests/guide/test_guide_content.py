@@ -632,3 +632,270 @@ def test_the_guide_paths_are_the_files_the_flow_names(shipped_guides: dict[str, 
     paths = [shipped_guides[name]["lead"].partition("#")[0] for name in COVERED]
     assert paths == [f"guides/{name}.md" for name in COVERED]
     assert all((REPOSITORY / path).is_file() for path in GUIDE_PATHS)
+
+
+# --- the tool notes and the no-project guide (FR-020, FR-032, FR-018; research R15) ----------------------------------
+
+OPEN_PROJECT = SHIPPED / "guides" / "open-project.md"
+CATALOGUE = REPOSITORY / "docs" / "architecture" / "capabilities.yaml"
+TOOL_NOTES = SHIPPED / "guides" / "tools.md"
+CHECKS_BY_ITERATION = PROTOTYPE_FLOW / "checks-by-iteration.celpolicy"
+# What a rule's output holds besides check ids: a stage or a role compared with a literal, and a stage list.
+NOT_CHECK_IDS = (
+    re.compile(r'\.entries\["[^"]*"\]'),
+    re.compile(r'==\s*"[^"]*"'),
+    re.compile(r"\bin \[[^\]]*\]"),
+)
+# The prototype's check ids the stub rule list selects, by the catalogue tool that replaces each (capabilities.yaml,
+# `replaces`). An id that is no key is its own catalogue name, as fits.stackup and recheck.stamp are.
+# STUB(bhn-6dy): spec 002's rule list names catalogue tools itself.
+CATALOGUE_NAME_OF_CHECK = {
+    "validate": "record.validate",
+    "validate.result": "record.validate",
+    "build": "model.build",
+    "scratch.build": "work.build",
+    "evidence.check": "evidence.assess",
+    "evidence.check_scratch": "evidence.assess",
+    "evidence.check_stage": "evidence.assess",
+    "evidence.check_stage_after_advance": "evidence.assess",
+    "form_check.unit": "checks.form",
+    "form_check.changed": "checks.form",
+    "form_check.due": "checks.form",
+    "form_check.result": "checks.form",
+    "sweep.full": "motion.sweep",
+    "sweep.smoke_changed": "motion.sweep",
+    "sweep.smoke_result": "motion.sweep",
+    "motion.default_render": "motion.render",
+    "motion.default_render_result": "motion.render",
+    "fea.all_cases": "fea.static",
+    "fea.smoke_coarse": "fea.static",
+    "fea.stale_cases": "fea.static",
+    "render.views": "render.product",
+    "render.visibility": "render.product",
+    "render.visibility_result": "render.product",
+}
+LISTED_TOOL = re.compile(r"^- `([^`]+)`$", re.MULTILINE)
+
+
+@pytest.fixture(scope="module")
+def catalogue_tools() -> set[str]:
+    """The names of the catalogue's tools that are not dropped."""
+    tools = parse_yaml(CATALOGUE.read_text(encoding="utf-8"))["tools"]
+    return {tool["name"] for tool in tools if tool["status"] != "dropped"}
+
+
+def selectable_checks() -> set[str]:
+    """The catalogue name of every check the checks-by-iteration rule list can select, read from the rule list's
+    outputs."""
+    # STUB(bhn-6dy): the prototype's rule list stands in for spec 002's, as in stage_guides.
+    rule_list = parse_yaml(CHECKS_BY_ITERATION.read_text(encoding="utf-8"))
+    ids: set[str] = set()
+    for rule in rule_list["rule"]["match"]:
+        output = rule["output"]
+        for pattern in NOT_CHECK_IDS:
+            output = pattern.sub("", output)
+        ids.update(re.findall(r'"([^"]+)"', output))
+    return {CATALOGUE_NAME_OF_CHECK.get(check, check) for check in ids}
+
+
+def listed_tools(text: str) -> list[str]:
+    """The tools a guide lists: the bullets under its Tools heading."""
+    return LISTED_TOOL.findall(section(text, "tools") or "")
+
+
+def tool_notes(text: str) -> dict[str, str]:
+    """Each note of tools.md by its tool name: the body under a level-two heading."""
+    return {
+        heading.text: (section(text, slug(heading.text)) or "")
+        for heading in headings(text)
+        if heading.level == 2
+    }
+
+
+def tool_problems(
+    text: str, name: str, notes: Mapping[str, str], checks: set[str], known: set[str]
+) -> list[str]:
+    """What is wrong with the tools a guide lists: no note, no catalogue entry, or a check the rule list selects."""
+    problems: list[str] = []
+    for tool in listed_tools(text):
+        if not notes.get(tool, "").strip():
+            problems.append(f"{name}: {tool} has no note in tools.md")
+        if tool not in known:
+            problems.append(f"{name}: {tool} is no tool of the catalogue")
+        if tool in checks:
+            problems.append(f"{name}: {tool} is a check the rule list selects, so the guide does not list it")
+    return problems
+
+
+def rendered_fragments(
+    root: Path, guides: Mapping[str, Mapping[str, str]], stage_names: tuple[str, ...]
+) -> dict[str, str]:
+    """The text each guide reference of the given stages renders, by `stage/role`: the section under its anchor, ending
+    at the next heading of the same or a higher level, or the whole file without an anchor (research R15)."""
+    fragments: dict[str, str] = {}
+    for name in stage_names:
+        for role, reference in guides[name].items():
+            path, _, anchor = reference.partition("#")
+            text = (root / path).read_text(encoding="utf-8")
+            fragments[f"{name}/{role}"] = (section(text, anchor) or "") if anchor else text
+    return fragments
+
+
+def fragment_tool_problems(
+    fragments: Mapping[str, str], notes: Mapping[str, str], checks: set[str], known: set[str]
+) -> list[str]:
+    """What is wrong with the tools each fragment lists: it lists none, or `tool_problems`."""
+    problems: list[str] = []
+    for name, text in fragments.items():
+        if not listed_tools(text):
+            problems.append(f"{name}: the fragment lists no tools")
+        problems += tool_problems(text, name, notes, checks, known)
+    return problems
+
+
+def test_every_rendered_fragment_lists_tools_with_notes_and_none_is_a_rule_list_check(
+    shipped_guides: dict[str, dict[str, str]], catalogue_tools: set[str]
+) -> None:
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    fragments = rendered_fragments(SHIPPED, shipped_guides, COVERED)
+    assert "concept/cad-concept-designer" in fragments
+    problems = fragment_tool_problems(fragments, notes, selectable_checks(), catalogue_tools)
+    assert problems == []
+
+
+def test_the_open_project_guide_lists_tools_with_notes(catalogue_tools: set[str]) -> None:
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    text = OPEN_PROJECT.read_text(encoding="utf-8")
+    assert listed_tools(text) != []
+    assert tool_problems(text, "open-project", notes, selectable_checks(), catalogue_tools) == []
+
+
+def test_the_variant_unit_lists_its_own_scene_tools_only(shipped_guides: dict[str, dict[str, str]]) -> None:
+    unit = rendered_fragments(SHIPPED, shipped_guides, ("concept",))["concept/cad-concept-designer"]
+    tools = listed_tools(unit)
+    assert tools != []
+    assert all(tool.startswith("concept.") for tool in tools), tools
+    lead = rendered_fragments(SHIPPED, shipped_guides, ("concept",))["concept/lead"]
+    assert {"flow.transition", "flow.gate_packet", "record.write_decision"} <= set(listed_tools(lead))
+    assert "layout.from_concept" not in listed_tools(lead)
+    assert {"preview.serve", "preview.stop"} <= set(listed_tools(lead))
+
+
+def test_a_fragment_without_its_own_tools_list_fails(
+    tmp_path: Path, shipped_guides: dict[str, dict[str, str]], catalogue_tools: set[str]
+) -> None:
+    """A file-wide read finds the trailing list for the variant unit too; the fragment read does not."""
+    copy = tmp_path / "flow"
+    shutil.copytree(SHIPPED / "guides", copy / "guides")
+    concept = copy / "guides" / "concept.md"
+    text = concept.read_text(encoding="utf-8")
+    unit_tools = "### Tools\n\n- `concept.add_variant`\n- `concept.set_primitive`\n- `concept.check`\n"
+    assert unit_tools in text
+    concept.write_text(text.replace(unit_tools, ""), encoding="utf-8")
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    fragments = rendered_fragments(copy, shipped_guides, ("concept",))
+    problems = fragment_tool_problems(fragments, notes, selectable_checks(), catalogue_tools)
+    assert problems == ["concept/cad-concept-designer: the fragment lists no tools"]
+
+
+def test_the_tool_notes_are_catalogue_tools_with_text(catalogue_tools: set[str]) -> None:
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    assert notes != {}
+    assert sorted(set(notes) - catalogue_tools) == []
+    assert [name for name, note in notes.items() if not note.strip()] == []
+
+
+def test_the_tool_notes_name_each_tool_once() -> None:
+    names = [
+        heading.text for heading in headings(TOOL_NOTES.read_text(encoding="utf-8")) if heading.level == 2
+    ]
+    assert len(names) == len(set(names))
+
+
+def test_the_rule_list_selects_checks_by_their_catalogue_names(catalogue_tools: set[str]) -> None:
+    assert {"record.validate", "fits.stackup", "recheck.stamp"} <= selectable_checks()
+    assert "validate" not in selectable_checks()
+    assert set(CATALOGUE_NAME_OF_CHECK.values()) <= catalogue_tools
+    assert "layout" not in selectable_checks()
+    assert "cad-analyst" not in selectable_checks()
+
+
+def test_a_guide_that_lists_the_validate_check_under_its_catalogue_name_fails(
+    catalogue_tools: set[str],
+) -> None:
+    guide = "# Probe\n\n## Tools\n\n- `record.validate`\n"
+    notes = {"record.validate": "Use it after you change the record."}
+    assert tool_problems(guide, "probe", notes, selectable_checks(), catalogue_tools) == [
+        "probe: record.validate is a check the rule list selects, so the guide does not list it"
+    ]
+
+
+def test_the_tool_checks_can_fail() -> None:
+    notes = {"record.read": "Use it to read the record."}
+    guide = "# Probe\n\n## Tools\n\n- `record.read`\n- `record.add_part`\n- `fits.stackup`\n"
+    problems = tool_problems(guide, "probe", notes, {"fits.stackup"}, {"record.read", "fits.stackup"})
+    assert problems == [
+        "probe: record.add_part has no note in tools.md",
+        "probe: record.add_part is no tool of the catalogue",
+        "probe: fits.stackup has no note in tools.md",
+        "probe: fits.stackup is a check the rule list selects, so the guide does not list it",
+    ]
+
+
+def test_the_no_project_guide_opens_with_the_project_open_call() -> None:
+    text = OPEN_PROJECT.read_text(encoding="utf-8")
+    assert first_paragraph(text).startswith("Goal: ")
+    steps = numbered(section(text, "steps") or "")
+    assert steps != []
+    assert "`project.open`" in steps[0][1]
+    assert "project.open" in listed_tools(text)
+
+
+def test_the_no_project_guide_gives_the_bind_and_create_steps() -> None:
+    """Spec 014 FR-027 and FR-028: an empty call reports the binding, an explicit bind needs an absolute folder, and
+    a folder with no project gets the create action or the statement that creating is not available."""
+    text = one_line(OPEN_PROJECT.read_text(encoding="utf-8"))
+    assert re.search(r"no arguments\. It reports the project", text)
+    steps = [
+        one_line(step)
+        for _, step in numbered(section(OPEN_PROJECT.read_text(encoding="utf-8"), "steps") or "")
+    ]
+    bind = next(index for index, step in enumerate(steps) if "the folder for a new one" in step)
+    assert "Call `project.open` again with that path" in steps[bind]
+    # The create fallback comes only after an explicit bind of the intended folder was refused.
+    create = next(
+        index for index, step in enumerate(steps) if "creating a project is not available yet" in step
+    )
+    assert create > bind
+    assert re.search(
+        r"Follow the create action when that refusal offers one\. Only when it offers none", steps[create]
+    )
+    assert "no arguments. It reports the project" in text
+
+
+def test_the_gate_decision_is_recorded_by_the_transition_not_by_write_decision() -> None:
+    """Flow contract, "Gate decisions": flow.transition takes the approval and writes the gate decision itself."""
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    transition = one_line(notes["flow.transition"])
+    assert "pass the user's approval" in transition
+    assert "records the gate decision itself" in transition
+    assert "and the decision is recorded" not in transition
+    write_decision = one_line(notes["record.write_decision"])
+    assert "design decision" in write_decision
+    assert "Do not use it to record a gate approval" in write_decision
+
+
+@pytest.mark.parametrize("guide", ["intent.md", "concept.md"])
+def test_a_stage_guide_has_the_gate_recorded_by_the_transition_after_its_inputs(guide: str) -> None:
+    """Flow contract, "Gate decisions", and flow.yaml's gate requirements: a stage guide doesn't tell the agent to
+    record the gate decision itself, and it calls flow.transition only after the inputs the gate needs (the
+    selection decision in INTENT, the checked handoff in CONCEPT)."""
+    text = one_line((SHIPPED / "guides" / guide).read_text(encoding="utf-8"))
+    assert "record the confirmation and the approval decision" not in text
+    assert "After the decision is recorded" not in text
+    if guide == "intent.md":
+        # Spec 013: the user chooses the route, so the selection is recorded only after the explicit approval.
+        approves = text.index("Only after the user explicitly approves, record the selection decision")
+        assert text.index("ask the user to choose a route") < approves < text.index("`flow.transition`")
+    else:
+        assert text.index("export the handoff for layout and check it") < text.index("`flow.transition`")
