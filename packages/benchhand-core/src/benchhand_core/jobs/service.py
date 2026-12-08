@@ -33,6 +33,7 @@ import stat
 import threading
 import uuid
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,12 +56,17 @@ from benchhand_core.jobs.identity import Unsupported, process_identity, process_
 from benchhand_core.jobs.journal import (
     JobJournal,
     JournalBusy,
+    JournalError,
     JournalOffReason,
     JournalUnavailable,
     JournalWrite,
     LocalStateDatabase,
     OutcomesUnwritten,
+    StartTransaction,
+    StartUndetermined,
     UnverifiableEntry,
+    confirms_start,
+    same_request,
 )
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, BoundedLog, SupervisedProcess
@@ -68,6 +74,9 @@ from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.storage.layout import ProjectLayout
 
 TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
+# A keyed start of the same request replays the row that holds the key's claim in these statuses; from the other
+# final statuses the claim moves to a fresh run (FR-021, FR-028).
+REPLAYED = frozenset({JobStatus.queued, JobStatus.running, JobStatus.succeeded})
 JOB_ID_LENGTH = 12
 JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
 JOB_HANDLE_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobHandle"
@@ -138,6 +147,21 @@ class _Job:
     journaled: bool
     progress: JobProgress = field(default_factory=lambda: JobProgress(fraction=None, message=None))
     process: SupervisedProcess | None = None
+
+
+@dataclass(frozen=True)
+class _UnconfirmedStart:
+    """A start whose commit raised or whose reread failed (FR-050): nothing was spawned, and its row may exist.
+    It holds what the spawn needs once a reread confirms the row."""
+
+    start: JobStart
+    job: _Job
+    cwd: Path
+
+
+def _retry_call(start: JobStart) -> ReRunCall:
+    """The next action of an undetermined start: the same call, its key included (FR-050)."""
+    return ReRunCall(tool=start.tool, arguments=dict(start.arguments))
 
 
 def _now() -> str:
@@ -237,6 +261,7 @@ class JobService:
             str, JobJournalEntry
         ] = {}  # rows the journal's full queue refused, written next call
         self._off_outcomes: set[str] = set()  # jobs whose write the journal, turned off, never took (FR-007)
+        self._unconfirmed: dict[str, _UnconfirmedStart] = {}  # starts the journal couldn't confirm (FR-050)
         self._lock = threading.RLock()
         identity = process_identity(os.getpid())
         if identity is None:
@@ -259,22 +284,61 @@ class JobService:
     # -- starting ------------------------------------------------------------------------------
 
     def start(self, start: JobStart) -> JobHandle:
-        """Start a job in its own process group and journal it. Its row is committed as `queued` before the worker is
-        spawned (FR-050). A program that cannot be executed from the job's cwd raises FileNotFoundError or
-        PermissionError, as subprocess does, and its row ends `failed` with `jobs.launch_failed`. An invalid kind
-        or tool raises pydantic's ValidationError (a ValueError). A log or result path the job contract refuses
-        raises ContractRefusal (a ValueError). Neither of those two leaves a row. A start the journal can't confirm
-        raises StartUndetermined and spawns nothing."""
+        """Start a job in its own process group and journal it (FR-050). One start transaction reads the key's claim
+        and inserts the row as `queued`, moving the claim off an old row of the same request that ended `failed`,
+        `cancelled` or `interrupted` (FR-028). It commits, and a reread confirms the row before the worker is
+        spawned. A keyed start whose claim a `queued`, `running` or `succeeded` row of the same request holds
+        replays that job's handle and spawns nothing. Until keys.py (bhn-55v), a key that another request claims
+        raises RowRefused, and a claim row that fails a read rule raises RecordError; neither leaves a row.
+
+        A program that cannot be executed from the job's cwd raises FileNotFoundError or PermissionError, as
+        subprocess does, and its row ends `failed` with `jobs.launch_failed`. An invalid kind or tool raises
+        pydantic's ValidationError (a ValueError). A log or result path the job contract refuses raises
+        ContractRefusal (a ValueError). Neither of those two leaves a row. A transaction that fails before its
+        commit raises its JournalError and leaves no row, with the claim where it was (FR-024).
+
+        A commit that raised, or a reread that failed, raises StartUndetermined (`jobs.start_undetermined`), whose
+        `retry` is this call, and spawns nothing. The service keeps the start as unconfirmed and resolves it at
+        its next journal access: a confirmed `queued` row is spawned once, and no row drops it. A retry of the
+        same call, the same tool and arguments, answers that job's handle once it is spawned, raises
+        StartUndetermined again while the row still can't be read, and starts fresh once the start was dropped."""
         spec = start.spec
         if not spec.argv:
             raise ValueError("a job needs a command")
         cwd = Path(spec.cwd) if spec.cwd is not None else self.project_root
         with self._lock:
+            retry_of = self._unconfirmed_start_of(start)
             self._catch_up()
+            if retry_of is not None and (retried := self._retried(retry_of, start)) is not None:
+                return retried
             job = self._queue(start)
+            replayed = self._commit_queued(job, start, cwd)
+            if replayed is not None:
+                return replayed
             self._jobs[job.entry.job_id] = job
             self._spawn(job, spec, cwd)
             return _handle_of(job)
+
+    def _unconfirmed_start_of(self, start: JobStart) -> str | None:
+        """The job id of this session's unconfirmed start of the same call: the same tool and the same arguments,
+        the key included."""
+        return next(
+            (
+                job_id
+                for job_id, unconfirmed in self._unconfirmed.items()
+                if (unconfirmed.start.tool, unconfirmed.start.arguments) == (start.tool, start.arguments)
+            ),
+            None,
+        )
+
+    def _retried(self, job_id: str, start: JobStart) -> JobHandle | None:
+        """A retry's answer once `_catch_up` resolved the unconfirmed start `job_id`: its handle when it was
+        spawned, None when it was dropped, so the retry starts fresh. One still unresolved raises
+        StartUndetermined again."""
+        if job_id in self._unconfirmed:
+            raise StartUndetermined(_retry_call(start))
+        job = self._jobs.get(job_id)
+        return None if job is None else _handle_of(job)
 
     def _new_job_id(self) -> str:
         while True:
@@ -312,18 +376,50 @@ class JobService:
             started_at=None,
             finished_at=None,
         )
-        return _Job(entry, output, journaled=self._commit_queued(entry))
+        return _Job(entry, output, journaled=False)
 
-    def _commit_queued(self, entry: JobJournalEntry) -> bool:
-        """Commit the `queued` row and read it back (FR-050 steps 1 and 2). False when the journal is off or busy:
-        the job then lives in memory only (FR-007). A commit or a read-back that fails raises StartUndetermined."""
+    def _commit_queued(self, job: _Job, start: JobStart, cwd: Path) -> JobHandle | None:
+        """Commit the `queued` row and read it back (FR-050 steps 1 and 2), then mark the job journaled. Returns the
+        replayed handle of a keyed start, which commits nothing. A journal that is off or busy leaves the job in
+        memory only (FR-007). A commit or a reread that fails keeps the start as unconfirmed and raises
+        StartUndetermined."""
+        entry = job.entry
         try:
             with self._journal.start() as transaction:
-                transaction.insert_queued(entry)
+                replayed = self._claim(transaction, entry)
+            if replayed is None:
+                self._journal.confirm_queued(entry.job_id, self._owner)
         except (JournalUnavailable, JournalBusy):
-            return False
-        self._journal.confirm_queued(entry.job_id, self._owner)
-        return True
+            return None
+        except StartUndetermined as undetermined:
+            self._unconfirmed[entry.job_id] = _UnconfirmedStart(start, job, cwd)
+            raise StartUndetermined(_retry_call(start)) from undetermined
+        if replayed is not None:
+            return replayed
+        job.journaled = True
+        return None
+
+    def _claim(self, transaction: StartTransaction, entry: JobJournalEntry) -> JobHandle | None:
+        """Inside the start transaction: insert `entry` with its key's claim, moving the claim off an old row of the
+        same request that ended without success, or return the handle of the row of the same request that holds
+        it while queued, running or succeeded, inserting nothing (data-model.md, State of one keyed start)."""
+        key = entry.idempotency_key
+        holder = None if key is None else transaction.claim_holder(key)
+        if holder is None:
+            transaction.insert_queued(entry)
+            return None
+        if isinstance(holder, UnverifiableEntry):
+            raise RecordError(
+                f"the journal row that holds the key's claim fails the rule {holder.rule.value}"
+            )
+        if not same_request(holder, entry):
+            transaction.insert_queued(entry)  # refused: another request holds the claim (bhn-55v names it)
+            return None
+        if holder.status in REPLAYED:
+            job = self._jobs.get(holder.job_id)
+            return _handle_of(job) if job is not None else _handle(holder)
+        transaction.insert_queued(entry, move_claim_from=holder.job_id)
+        return None
 
     def _spawn(self, job: _Job, spec: JobSpec, cwd: Path) -> None:
         entry = job.entry
@@ -371,16 +467,42 @@ class JobService:
             self._off_outcomes.add(entry.job_id)
 
     def _catch_up(self) -> None:
-        """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order."""
+        """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order. Then
+        resolve the unconfirmed starts."""
         self._journal.flush()
         for job_id, entry in list(self._unwritten.items()):
             try:
                 written = self._journal.write(entry)
             except JournalBusy:
-                return
+                break
             if written is JournalWrite.unavailable:
                 self._off_outcomes.add(job_id)
             del self._unwritten[job_id]
+        self._resolve_unconfirmed()
+
+    def _resolve_unconfirmed(self) -> None:
+        """Reread the row of each unconfirmed start (FR-050). A confirmed `queued` row is spawned, once; any other
+        answer, no row included, drops the start. A read that fails again keeps it unconfirmed. A journal that is
+        off drops it too: nothing can confirm it, and nothing was spawned."""
+        for job_id, unconfirmed in list(self._unconfirmed.items()):
+            try:
+                entry = self._journal.reread(job_id)
+            except JournalUnavailable:
+                entry = None
+            except JournalError:
+                continue
+            del self._unconfirmed[job_id]
+            if confirms_start(entry, job_id, self._owner):
+                self._spawn_confirmed(unconfirmed)
+
+    def _spawn_confirmed(self, unconfirmed: _UnconfirmedStart) -> None:
+        """Spawn a start that a later reread confirmed. A failed launch leaves the row and the job `failed` with
+        `jobs.launch_failed`, which its handle answers; the call that resolved it is about another job."""
+        job = unconfirmed.job
+        job.journaled = True
+        self._jobs[job.entry.job_id] = job
+        with suppress(Exception):  # _spawn recorded the launch failure
+            self._spawn(job, unconfirmed.start.spec, unconfirmed.cwd)
 
     def _row(self, job_id: str) -> JobJournalEntry:
         """The journal row of a job this session doesn't hold."""
@@ -542,6 +664,7 @@ class JobService:
         never took are named there too; their outcome lives in memory only (FR-007)."""
         errors: list[Exception] = []
         with self._lock:
+            self._unconfirmed.clear()  # never spawned; the close spawns nothing
             for job in list(self._jobs.values()):
                 if job.process is None:
                     continue

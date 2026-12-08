@@ -47,6 +47,7 @@ from benchhand_contracts.models.jobs.job_schema import (
     JobSettings,
     JobStatus,
     ProcessIdentity,
+    ReRunCall,
 )
 
 from benchhand_core.jobs.errors import JobError
@@ -159,10 +160,14 @@ class JournalWriteFailed(JournalError):
 
 class StartUndetermined(JournalError):
     """A start's commit raised, or its reread didn't confirm the row, so whether the row exists is unknown.
-    Nothing may be spawned (FR-050)."""
+    Nothing may be spawned (FR-050). `retry` is the next action, the same call with its key, which the service
+    sets; the journal, which doesn't know the call, leaves it None."""
 
-    def __init__(self) -> None:
+    code = "jobs.start_undetermined"
+
+    def __init__(self, retry: ReRunCall | None = None) -> None:
         super().__init__("the start's commit could not be confirmed; nothing was spawned")
+        self.retry = retry
 
 
 class OutcomesUnwritten(JournalError):
@@ -499,9 +504,22 @@ def _cutoff(retention_days: int) -> str:
 
 
 # STUB(bhn-55v): keys.py's table of research R5 decides replay, conflict or a fresh run before the insert. This
-# check keeps the claim of one request off another request's run, inside the start transaction, until then.
-def _same_request(old: JobJournalEntry, new: JobJournalEntry) -> bool:
+# check keeps the claim of one request off another request's run, inside the start transaction, and the service's
+# keyed start replays or moves a claim only for the same request, until then.
+def same_request(old: JobJournalEntry, new: JobJournalEntry) -> bool:
     return old.tool == new.tool and old.inputs_digest == new.inputs_digest
+
+
+def confirms_start(
+    entry: JobJournalEntry | UnverifiableEntry | None, job_id: str, owner: ProcessIdentity
+) -> bool:
+    """Whether a reread row confirms a start (FR-050 step 2): `queued`, of `job_id`, with `owner` as its owner."""
+    return (
+        isinstance(entry, JobJournalEntry)
+        and entry.job_id == job_id
+        and entry.status is JobStatus.queued
+        and entry.owner == owner
+    )
 
 
 class _Hold:
@@ -596,7 +614,7 @@ class StartTransaction:
 
     def _clear_claim(self, job_id: str, new: _Columns) -> None:
         claim_key, old = _changeable(self._connection, job_id)
-        movable = old.status in _CLAIM_MOVES_FROM and _same_request(old, new.checked)
+        movable = old.status in _CLAIM_MOVES_FROM and same_request(old, new.checked)
         if new.idempotency_key is None or claim_key != new.idempotency_key or not movable:
             raise RowRefused(RowRule.claim_not_movable)
         self._connection.execute("UPDATE jobs SET claim_key = NULL WHERE job_id = ?", (job_id,))
@@ -605,7 +623,8 @@ class StartTransaction:
 class JobJournal:
     """The `jobs` table over a `JobsDatabase`, or off for the session with the reason (research R2, R3, R14).
 
-    Every call but `confirm_queued` first writes the writes that an earlier call queued, in order (FR-008)."""
+    Every call but `confirm_queued` and `reread` first writes the writes that an earlier call queued, in order
+    (FR-008)."""
 
     def __init__(
         self,
@@ -743,22 +762,26 @@ class JobJournal:
         self._commit(connection, hold)
 
     def confirm_queued(self, job_id: str, owner: ProcessIdentity) -> JobJournalEntry:
-        """Read the committed start back (FR-050 step 2): a direct read of the file, outside any transaction and
-        never from the queue. Its row must be `queued`, of `job_id`, with `owner` as its owner. Anything else,
-        a failed read included, raises `StartUndetermined`, and nothing may be spawned."""
+        """Read the committed start back (FR-050 step 2) with `reread`. Its row must be `queued`, of `job_id`, with
+        `owner` as its owner. Anything else, a failed read included, raises `StartUndetermined`, and nothing may
+        be spawned."""
         try:
-            connection = self._conn()
-            row = None if connection.in_transaction else self._run(partial(_row, job_id=job_id))
+            entry = self.reread(job_id)
         except JournalError:
             raise StartUndetermined() from None
-        entry = None if row is None else _verified(row)
-        if (
-            not isinstance(entry, JobJournalEntry)
-            or entry.status is not JobStatus.queued
-            or entry.owner != owner
-        ):
+        if not isinstance(entry, JobJournalEntry) or not confirms_start(entry, job_id, owner):
             raise StartUndetermined()
         return entry
+
+    def reread(self, job_id: str) -> JobJournalEntry | UnverifiableEntry | None:
+        """The committed row of `job_id`: a direct read of the file, outside any transaction and never from the
+        queue, so a start's unconfirmed row can be told from no row (FR-050). Raises `JournalError` when the read
+        fails, `JournalUnavailable` when the journal is off."""
+        connection = self._conn()
+        if connection.in_transaction:
+            raise JournalError("the journal's connection is still inside a transaction")
+        row = self._run(partial(_row, job_id=job_id))
+        return None if row is None else _verified(row)
 
     def prune(self) -> Pruning:
         """Delete the finished rows whose `finishedAt` is older than `journal_retention_days` (FR-009, research
