@@ -289,6 +289,25 @@ def test_output_that_is_not_a_payload_gives_output_invalid(project: Path, output
     ]
 
 
+def _nested(levels: int) -> list[Any]:
+    """``levels`` arrays, each holding the next."""
+    value: list[Any] = []
+    for _ in range(levels - 1):
+        value = [value]
+    return value
+
+
+def test_output_nested_to_the_cap_is_kept_and_one_level_past_it_is_refused(project: Path) -> None:
+    """MAX_OUTPUT_DEPTH counts the outermost object as one level. The sweep's schema allows extra properties, so a
+    payload whose ``detail`` takes it to 64 levels is kept, and one level more is ``chain.job.output_invalid``."""
+    at_cap = _start(project).end(output=json.dumps({**PAYLOAD, "detail": _nested(63)}).encode())
+    past_cap = _start(project).end(output=json.dumps({**PAYLOAD, "detail": _nested(64)}).encode())
+
+    assert at_cap["status"] == "ok"
+    assert past_cap["status"] == "error"
+    assert _codes(past_cap) == [findings.JOB_OUTPUT_INVALID]
+
+
 @pytest.mark.parametrize("status", [JobStatus.failed, JobStatus.cancelled])
 def test_a_failed_or_cancelled_job_with_output_gives_not_succeeded_and_drops_the_output(
     project: Path, status: JobStatus

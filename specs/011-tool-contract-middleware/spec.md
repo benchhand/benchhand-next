@@ -777,7 +777,9 @@ their calls, and compare the envelopes.
   - refuse a `FinishedJob` whose tool name or arguments digest differ from the ones it holds, with status `error`
     and `chain.job.mismatch`;
   - build the envelope from the worker's output with spec 008's builder; no output, or output that isn't the
-    tool's result, gives status `error` with `chain.job.output_invalid`;
+    tool's result, gives status `error` with `chain.job.output_invalid`. Output whose arrays and objects nest
+    deeper than 64 levels, the outermost counting as one, is refused the same way, before the envelope is built:
+    a fixed cap, so the outbound pass can't exhaust the stack (lead decision on bhn-zjg6, 2026-12-08);
   - give a `failed` or `cancelled` job that has output status `error` with `chain.job.not_succeeded`, whose
     message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29);
   - run the outbound steps and commit once, with the held context and descriptor, and without spec 008's cut:
