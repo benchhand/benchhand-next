@@ -27,7 +27,7 @@ Source: `contracts/common/finding.tsp`, namespace `Common.Finding`, model `Findi
 | `pointer` | JSON Pointer into the document at `path` | unchanged pattern; needs `path` | FR-043 | B1 |
 | `line` | 1-based line in the file at `path` | optional integer of at least 1; needs `path` | FR-007, FR-011, FR-035 | B1 |
 | `column` | 1-based column on `line` | optional integer of at least 1; needs `line` | FR-047 | B1 |
-| `host_path` | a file outside the project, with `~` for the home folder | optional, non-empty; never with `path` | FR-047 | B1 |
+| `host_path` | a file outside the project, shown as the service read it. Superseded by security cut (owner item 62; bead bhn-9l9). History: "with `~` for the home folder" | optional, non-empty; never with `path` | FR-047 | B1 |
 | `message` | text for people, naming subject, value and limit for a measurement | unchanged | FR-010 to FR-012 | |
 | `action` | what fixes it | unchanged | | |
 | `subject` | a part number, a document id, or the machine or tool a host diagnostic is about | unchanged; required when neither `path` nor `argument` is present | FR-010, FR-011, FR-036, FR-043 | B1 |

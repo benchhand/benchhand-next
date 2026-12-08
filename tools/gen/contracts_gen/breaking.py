@@ -68,7 +68,8 @@ STRICT_KEYWORDS = ("oneOf", "not", "if", "contains", "dependentSchemas")
 even when the subschema got wider: a wider ``oneOf`` branch can overlap another, ``not`` and ``if``
 invert their subschema, and ``contains`` is bounded by ``maxContains``. A ``oneOf`` whose branches are
 provably disjoint is the exception: it behaves like ``anyOf``. Removing one drops a constraint, which is a
-widening unless an ``unevaluated*`` keyword can refuse what the subschema evaluated (``EVALUATING_KEYWORDS``)."""
+widening unless an ``unevaluated*`` keyword can refuse what the subschema evaluated (``EVALUATING_KEYWORDS``).
+``dependentSchemas`` is compared entry by entry (``_dependent_schemas``)."""
 ITEM_EVALUATORS = ("items", "prefixItems", "contains")
 PROPERTY_EVALUATORS = ("properties", "patternProperties", "additionalProperties", "dependentSchemas")
 APPLICATOR_EVALUATORS = (
@@ -493,12 +494,48 @@ def _strict_changed(
     for keyword in STRICT_KEYWORDS:
         if keyword not in new:
             continue
-        if keyword not in old:
+        if keyword == "dependentSchemas":
+            yield from _dependent_schemas(old, new, pointer)
+        elif keyword not in old:
             yield BreakingChange(f"{pointer}/{keyword}", "constraint-added", f"{keyword} was added")
         elif keyword == "oneOf" and disjoint_branches(new["oneOf"], scope):
             yield from _branch_pairs(old["oneOf"], new["oneOf"], f"{pointer}/oneOf", scope)
         else:
             yield from _must_match(old[keyword], new[keyword], f"{pointer}/{keyword}")
+
+
+def _dependent_schemas(old: dict[str, Any], new: dict[str, Any], pointer: str) -> Iterator[BreakingChange]:
+    """Each ``dependentSchemas`` entry of ``new`` on its own. An entry ``old`` had must stay the same, and one that
+    ``new`` drops is reported, because the properties its subschema evaluated become unevaluated, which an
+    ``unevaluatedProperties`` keyword can refuse. A new entry is a widening when ``old``'s ``dependentRequired``
+    entry for its property implies it (``_implied``), and a constraint otherwise."""
+    before = old.get("dependentSchemas", {})
+    after = new["dependentSchemas"]
+    for name in sorted(before.keys() - after.keys()):
+        yield BreakingChange(
+            f"{pointer}/dependentSchemas/{_escape(name)}",
+            "unproven-change",
+            f"dependentSchemas entry {name!r} was removed",
+        )
+    for name, schema in after.items():
+        location = f"{pointer}/dependentSchemas/{_escape(name)}"
+        if name in before:
+            yield from _must_match(before[name], schema, location)
+        elif not _implied(old.get("dependentRequired", {}).get(name), schema):
+            yield BreakingChange(location, "constraint-added", f"dependentSchemas entry {name!r} was added")
+
+
+def _implied(needs: Any, schema: Any) -> bool:
+    """Whether every instance that meets the old ``dependentRequired`` list ``needs`` meets ``schema``: it asks only
+    for some of ``needs``, alone or as one branch of an ``anyOf``."""
+    if not isinstance(needs, list):
+        return False
+    schema = _semantic(schema)
+    branches = schema["anyOf"] if isinstance(schema, dict) and schema.keys() == {"anyOf"} else [schema]
+    return any(
+        isinstance(branch, dict) and branch.keys() == {"required"} and set(branch["required"]) <= set(needs)
+        for branch in branches
+    )
 
 
 def _evaluation_dropped(
