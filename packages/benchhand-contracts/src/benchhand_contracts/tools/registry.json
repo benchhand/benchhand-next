@@ -291,7 +291,7 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliReadInput",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
@@ -319,7 +319,7 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliAdminInput",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
