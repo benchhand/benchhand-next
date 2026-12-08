@@ -82,11 +82,14 @@ The two descriptors are TypeSpec `const`s typed by `Tool.Descriptor.ToolDescript
 | `idempotency_key` | none | none |
 | `phase` | 4 | 4 |
 | `flag` | none | none |
+| `cli_command` | none | `benchhand <provider> <admin-cmd>` |
 | `annotations` | `read_only` true, `destructive` false, `idempotent` true, `open_world` false | `read_only` false, `destructive` true, `idempotent` false, `open_world` true |
 | input contract | `ProviderCliReadInput` | `ProviderCliAdminInput` |
 | payload contract | `Provider.Protocol.CliRunResult` | `Provider.Protocol.CliRunResult` |
 
 The admin entry is open-world because an environment subcommand may fetch packages or pinned files. Review checks that hint, since no check can (spec 011 data model).
+
+The admin descriptor's `cli_command` is the mount's command line for an admin entry, `benchhand <provider> <admin-cmd>` (FR-051). The refusal of `provider.cli_admin` on `mcp` or `debug` names that command, because the tool's name isn't a command (spec 011, FR-064; bead `bhn-mol-rk7c.11`).
 
 The tool body refuses an entry whose declared access differs from the descriptor it runs under, with `provider.cli_access_mismatch`. That is a tool-specific rule beyond schema validation, which spec 011's conformance item 6 allows.
 

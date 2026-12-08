@@ -273,6 +273,8 @@ def test_a_mount_descriptor_has_the_values_of_data_model_md(name: str) -> None:
     assert str(descriptor["phase"]) == spec["phase"]
     assert (spec["idempotency_key"], spec["flag"]) == ("none", "none")
     assert {"idempotency_key", "flag"}.isdisjoint(descriptor)
+    cli_command = descriptor.get("cli_command")
+    assert spec["cli_command"] == ("none" if cli_command is None else f"`{cli_command}`")
     assert entry["input"]["id"].endswith(
         "/provider/cli.schema.json#/$defs/" + spec["input contract"].strip("`")
     )

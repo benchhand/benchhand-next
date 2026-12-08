@@ -42,6 +42,7 @@ const providerCliAdmin: Tool.Descriptor.ToolDescriptor = #{
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 4,
+  cli_command: "benchhand <provider> <admin-cmd>",
   annotations: #{
     read_only: false,
     destructive: true,

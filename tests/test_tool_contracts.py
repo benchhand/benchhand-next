@@ -20,6 +20,7 @@ import pytest
 from benchhand_contracts import AuditEntry, ContractRefusal, ProvenanceStamp, violations
 from benchhand_contracts.models.tool import provenance_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings, BenchhandAuditEntryProvisional
+from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
 from benchhand_contracts.provenance import PROVENANCE_BRANCH_NAMES, ProvenanceStampBranch
 from pydantic import TypeAdapter, ValidationError
 
@@ -99,6 +100,26 @@ def test_a_name_outside_the_tool_name_pattern_is_refused(name: str) -> None:
 @pytest.mark.parametrize("phase", [-1, 8])
 def test_a_phase_outside_the_design_plan_is_refused(phase: int) -> None:
     assert _pointers(DESCRIPTOR_ID, {**_descriptor("read"), "phase": phase}) == ["/phase"]
+
+
+def test_an_admin_descriptor_may_name_its_command_line() -> None:
+    # bhn-mol-rk7c.11: tool/descriptor 0.2.0 adds the optional cli_command.
+    descriptor = {**_descriptor("admin"), "cli_command": "benchhand <provider> <admin-cmd>"}
+
+    assert _schema("tool/descriptor")["x-version"] == "0.2.0"
+    assert violations(DESCRIPTOR_ID, descriptor) == []
+    model = BenchhandToolDescriptorProvisional.model_validate(descriptor)
+    assert model.cli_command == "benchhand <provider> <admin-cmd>"
+    assert BenchhandToolDescriptorProvisional.model_validate(_descriptor("admin")).cli_command is None
+
+
+@pytest.mark.parametrize("command", ["provider cli_admin", "benchhand", "benchhand ", "benchhand  setup"])
+def test_a_command_line_that_is_not_a_benchhand_command_is_refused(command: str) -> None:
+    descriptor = {**_descriptor("admin"), "cli_command": command}
+
+    assert _pointers(DESCRIPTOR_ID, descriptor) == ["/cli_command"]
+    with pytest.raises(ValidationError):
+        BenchhandToolDescriptorProvisional.model_validate(descriptor)
 
 
 @pytest.mark.parametrize("definition", ["NoArguments", "NoPayload"])

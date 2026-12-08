@@ -54,10 +54,13 @@ def surface_admits(descriptor: ToolDescriptor, surface: Surface) -> bool:
     return surface is Surface.cli or descriptor.access is not Access.admin
 
 
-def admin_command(tool_name: str) -> str:
-    """The command line that runs the admin tool ``tool_name``, such as ``benchhand policy set`` for
-    ``policy.set`` (spec 009, FR-008)."""
-    return "benchhand " + tool_name.replace(".", " ")
+def admin_command(descriptor: ToolDescriptor) -> str:
+    """The command line that runs the admin tool ``descriptor``: its ``cli_command`` when it declares one, such as
+    ``benchhand <provider> <admin-cmd>`` for ``provider.cli_admin`` (spec 010, FR-051), and otherwise the words of
+    its name, such as ``benchhand policy set`` for ``policy.set`` (spec 009, FR-008)."""
+    if descriptor.cli_command is not None:
+        return descriptor.cli_command
+    return "benchhand " + descriptor.name.replace(".", " ")
 
 
 def dispatch(
@@ -82,23 +85,13 @@ def dispatch(
     return Dispatched(tool, arguments)
 
 
-NO_CLI_COMMAND = frozenset({"provider.cli_admin"})
-"""The admin tools whose command-line form is not ``benchhand <tool name>``: the real form, ``benchhand
-<provider> <admin-cmd>``, is carried by nothing the runtime reads yet (bhn-mol-rk7c.11), so a refusal names no
-command for them. The generated contracts carry no name constant for it, so the name is spelled once, here."""
-
-
 def _admin_refused(descriptor: ToolDescriptor, surface: Surface) -> Envelope:
     name = descriptor.name
     message = f"The admin command {name} runs only from the command line, not on surface {surface}."
     finding = codes.chain_finding(codes.DISPATCH_ADMIN_REFUSED, Severity.error, name, message)
-    if name in NO_CLI_COMMAND:
-        reason = (
-            f"Ask the user to run it from the command line: {descriptor.title} is an admin capability, "
-            "granted only there."
-        )
-    else:
-        reason = f"Ask the user to run `{admin_command(name)}` from the command line; it is an admin command."
+    reason = (
+        f"Ask the user to run `{admin_command(descriptor)}` from the command line; it is an admin command."
+    )
     action = EnvelopeNextAction(tool=name, reason=reason, needs_user=True)
     return _error(finding, action)
 
