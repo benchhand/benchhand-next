@@ -34,6 +34,7 @@ from benchhand_core.jobs.journal import (
     StartUndetermined,
 )
 from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH
 from job_support import STARTUP_SECONDS, python, rows, wait_until
 from pydantic import JsonValue
 
@@ -426,6 +427,31 @@ def test_following_the_saved_retry_after_the_caller_edits_its_nested_arguments_r
     options["clean"] = False  # the caller reuses its options for another call
     again = JobStart(retry.tool, dict(retry.arguments), JobSpec("kernel/build", SLEEP))
     assert service.start(again).job_id == job_id
+    assert len(spawns.workers) == 1
+
+
+def test_a_caller_editing_its_nested_arguments_before_the_start_is_confirmed_leaves_the_row_it_wrote(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
+) -> None:
+    """The journal entry is a deep copy. A caller that grows its nested options past the entry depth while the
+    start is unconfirmed doesn't change the row: the late spawn still writes running, which another service reads."""
+    faults = Faults()
+    service = open_service(project, services, monkeypatch, faults)
+    options: dict[str, JsonValue] = {"clean": True}
+    start = JobStart(
+        "jobs.start", {"kind": "kernel/build", "arguments": options}, JobSpec("kernel/build", SLEEP)
+    )
+    faults.arm(REREAD)
+    undetermined(service, start)
+    [job_id] = rows(project)
+    deep: dict[str, JsonValue] = {}
+    options["deep"] = deep
+    for _ in range(MAX_ARGUMENTS_DEPTH + 5):
+        deep["x"] = {}
+        deep = deep["x"]  # type: ignore[assignment]
+    assert [handle.job_id for handle in service.list_jobs()] == [job_id]  # the reread spawned it
+    other = open_service(project, services, monkeypatch)
+    assert other.status(job_id).status is JobStatus.running
     assert len(spawns.workers) == 1
 
 

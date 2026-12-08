@@ -383,7 +383,9 @@ class JobService:
         output = output.resolve()
         log_path = str(logs / f"{job_id}.log")
         _check_job_file_paths(logPath=log_path, resultPath=str(output))
-        arguments = dict(start.arguments)
+        # Deep copies: the entry is the journal's own, so a caller that edits its nested arguments or action
+        # after the start can't change what a later write of this row serialises.
+        arguments = copy.deepcopy(dict(start.arguments))
         entry = JobJournalEntry(
             job_id=job_id,
             tool=start.tool,
@@ -398,7 +400,7 @@ class JobService:
             log_path=log_path,
             result_path=None,  # set by the result finaliser (B5)
             result_sha256=None,
-            recovery_action=start.recovery_action,
+            recovery_action=copy.deepcopy(start.recovery_action),
             exit_code=None,
             error=None,
             created_at=_now(),
