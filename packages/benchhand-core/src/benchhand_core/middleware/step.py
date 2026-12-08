@@ -39,7 +39,9 @@ from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
-    from collections.abc import Buffer
+    from collections.abc import Buffer, Callable
+
+    from benchhand_core.jobs.finalise import ResultFinaliser
 
 JsonObject = dict[str, Any]
 """A JSON object as the strict parser builds it: plain ``dict`` and ``list`` values (research R4)."""
@@ -207,6 +209,9 @@ class ToolReport:
     unstampable: str | None = None
     """Why no honest stamp can be built, set by the edge (a configuration file removed after it was loaded); the
     provenance step then leaves the stamp out with ``chain.provenance.not_stamped`` (FR-034, FR-058)."""
+    frozen: bool = field(default=False, init=False)
+    """True once ``freeze`` ran, which the chain does as the body returns, so the report names all the body read.
+    A job's finaliser stamps only a frozen report (FR-062)."""
     _opened: list[_OpenedInput | ReportedInput] = field(default_factory=list, repr=False)
 
     @property
@@ -287,13 +292,16 @@ class ToolReport:
     def freeze(self) -> None:
         """Fix each opened input's digest at the bytes read through its handle so far."""
         self._opened = list(self.inputs)
+        self.frozen = True
 
     def __deepcopy__(self, memo: dict[int, Any]) -> ToolReport:
         copied = ToolReport(
             copy.deepcopy(self.context, memo),
             [finding.model_copy(deep=True) for finding in self.refusals],
             list(self.providers),
+            self.unstampable,
         )
+        copied.frozen = self.frozen
         copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
         return copied
 
@@ -350,6 +358,16 @@ class CallState:
     findings changed. A step that reorders the findings and keeps their count goes unnoticed, and its findings
     keep the owners of the places they moved to. Steps are the chain's own code, and the constitution's
     single-user threat model (spec 003, FR-063) doesn't count a step as an adversary, so this isn't guarded."""
+    make_job_finaliser: Callable[[CallState], ResultFinaliser] | None = field(default=None, repr=False)
+    """How the chain builds the finaliser of a job this call starts, which the chain sets; None outside a chain."""
+
+    def job_finaliser(self) -> ResultFinaliser:
+        """The finaliser of a job this call's body starts, which the body passes in spec 004's ``JobStart``. It
+        holds this call's context, descriptor, arguments digest and report, and runs the chain's outbound steps and
+        commit on the job's result once the job ends (FR-062). Raises ``RuntimeError`` outside a chain's body."""
+        if self.make_job_finaliser is None:
+            raise RuntimeError("only a call inside a chain can start a job")
+        return self.make_job_finaliser(self)
 
     def add_finding(self, finding: Finding) -> None:
         """Add a copy of a finding to the envelope through the chain, which places it (FR-027, FR-028). The
