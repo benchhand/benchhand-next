@@ -63,7 +63,7 @@ class BenchhandFinding(ContractModel):
     """
     line: Annotated[int | None, Field(ge=1)] = None
     """
-    The 1-based line in the file at path
+    The 1-based line in the file at path or at host_path
     """
     column: Annotated[int | None, Field(ge=1)] = None
     """

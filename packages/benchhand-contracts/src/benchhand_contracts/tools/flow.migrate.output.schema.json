@@ -187,7 +187,7 @@
     "common.finding": {
       "title": "benchhand finding",
       "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
-      "x-version": "1.2.1",
+      "x-version": "1.3.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -220,7 +220,7 @@
           "pattern": "^(/([^~/]|~[01])*)*$"
         },
         "line": {
-          "description": "The 1-based line in the file at path",
+          "description": "The 1-based line in the file at path or at host_path",
           "type": "integer",
           "minimum": 1
         },
@@ -269,9 +269,6 @@
         "pointer": [
           "path"
         ],
-        "line": [
-          "path"
-        ],
         "column": [
           "line"
         ]
@@ -313,6 +310,22 @@
           "subject"
         ]
       },
+      "dependentSchemas": {
+        "line": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "host_path"
+              ]
+            }
+          ]
+        }
+      },
       "examples": [
         {
           "code": "record.version_unsupported",
@@ -347,6 +360,15 @@
           "message": "user.toml can't be read: permission denied",
           "action": "Give your user read access to ~/.config/benchhand/user.toml.",
           "subject": "user.toml"
+        },
+        {
+          "code": "settings.invalid_value",
+          "severity": "error",
+          "host_path": "~/.config/benchhand/benchhand.toml",
+          "line": 2,
+          "column": 1,
+          "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+          "subject": "benchhand.toml"
         },
         {
           "code": "record.unreadable",

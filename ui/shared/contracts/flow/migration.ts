@@ -401,7 +401,7 @@ export interface BenchhandFinding {
    */
   pointer?: string;
   /**
-   * The 1-based line in the file at path
+   * The 1-based line in the file at path or at host_path
    */
   line?: number;
   /**

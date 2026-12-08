@@ -33,7 +33,7 @@ Types of other contracts, drawn as stubs: [`common/quantity`](quantity.md).
 | `path` | `ProjectPath` | no | The project file the finding is about |
 | `argument` | `FindingArgument` | no | The tool argument the finding is about |
 | `pointer` | `string` | no | A JSON Pointer (RFC 6901) into the document at path; for a CSV file /\<row index>/\<column> |
-| `line` | `integer` | no | The 1-based line in the file at path |
+| `line` | `integer` | no | The 1-based line in the file at path or at host_path |
 | `column` | `integer` | no | The 1-based column on line |
 | `host_path` | `string` | no | A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path |
 | `message` | `string` | yes |  |
