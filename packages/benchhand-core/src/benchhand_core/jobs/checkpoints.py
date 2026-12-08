@@ -48,13 +48,13 @@ class MemoryCheckpointStore:
     # STUB(bhn-07n7): the fact cache's `facts` store replaces this in Phase 4. The tests rerun against it.
 
     def __init__(self) -> None:
-        self._values: dict[tuple[CheckpointScope, str], str] = {}
+        self._values: dict[tuple[str, str, str], str] = {}
 
     def get(self, scope: CheckpointScope, unit: str) -> str | None:
-        return self._values.get((scope, unit))
+        return self._values.get((scope.inputs_digest, scope.code_digest, unit))
 
     def put(self, scope: CheckpointScope, unit: str, value: str) -> None:
-        self._values[(scope, unit)] = value
+        self._values[(scope.inputs_digest, scope.code_digest, unit)] = value
 
 
 class Checkpoints:
