@@ -110,8 +110,9 @@ A step that fails spoils the transaction: every later step raises the same error
 - `JobJournal.write(entry)` writes `running` with its process, or a final status. Contention or a failed write queues the write, in order, for the next call. The queue holds `queue_max` writes, a constructor argument whose default is 256 (`JOURNAL_QUEUE_MAX`). With that many queued, a write first tries to flush the queue. It raises `JournalBusy`, and every queued write stays, only when it still has to be queued and the queue is still full. An identical repeat of the job's latest queued write is accepted even then, and adds nothing (`jobs/journal.py:101-103,600-612,669-696,804-816`).
 - `JobJournal.flush()` writes the queued writes, first in first out, and returns False when contention stopped it (`jobs/journal.py:648-656`). The service calls it at the start of each call.
 - A queued write that a row rule refuses when it is written is reported in `refused_writes` (`jobs/journal.py:185-190,804-816`).
-- `JobJournal.open()` and `JobJournal.prune()` delete the final rows whose `finishedAt` is older than `journal_retention_days`, and return the deleted job ids for the caller to delete their files. An unfinished row is never pruned (`jobs/journal.py:467-481,635-641,743-750`).
-- The journal doesn't enforce `journal_max_rows`, doesn't delete files and doesn't prune after a final write.
+- `JobJournal.open()` and `JobJournal.prune()` delete the final rows whose `finishedAt` is older than `journal_retention_days`. Then, while the table holds more than `journal_max_rows`, they delete the oldest final rows by `finishedAt`. They return the deleted job ids. An unfinished row is never pruned, so unfinished rows alone can keep the table over the cap. A final row that fails a read rule is kept and reported (`jobs/journal.py:482-505,796-806`).
+- The service's start deletes each pruned row's files by job id under `.benchhand/logs/jobs/`: `<jobId>.log`, `<jobId>.output.json` and `<jobId>.result.json`. A result path that the caller chose isn't touched (`jobs/service.py:274-294`).
+- The journal doesn't prune after a final write.
 
 ### The database stand-in
 
@@ -138,7 +139,6 @@ Nothing below is true of the running code. Each item names the bead that builds 
 | --- | --- | --- |
 | Key table, claim lookup and the keyed start in `jobs/keys.py` | FR-019 to FR-028, research R4, R5 | `bhn-55v` |
 | The job fence and the job runner of FR-050 steps 3 and 4 | FR-014, FR-050 | descoped by the owner security cut (§5); `bhn-f2f5` for interrupted judging |
-| The service on the journal, journal fallback, final-write retry, pruning at start | FR-001 to FR-009 | `bhn-5qa`, `bhn-mol-zg6.5` |
 | Pruning after each final write | FR-007, FR-049 | `bhn-mol-zg6.6` |
 | Owner judgement and the `interrupted` answer | FR-011 to FR-018 | `bhn-f2f5` |
 | Inputs digest in the journal entry (written by the service cutover; the key table compares it) | FR-020, FR-049 | `bhn-5qa`, `bhn-55v` |
@@ -283,12 +283,12 @@ Two codes are retired and no code raises them: `jobs.arguments_too_large` (a sta
 
 ### Settings behaviour
 
-`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces `log_max_bytes` only, as a live bound on the log (Part 1). It enforces none of the rest. The journal prunes by age only, as Part 1 says:
+`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces `log_max_bytes` as a live bound on the log, and `journal_retention_days` and `journal_max_rows` at start (Part 1). It enforces none of the rest:
 
 | Field | Over the limit | Bead |
 | --- | --- | --- |
-| `journal_retention_days` | finished rows older than this are pruned at start and after each final write | `bhn-mol-zg6.5` (at start), `bhn-mol-zg6.6` (after each final write) |
-| `journal_max_rows` | the oldest finished rows, and their files, are pruned at start and after each final write | `bhn-mol-zg6.5` (at start), `bhn-mol-zg6.6` (after each final write) |
+| `journal_retention_days` | finished rows older than this are pruned, with their files, at start (Part 1) and after each final write | `bhn-mol-zg6.6` (after each final write) |
+| `journal_max_rows` | the oldest finished rows, and their files, are pruned at start (Part 1) and after each final write | `bhn-mol-zg6.6` (after each final write) |
 | `max_running_jobs` | `jobs.too_many_running` | `bhn-bfou` |
 | `log_max_bytes` | the log keeps the first `<N>` bytes of the worker's output, as written, then the line `benchhand: log truncated at <N> bytes`. The log never grows past that while the job runs, and the job isn't stopped (`jobs/supervisor.py`, `_copy_bounded`) | `bhn-mol-zg6.9` |
 | `writer_wait_ms` | `jobs.journal_busy`, nothing spawned | `bhn-bfou` |

@@ -125,7 +125,8 @@ class LegacyRunFolder:
 @dataclass(frozen=True)
 class StartReport:
     """What the service found when it started (FR-007, research R17). `journal_off_reason` is None while the
-    journal is available. `pruned`: the job ids whose finished rows the journal pruned. `legacy_run_folder`: a
+    journal is available. `pruned`: the job ids whose finished rows the journal pruned, by age and by its row cap;
+    their log, default output and kept result under .benchhand/logs/jobs/ are deleted. `legacy_run_folder`: a
     leftover `.benchhand/runs/`, named once, never read or deleted."""
 
     journal_off_reason: JournalOffReason | None
@@ -274,12 +275,23 @@ class JobService:
         with self._lock:
             pruning = self._journal.open()
             off_reason = self._journal.off_reason
+        for job_id in pruning.pruned:
+            self._delete_job_files(job_id)
         runs = self._layout.machine / "runs"
         return StartReport(
             journal_off_reason=off_reason,
             pruned=pruning.pruned,
             legacy_run_folder=LegacyRunFolder(runs) if runs.exists() else None,
         )
+
+    def _delete_job_files(self, job_id: str) -> None:
+        """Delete the files the service writes for a pruned row, by its job id (a valid JobId) under
+        .benchhand/logs/jobs/: its log, its default output and its kept result (FR-009). A result path the caller
+        chose is the caller's and stays. A file that is gone, or can't be deleted, is left."""
+        logs = self._layout.job_logs
+        for name in (f"{job_id}.log", f"{job_id}.output.json", f"{job_id}.result.json"):
+            with suppress(OSError):
+                (logs / name).unlink()
 
     # -- starting ------------------------------------------------------------------------------
 

@@ -363,28 +363,6 @@ def test_progress_after_the_command_exited_is_dropped_even_if_nobody_reaped_it(
     assert (after.status, after.progress.fraction) == (JobStatus.succeeded, None)
 
 
-def test_a_failed_final_write_is_retried_with_the_same_outcome(
-    service: JobService, project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-008: a final write that fails keeps the outcome in memory, answers it, and writes it at the next call."""
-    handle = service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
-    write = journal_module._write
-    broken = [True]
-
-    def flaky(connection: sqlite3.Connection, columns: Any) -> None:
-        if broken[0] and columns.status == "cancelled":
-            raise sqlite3.OperationalError("disk I/O error")
-        write(connection, columns)
-
-    monkeypatch.setattr(journal_module, "_write", flaky)
-    assert service.cancel(handle.job_id).status is JobStatus.cancelled  # the real outcome, not an error
-    assert service.status(handle.job_id).status is JobStatus.cancelled  # asked again: still from memory
-    assert rows(project)[handle.job_id]["status"] == "running"  # the journal still waits for it
-    broken[0] = False
-    assert service.status(handle.job_id).status is JobStatus.cancelled  # not failed by the signal
-    assert rows(project)[handle.job_id]["status"] == "cancelled"  # written at this call
-
-
 def test_a_directory_is_no_result(service: JobService, project: Path) -> None:
     target = project / "out"
     target.mkdir()

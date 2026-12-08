@@ -207,9 +207,9 @@ class RefusedWrite:
 @dataclass(frozen=True)
 class Pruning:
     """One prune (FR-009, research R15). `pruned`: the job ids deleted, whose files the caller deletes.
-    `kept_unverifiable`: final rows past the retention that fail a read rule, kept as written and reported
-    without their payload (FR-016). `skipped`: no prune ran, because the writer was busy or the journal is off,
-    which `JobJournal.available` tells apart."""
+    `kept_unverifiable`: final rows past the retention or the row cap that fail a read rule, kept as written and
+    reported without their payload (FR-016). `skipped`: no prune ran, because the writer was busy or the journal
+    is off, which `JobJournal.available` tells apart."""
 
     pruned: tuple[str, ...] = ()
     kept_unverifiable: tuple[UnverifiableEntry, ...] = ()
@@ -479,20 +479,30 @@ def _write(connection: sqlite3.Connection, columns: _Columns) -> None:
         _update(connection, columns)
 
 
-def _prune(connection: sqlite3.Connection, cutoff: str) -> Pruning:
-    """Delete the final rows that finished before `cutoff` and pass the read rules; keep and report the rest."""
+def _prune(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> Pruning:
+    """Delete the final rows that finished before `cutoff`, then, while the table holds more than `max_rows`,
+    the oldest final rows, by `finished_at` (FR-009, FR-055). A row is deleted only when it passes the read rules;
+    one that doesn't is kept and reported. An unfinished row is never a candidate."""
     with _immediate(connection):
+        (total,) = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()
         rows = connection.execute(
             "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-            " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs"
-            " WHERE status IN (?, ?, ?, ?) AND finished_at < ?",
-            (*_FINAL_VALUES, cutoff),
+            " CAST(finished_at AS BLOB), CAST(entry AS BLOB), coalesce(finished_at < ?, 0) FROM jobs"
+            " WHERE status IN (?, ?, ?, ?) ORDER BY finished_at, job_id",
+            (cutoff, *_FINAL_VALUES),
         ).fetchall()
-        entries = [_verified(row) for row in rows]
-        pruned = tuple(entry.job_id for entry in entries if isinstance(entry, JobJournalEntry))
-        kept = tuple(entry for entry in entries if isinstance(entry, UnverifiableEntry))
+        pruned: list[str] = []
+        kept: list[UnverifiableEntry] = []
+        for row in rows:  # oldest first, so every aged row comes before the first one that isn't
+            if not row[5] and total - len(pruned) <= max_rows:
+                break
+            entry = _verified(row[:5])
+            if isinstance(entry, UnverifiableEntry):
+                kept.append(entry)
+            else:
+                pruned.append(entry.job_id)
         connection.executemany("DELETE FROM jobs WHERE job_id = ?", [(job_id,) for job_id in pruned])
-    return Pruning(pruned, kept)
+    return Pruning(tuple(pruned), tuple(kept))
 
 
 def _cutoff(retention_days: int) -> str:
@@ -784,13 +794,16 @@ class JobJournal:
         return None if row is None else _verified(row)
 
     def prune(self) -> Pruning:
-        """Delete the finished rows whose `finishedAt` is older than `journal_retention_days` (FR-009, research
-        R15); the caller deletes their files. A queued or running row is never pruned, and a row that fails a
-        read rule stays as written and is reported (FR-016). Raises `JournalBusy` when the queued writes can't be
-        written first."""
+        """Delete the finished rows whose `finishedAt` is older than `journal_retention_days`, then the oldest
+        finished rows while the table holds more than `journal_max_rows` (FR-009, FR-055, research R15); the
+        caller deletes their files. A queued or running row is never pruned, so the table may stay over
+        `journal_max_rows`, and a row that fails a read rule stays as written and is reported (FR-016). Raises
+        `JournalBusy` when the queued writes can't be written first."""
         if not self._flush():
             raise JournalBusy()
-        return self._run(partial(_prune, cutoff=_cutoff(self._settings.journal_retention_days)))
+        settings = self._settings
+        cutoff = _cutoff(settings.journal_retention_days)
+        return self._run(partial(_prune, cutoff=cutoff, max_rows=settings.journal_max_rows))
 
     def _conn(self) -> sqlite3.Connection:
         if self._off is not None:
