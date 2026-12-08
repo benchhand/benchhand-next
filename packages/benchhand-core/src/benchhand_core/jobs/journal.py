@@ -481,28 +481,38 @@ def _write(connection: sqlite3.Connection, columns: _Columns) -> None:
 
 def _prune(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> Pruning:
     """Delete the final rows that finished before `cutoff`, then, while the table holds more than `max_rows`,
-    the oldest final rows, by `finished_at` (FR-009, FR-055). A row is deleted only when it passes the read rules;
-    one that doesn't is kept and reported. An unfinished row is never a candidate."""
+    the oldest final rows, by `finished_at` as a time (FR-009, FR-055). A row is deleted only when it passes the
+    read rules; one that doesn't is kept and reported. An unfinished row is never a candidate. The candidates are
+    read as rowids, aged ones first and each part oldest first, and a row's entry is read only once the loop
+    takes it, so the prune reads no entry it doesn't delete or report."""
     with _immediate(connection):
         (total,) = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()
-        rows = connection.execute(
-            "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-            " CAST(finished_at AS BLOB), CAST(entry AS BLOB), coalesce(finished_at < ?, 0) FROM jobs"
-            " WHERE status IN (?, ?, ?, ?) ORDER BY finished_at, job_id",
+        candidates = connection.execute(
+            "SELECT rowid, coalesce(finished_at < ?, 0) AS aged FROM jobs WHERE status IN (?, ?, ?, ?)"
+            " ORDER BY aged DESC, julianday(finished_at), finished_at, job_id",
             (cutoff, *_FINAL_VALUES),
-        ).fetchall()
+        )
         pruned: list[str] = []
         kept: list[UnverifiableEntry] = []
-        for row in rows:  # oldest first, so every aged row comes before the first one that isn't
-            if not row[5] and total - len(pruned) <= max_rows:
+        for rowid, aged in candidates:
+            if not aged and total - len(pruned) <= max_rows:
                 break
-            entry = _verified(row[:5])
+            entry = _verified(_row_at(connection, rowid))
             if isinstance(entry, UnverifiableEntry):
                 kept.append(entry)
             else:
                 pruned.append(entry.job_id)
+        candidates.close()
         connection.executemany("DELETE FROM jobs WHERE job_id = ?", [(job_id,) for job_id in pruned])
     return Pruning(tuple(pruned), tuple(kept))
+
+
+def _row_at(connection: sqlite3.Connection, rowid: int) -> tuple[Any, ...]:
+    return connection.execute(
+        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
+        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE rowid = ?",
+        (rowid,),
+    ).fetchone()
 
 
 def _cutoff(retention_days: int) -> str:

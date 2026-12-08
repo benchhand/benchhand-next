@@ -293,7 +293,7 @@ class JobService:
         chose is the caller's and stays. A file that is gone, or can't be deleted, is left."""
         logs = self._layout.job_logs
         for name in (f"{job_id}.log", f"{job_id}.output.json", f"{job_id}.result.json"):
-            with suppress(OSError):
+            with suppress(OSError):  # a linked logs/jobs inside .benchhand/ is an accepted gap (ADR-0026)
                 (logs / name).unlink()
 
     # -- starting ------------------------------------------------------------------------------
