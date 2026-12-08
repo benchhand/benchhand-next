@@ -31,7 +31,7 @@ from benchhand_core.middleware.digest import arguments_digest, canonical_json
 from benchhand_core.middleware.registry import ToolSchemas
 from pydantic import JsonValue
 
-from .conftest import CONTRACTS, NO_PAYLOAD_ID, encoded, tool_descriptor
+from .conftest import CONTRACTS, NO_PAYLOAD_ID, encoded, no_argument_schemas, tool_descriptor
 from .recording import Log, spy_on_cut
 from .test_audit_step import entries_in
 
@@ -44,6 +44,8 @@ INPUT = "notes.txt"
 INPUT_BYTES = b"the lamp's sweep notes\n"
 PAYLOAD = {"pairs": 30}
 """A payload the sweep's output schema accepts."""
+LOOKUP = "example.result"
+"""A stand-in for ``jobs.result``: its payload nests a job's kept result unchanged."""
 
 
 @dataclass
@@ -329,11 +331,24 @@ def test_a_step_that_fails_while_finalising_gives_its_failure_outcome(
     assert [entry["status"] for entry in started.audit()] == ["pending"]
 
 
-def test_the_finalised_result_is_not_cut(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_kept_result_is_refreshed_and_not_cut_and_its_lookup_is_cut(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     log = spy_on_cut(Log(), monkeypatch)
-    started = _start(project)
-    assert log.events == ["cut"]
+    service = StandInJobService(end_during_start=(JobStatus.succeeded, json.dumps(PAYLOAD).encode()))
+    started = _start(project, service)
+    assert log.events == ["cut"]  # the start's own pending result
+    kept = json.loads(service.kept[started.job_id])
 
-    started.end(output=json.dumps(PAYLOAD).encode())
+    def lookup(call: CallState) -> Envelope:
+        return build(ResultParts(status=EnvelopeStatus.ok, payload={"result": kept}))
 
-    assert log.events == ["cut"]
+    lookup_tool = BoundTool(tool_descriptor(LOOKUP), lookup)
+    chain = Chain({LOOKUP: lookup_tool}, schemas={LOOKUP: no_argument_schemas(LOOKUP)})
+    looked_up = chain.call(LOOKUP, encoded({}), _context(project))
+
+    # The provenance step's warning came after the build, and the refresh wrote the guidance from it.
+    assert _codes(kept) == [findings.PROVENANCE_NOT_STAMPED]
+    assert findings.PROVENANCE_NOT_STAMPED in kept["guidance"]
+    assert looked_up.to_wire()["payload"] == {"result": kept}
+    assert log.events == ["cut", "cut"]  # the lookup's send, and nothing for the kept result
