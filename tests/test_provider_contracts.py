@@ -665,10 +665,10 @@ def _cli_examples() -> list[tuple[str, dict[str, Any]]]:
     return [(input_, example) for input_, node in nodes.items() for example in node["examples"]]
 
 
-def test_the_cli_contract_is_provisional_at_0_1_0() -> None:
+def test_the_cli_contract_is_provisional_at_0_1_1() -> None:
     schema = _cli_schema()
 
-    assert (schema["x-version"], schema["x-status"]) == ("0.1.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.1.1", "provisional")
 
 
 def test_the_cli_examples_validate_in_their_input() -> None:

@@ -13,11 +13,13 @@ import copy
 import hashlib
 import json
 from dataclasses import dataclass, field
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.provider.cli_schema import ProviderCliAdminInput
 from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_core.middleware import (
     BoundTool,
@@ -32,6 +34,7 @@ from benchhand_core.middleware import (
     findings,
 )
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
+from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.dispatch import DispatchRefused, admin_command, dispatch
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
@@ -169,6 +172,13 @@ def codes_of(result: Envelope) -> list[str]:
     return [finding.code for finding in result.findings]
 
 
+def shipped_descriptor(name: str) -> ToolDescriptor:
+    """The descriptor of ``name`` in the generated registry that benchhand ships."""
+    registry = json.loads((files("benchhand_contracts") / "tools/registry.json").read_text())
+    (entry,) = (entry for entry in registry["tools"] if entry["descriptor"]["name"] == name)
+    return ToolDescriptor.model_validate(entry["descriptor"])
+
+
 def assert_refused(result: Envelope, recorder: Recorder, code: str) -> None:
     """``result`` is the dispatch refusal ``code``: no inbound step and no body ran, every outbound and commit step
     did, and the audit entry and the stamp carry the refusal."""
@@ -193,25 +203,6 @@ def test_an_admin_tool_off_the_cli_surface_is_refused_and_its_body_never_runs(
     [action] = result.next_actions
     assert (action.tool, action.needs_user) == (ADMIN, True)
     assert "`benchhand policy set`" in action.reason
-
-
-def test_the_provider_admin_refusal_names_no_command_that_does_not_exist() -> None:
-    name = "provider.cli_admin"
-    descriptor = tool_descriptor(name, Access.admin).model_copy(
-        update={"title": "Run a provider's subcommand"}
-    )
-    tool = BoundTool(descriptor, lambda *_: None)  # type: ignore[arg-type,return-value]
-
-    refused = dispatch({name: tool}, name, b"{}", Surface.mcp)
-
-    assert isinstance(refused, DispatchRefused)
-    [action] = refused.envelope.next_actions
-    assert action.reason == (
-        "Ask the user to run it from the command line: Run a provider's subcommand is an admin capability, "
-        "granted only there."
-    )
-    assert "`" not in action.reason
-    assert "benchhand " not in action.reason
 
 
 def test_a_request_a_provider_forwards_is_refused_an_admin_tool(registry: ToolRegistry) -> None:
@@ -430,6 +421,34 @@ def test_result_retrieve_gets_the_project_and_session_from_the_context(
     assert (seen.context.project_root, seen.context.session_id) == (tmp_path, "session-of-the-call")
 
 
+@pytest.mark.parametrize("surface", [Surface.mcp, Surface.debug])
+def test_the_provider_admin_refusal_names_the_mount_command(surface: Surface) -> None:
+    # spec 010, FR-051: an admin entry runs as `benchhand <provider> <admin-cmd>`, not as its tool name.
+    descriptor = shipped_descriptor("provider.cli_admin")
+    tool = BoundTool(descriptor, lambda *_: None)  # type: ignore[arg-type,return-value]
+
+    refused = dispatch({descriptor.name: tool}, descriptor.name, b"{}", surface)
+
+    assert isinstance(refused, DispatchRefused)
+    [action] = refused.envelope.next_actions
+    assert (action.tool, action.needs_user) == ("provider.cli_admin", True)
+    assert action.reason == (
+        "Ask the user to run `benchhand <provider> <admin-cmd>` from the command line; it is an admin command."
+    )
+
+
+def test_the_mount_command_fills_in_the_admin_input_fields() -> None:
+    # Each placeholder of the form is a field the mount fills in from the command line: <provider> is the
+    # provider, and <admin-cmd> the cli entry's name.
+    # bhn-07u5: no CLI mount is registered yet, so the form isn't pinned against a registered command.
+    command = admin_command(shipped_descriptor("provider.cli_admin"))
+    placeholders = {"<provider>": "provider", "<admin-cmd>": "command"}
+
+    assert command.split() == ["benchhand", *placeholders]
+    required = {name for name, field in ProviderCliAdminInput.model_fields.items() if field.is_required()}
+    assert set(placeholders.values()) == required
+
+
 @pytest.mark.parametrize(
     ("tool_name", "command"),
     # spec 009, FR-008: `setup` and `policy set` are its admin commands.
@@ -439,4 +458,12 @@ def test_result_retrieve_gets_the_project_and_session_from_the_context(
     ],
 )
 def test_the_admin_command_is_the_cli_name_in_spec_009(tool_name: str, command: str) -> None:
-    assert admin_command(tool_name) == command
+    assert admin_command(tool_descriptor(tool_name, Access.admin)) == command
+
+
+@pytest.mark.parametrize("name", ["rules.compile", "config.get", "config.set"])
+def test_a_shipped_admin_tool_without_a_command_line_keeps_its_derived_command(name: str) -> None:
+    descriptor = shipped_descriptor(name)
+
+    assert descriptor.cli_command is None
+    assert admin_command(descriptor) == "benchhand " + name.replace(".", " ")

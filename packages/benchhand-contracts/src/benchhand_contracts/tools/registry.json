@@ -241,7 +241,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "jobs.start.input.schema.json",
       "output_schema": "jobs.start.output.schema.json"
@@ -291,7 +291,7 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliReadInput",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
@@ -309,6 +309,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 4,
+        "cli_command": "benchhand <provider> <admin-cmd>",
         "annotations": {
           "read_only": false,
           "destructive": true,
@@ -318,7 +319,7 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliAdminInput",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
