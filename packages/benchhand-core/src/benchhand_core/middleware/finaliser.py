@@ -16,7 +16,8 @@ The worker's output is the tool's payload as JSON (lead decision on bhn-zjg6). O
 against the tool's output schema. The finaliser refuses these cases, each with status ``error``:
 
 - a job whose tool or arguments digest differs from the start's, with ``chain.job.mismatch``;
-- a job with no output, or output that isn't one JSON value, with ``chain.job.output_invalid``;
+- a job with no output, or output that isn't a payload, with ``chain.job.output_invalid``. A payload is one JSON
+  value with an RFC 8785 form, isn't ``null``, and nests no deeper than ``MAX_OUTPUT_DEPTH``;
 - a failed or cancelled job that has output, with ``chain.job.not_succeeded``, without using the output.
 
 Every refusal still takes the outbound and commit passes, so it is validated, stamped and audited with the job id.
@@ -49,6 +50,10 @@ FinalisePass = Callable[[CallState], Envelope]
 
 NOT_RETURNED = "the job ended before the call that started it returned, so its inputs are not known in full"
 """Why a job's result has no stamp when its starting call's report isn't frozen yet."""
+
+MAX_OUTPUT_DEPTH = 64
+"""How deep the arrays and objects of a job's output may nest. Deeper output would exhaust the stack in the
+recursive copies and checks of the outbound pass, so it is refused before the envelope is built."""
 
 
 class ChainResultFinaliser:
@@ -121,7 +126,7 @@ def _envelope_of(finished: FinishedJob) -> Envelope:
         message = f"The job {finished.job_id} ended {status}, so its output is not used."
         return _refused(codes.JOB_NOT_SUCCEEDED, message)
     payload = _payload_of(finished.output)
-    if not isinstance(payload, _NotJson):
+    if not isinstance(payload, _NotPayload):
         try:
             return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
         except ValueError:
@@ -130,18 +135,39 @@ def _envelope_of(finished: FinishedJob) -> Envelope:
     return _refused(codes.JOB_OUTPUT_INVALID, message)
 
 
-class _NotJson:
-    """Output that isn't one JSON value with an RFC 8785 form."""
+class _NotPayload:
+    """Output that isn't a payload: not one JSON value with an RFC 8785 form, ``null``, or nested deeper than
+    ``MAX_OUTPUT_DEPTH``."""
 
 
-def _payload_of(output: bytes) -> JsonValue | _NotJson:
-    """The JSON value of ``output``; ``null`` is a result with no payload."""
+def _payload_of(output: bytes) -> JsonValue | _NotPayload:
+    """The JSON value of ``output``. Every tool's payload is an object, so ``null`` is not one."""
     try:
         value = json.loads(output)
+        if value is None or not _within_depth(value):
+            return _NotPayload()
         canonical_json(value)  # refuses NaN, an infinity, an integer past 2^53 and a lone surrogate
     except (ValueError, RecursionError):
-        return _NotJson()
+        return _NotPayload()
     return value
+
+
+def _within_depth(value: JsonValue) -> bool:
+    """Whether the arrays and objects of ``value`` nest no deeper than ``MAX_OUTPUT_DEPTH``, checked without
+    recursion."""
+    pending: list[tuple[JsonValue, int]] = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, dict):
+            children = list(item.values())
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        if depth > MAX_OUTPUT_DEPTH:
+            return False
+        pending.extend((child, depth + 1) for child in children)
+    return True
 
 
 def _refused(code: str, message: str) -> Envelope:

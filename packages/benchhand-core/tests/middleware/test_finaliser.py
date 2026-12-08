@@ -267,14 +267,26 @@ def test_a_job_with_no_output_gives_output_invalid(project: Path, status: JobSta
     ]
 
 
-@pytest.mark.parametrize("output", [b"{", b"NaN", b"[1e999]"], ids=["not JSON", "NaN", "infinity"])
-def test_output_that_is_not_one_json_value_gives_output_invalid(project: Path, output: bytes) -> None:
+DEEP_ARRAY = b"[" * 600 + b"]" * 600
+"""An array nested 600 levels: within the JSON decoder's limit, past the stack the outbound pass needs."""
+
+
+@pytest.mark.parametrize(
+    "output",
+    [b"{", b"NaN", b"[1e999]", b"null", DEEP_ARRAY],
+    ids=["not JSON", "NaN", "infinity", "null", "nested 600 levels"],
+)
+def test_output_that_is_not_a_payload_gives_output_invalid(project: Path, output: bytes) -> None:
     started = _start(project)
 
     result = started.end(output=output)
 
     assert result["status"] == "error"
     assert _codes(result) == [findings.JOB_OUTPUT_INVALID]
+    assert "payload" not in result
+    assert [(entry["status"], entry.get("job_id")) for entry in started.audit()][1:] == [
+        ("error", started.job_id)
+    ]
 
 
 @pytest.mark.parametrize("status", [JobStatus.failed, JobStatus.cancelled])
