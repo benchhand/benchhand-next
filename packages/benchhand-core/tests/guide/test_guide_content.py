@@ -1001,6 +1001,21 @@ def test_the_analysis_guide_needs_the_interval_acceptance_in_every_approval_mode
     assert asks < answered < records < text.index("The flow finds that decision in the record")
     assert "cite it in the approval" not in text
     assert "so do not put it in the approval" in text
+    # The no-ask transition follows flow.yaml's either/or: no unproved interval, or a same-version acceptance.
+    no_ask = text[text.index("If the gate does not ask, make the transition yourself") :]
+    assert "no interval is left unproved or unaccepted" not in no_ask
+    assert re.search(
+        r"either no interval is left unproved or the user accepted the unproved intervals in a design decision on the"
+        r" same version",
+        no_ask,
+    )
+
+
+def test_the_release_guide_lists_the_check_runner_it_calls(shipped_guides: dict[str, dict[str, str]]) -> None:
+    """Research R15: the structured tool list comes from the Tools section, not the step prose, so a tool the
+    release steps call is listed there."""
+    fragment = rendered_fragments(SHIPPED, shipped_guides, ("release",))["release/lead"]
+    assert "checks.run" in listed_tools(fragment)
 
 
 def test_the_critique_guide_moves_on_only_when_both_verdicts_are_in(
@@ -1072,7 +1087,9 @@ def test_the_design_freeze_guide_seals_binds_the_evidence_and_digests_before_it_
     asks = text.index("Ask the user to approve the freeze")
     transition = text.index("`flow.transition`")
     assert seal < bound < digest < packet < asks < transition
-    assert "naming the sealed version" in text[bound:packet]
+    assert "naming the sealed version" in text[bound:digest]
+    # FR-044: without a named version the digest takes the latest seal, so the digest step itself names it.
+    assert "naming the same sealed version" in text[digest:packet]
     assert "Only after the user explicitly approves" in text
 
 
@@ -1091,17 +1108,20 @@ def test_the_release_guide_asks_before_the_transition_and_runs_the_release_check
 def test_the_release_guide_names_the_inputs_of_the_release_step_and_shows_the_blockers_first(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """Spec 001 FR-057: the release step is `to: release`, the frozen version and a decision request for gate
-    `release` with status `approved`; the gate refuses a release whose freeze or evidence is not current."""
+    """Spec 001 FR-057: the release step names the frozen version and carries the approval. Specs 001 FR-057 and
+    012 FR-001 disagree on the request's decision field, so the guide takes the call's inputs from the engine's
+    release next action instead of building them; the gate refuses a release whose freeze or evidence is not
+    current."""
     text = lead_prose(shipped_guides, "release")
     packet = text.index("`flow.gate_packet`")
     blockers = text.index("It shows the release blockers before you ask")
     asks = text.index("Ask the user to approve the release")
-    call = text.index("call `flow.transition` with `to: release`")
+    call = text.index("call `flow.transition` as the release next action of the gate packet gives it")
     assert packet < blockers < asks < call
     step = text[call : text.index("After the approval")]
     assert "the frozen `version` from the design freeze" in step
-    assert "gate `release`, status `approved`" in step
+    assert "Take the rest of the call's inputs from that next action" in step
+    assert "gate `release`, status `approved`" not in text
     assert (
         "the current freeze of the version and the evidence that the profile requires" in text[blockers:asks]
     )

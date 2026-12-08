@@ -20,7 +20,7 @@ The lead does this stage itself. The release gate is a single human gate, and it
    - the assembly steps;
    - the checks and their results.
 4. Give every file as an absolute path on its own line. Add the URL of a live viewer while one runs.
-5. Ask the user to approve the release of the frozen version as the chosen revision. Only after the user explicitly approves, call `flow.transition` with `to: release`, the frozen `version` from the design freeze, and the release gate's decision request: gate `release`, status `approved`, and the approval with the channel, who approved and their words. These inputs make the call the release step. The transition records the gate decision itself and leaves the stage at release.
+5. Ask the user to approve the release of the frozen version as the chosen revision. Only after the user explicitly approves, call `flow.transition` as the release next action of the gate packet gives it, for the frozen `version` from the design freeze, and pass the approval with the channel, who approved and their words. Take the rest of the call's inputs from that next action and do not build them yourself. The transition records the gate decision itself and leaves the stage at release.
 6. After the approval, run `checks.run` for the frozen version. The release iteration then builds the guides that the record derives for the frozen version and the revision, with the UTC date of the release run, and seals the release package, citing the approval. If the guide build refuses because a guide was edited since it was generated, read the edits, and replace them only when replacing them is intended. The release refuses and seals nothing while an item is missing, stale or failing, and unknown never passes. Fix the cause, and run it again.
 
 Only the user's explicit approval opens the way past this gate. Never take approval from silence, a preview, a passing check, a successful build, an agent verdict or a release file. If the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, keep the gate open, leave the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval.
@@ -51,3 +51,4 @@ Report the revision, the version, the package path and its manifest, and what th
 - `record.read`
 - `flow.gate_packet`
 - `flow.transition`
+- `checks.run`
