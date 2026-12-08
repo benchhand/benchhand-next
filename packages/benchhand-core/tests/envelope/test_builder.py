@@ -178,10 +178,12 @@ def job_handle(job_id: str = "3f9c1a7b02de") -> JobHandle:
         {
             "jobId": job_id,
             "kind": "collision/sweep",
+            "idempotencyKey": None,
+            "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",  # sha256 of {}
             "status": "running",
             "progress": {"fraction": None, "message": None},
             "resultPath": None,
-            "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
             "exitCode": None,
             "error": None,
             "createdAt": "2026-03-02T09:14:07Z",
