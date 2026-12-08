@@ -20,7 +20,13 @@ import yaml
 
 
 class FormatError(ValueError):
-    """Text that is not valid in its record format."""
+    """Text that is not valid in its record format. `line` (1-based) and `column` (1-based) say where, when the
+    reader knows; the message never quotes the text at that place."""
+
+    def __init__(self, message: str, *, line: int | None = None, column: int | None = None) -> None:
+        super().__init__(message)
+        self.line = line
+        self.column = column
 
 
 MAX_TEXT_BYTES = 4 * 1024 * 1024
@@ -57,7 +63,11 @@ def _key_problem(node: yaml.Node, reason: str) -> FormatError:
     """A fixed reason at the key's line and column: the key and the text around it are never quoted, since
     a finding must not quote a rejected value (spec 005 FR-082)."""
     mark = node.start_mark
-    return FormatError(f"line {mark.line + 1}: {reason}, at column {mark.column + 1}")
+    return FormatError(
+        f"line {mark.line + 1}: {reason}, at column {mark.column + 1}",
+        line=mark.line + 1,
+        column=mark.column + 1,
+    )
 
 
 def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict[str, Any]:
@@ -153,7 +163,11 @@ def _not_yaml(error: BaseException) -> FormatError:
     mark = error.problem_mark if isinstance(error, yaml.MarkedYAMLError) else None
     if mark is None:
         return FormatError("is not valid YAML")
-    return FormatError(f"line {mark.line + 1}: is not valid YAML, at column {mark.column + 1}")
+    return FormatError(
+        f"line {mark.line + 1}: is not valid YAML, at column {mark.column + 1}",
+        line=mark.line + 1,
+        column=mark.column + 1,
+    )
 
 
 def _bounded_loader(text: str, alias_occurrences: bool = False) -> _BoundedLoader:
@@ -323,7 +337,7 @@ def _csv_records(stream: io.StringIO) -> Iterator[tuple[int, list[str]]]:
                 return
             yield start, cells
     except csv.Error as error:
-        raise FormatError(f"line {reader.line_num}: {error}") from error
+        raise FormatError(f"line {reader.line_num}: {error}", line=max(reader.line_num, 1)) from error
 
 
 def _data_records(records: Iterator[tuple[int, list[str]]]) -> list[tuple[int, list[str]]]:
@@ -390,7 +404,7 @@ def _keyed_row(
             try:
                 read[name] = by_name[name].read(cells[position])
             except ValueError as error:  # such as an integer past Python's digit limit
-                raise FormatError(f"line {line}, column {name}: {str(error)[:200]}") from error
+                raise FormatError(f"line {line}, column {name}: {str(error)[:200]}", line=line) from error
     return KeyedRow(line=line, width=len(cells), cells=read)
 
 
@@ -409,7 +423,7 @@ def parse_csv(text: str, row_schema: dict[str, Any]) -> list[dict[str, Any]]:
     parsed = []
     for number, cells in data:
         if len(cells) != len(header):
-            raise FormatError(f"line {number}: {len(cells)} cells, expected {len(header)}")
+            raise FormatError(f"line {number}: {len(cells)} cells, expected {len(header)}", line=number)
         parsed.append(_csv_row(number, header, cells, by_name))
     return parsed
 
@@ -422,7 +436,7 @@ def _csv_row(
         try:
             row[name] = by_name[name].read(cell)
         except ValueError as error:  # such as an integer past Python's digit limit
-            raise FormatError(f"line {number}, column {name}: {str(error)[:200]}") from error
+            raise FormatError(f"line {number}, column {name}: {str(error)[:200]}", line=number) from error
     return row
 
 
@@ -459,7 +473,9 @@ def split_front_matter(text: str) -> tuple[Any, str]:
     match = FRONT_MATTER.match(text)
     if match is None:
         raise FormatError("no YAML front matter between --- lines at the top of the file")
-    return parse_yaml(match["front"] or ""), match["body"]
+    # The front matter starts on line 2, after the opening ---; a leading newline gives the parser that offset,
+    # so a YAML error names the line in the file.
+    return parse_yaml("\n" + (match["front"] or "")), match["body"]
 
 
 def join_front_matter(front: dict[str, Any], body: str) -> str:
