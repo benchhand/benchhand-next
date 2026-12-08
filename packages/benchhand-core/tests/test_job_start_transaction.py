@@ -407,6 +407,25 @@ def test_an_unkeyed_retry_after_another_call_spawned_its_start_answers_that_job(
     assert len(spawns.workers) == 1
 
 
+def test_a_keyed_retry_after_its_start_was_confirmed_late_matches_the_call_as_made_not_the_callers_changed_mapping(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
+) -> None:
+    """The service captures the undetermined call's identity when it records the start. A caller that changes
+    its arguments mapping afterwards makes a different request, which reaches the claim check and is refused."""
+    faults = Faults()
+    service = open_service(project, services, monkeypatch, faults)
+    arguments: dict[str, JsonValue] = {"kind": "kernel/build", "arguments": {"clean": True}}
+    arguments["idempotency_key"] = KEY
+    faults.arm(REREAD)
+    undetermined(service, JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP)))
+    [job_id] = rows(project)
+    assert [handle.job_id for handle in service.list_jobs()] == [job_id]  # the reread spawned it
+    arguments["arguments"] = {"clean": False}
+    with pytest.raises(RowRefused):
+        service.start(JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP)))
+    assert len(spawns.workers) == 1
+
+
 def test_an_undetermined_start_whose_commit_turned_the_journal_off_is_dropped_and_its_retry_starts_fresh(
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
 ) -> None:

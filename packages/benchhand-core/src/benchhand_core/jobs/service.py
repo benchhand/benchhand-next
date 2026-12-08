@@ -152,14 +152,25 @@ class _Job:
     process: SupervisedProcess | None = None
 
 
+_StartCall = tuple[str, str]  # a start's tool and its full arguments digest (`_call_of`)
+
+
 @dataclass(frozen=True)
 class _UnconfirmedStart:
     """A start whose commit raised or whose reread failed (FR-050): nothing was spawned, and its row may exist.
-    It holds what the spawn needs once a reread confirms the row."""
+    It holds the call's identity, captured when the start was recorded, and what the spawn needs once a reread
+    confirms the row."""
 
-    start: JobStart
+    call: _StartCall
+    spec: JobSpec
     job: _Job
     cwd: Path
+
+
+def _call_of(start: JobStart) -> _StartCall:
+    """A start's identity for the retry match: its tool and the canonical digest of its arguments, the key
+    included, so `true` and `1` are different calls."""
+    return (start.tool, arguments_digest(start.arguments, None))
 
 
 def _retry_call(start: JobStart) -> ReRunCall:
@@ -265,7 +276,7 @@ class JobService:
         ] = {}  # rows the journal's full queue refused, written next call
         self._off_outcomes: set[str] = set()  # jobs whose write the journal, turned off, never took (FR-007)
         self._unconfirmed: dict[str, _UnconfirmedStart] = {}  # starts the journal couldn't confirm (FR-050)
-        self._confirmed_late: dict[str, _UnconfirmedStart] = {}  # those a later reread spawned, until retried
+        self._confirmed_late: dict[str, _StartCall] = {}  # calls a later reread spawned, until retried
         self._lock = threading.RLock()
         identity = process_identity(os.getpid())
         if identity is None:
@@ -337,20 +348,14 @@ class JobService:
             return _handle_of(job)
 
     def _unconfirmed_start_of(self, start: JobStart) -> str | None:
-        """The job id of this session's unconfirmed or late-confirmed start of the same call: the same tool and the
-        same canonical arguments digest, the key included, so `true` and `1` are different calls."""
-        held = {**self._unconfirmed, **self._confirmed_late}
+        """The job id of this session's unconfirmed or late-confirmed start of the same call, matched on the
+        identity each start captured when it was recorded (`_call_of`)."""
+        held = {job_id: unconfirmed.call for job_id, unconfirmed in self._unconfirmed.items()}
+        held.update(self._confirmed_late)
         if not held:
             return None
-        call = (start.tool, arguments_digest(start.arguments, None))
-        return next(
-            (
-                job_id
-                for job_id, unconfirmed in held.items()
-                if (unconfirmed.start.tool, arguments_digest(unconfirmed.start.arguments, None)) == call
-            ),
-            None,
-        )
+        call = _call_of(start)
+        return next((job_id for job_id, held_call in held.items() if held_call == call), None)
 
     def _retried(self, job_id: str, start: JobStart) -> JobHandle | None:
         """A retry's answer once `_catch_up` resolved the unconfirmed start `job_id`: its handle when it was
@@ -419,7 +424,7 @@ class JobService:
                 raise
             return None
         except StartUndetermined as undetermined:
-            self._unconfirmed[entry.job_id] = _UnconfirmedStart(start, job, cwd)
+            self._unconfirmed[entry.job_id] = _UnconfirmedStart(_call_of(start), start.spec, job, cwd)
             raise StartUndetermined(_retry_call(start)) from undetermined
         if replayed is not None:
             return replayed
@@ -520,7 +525,7 @@ class JobService:
                 continue
             del self._unconfirmed[job_id]
             if confirms_start(entry, job_id, self._owner):
-                self._confirmed_late[job_id] = unconfirmed
+                self._confirmed_late[job_id] = unconfirmed.call
                 self._spawn_confirmed(unconfirmed)
 
     def _spawn_confirmed(self, unconfirmed: _UnconfirmedStart) -> None:
@@ -530,7 +535,7 @@ class JobService:
         job.journaled = True
         self._jobs[job.entry.job_id] = job
         with suppress(Exception):  # _spawn recorded the launch failure
-            self._spawn(job, unconfirmed.start.spec, unconfirmed.cwd)
+            self._spawn(job, unconfirmed.spec, unconfirmed.cwd)
 
     def _row(self, job_id: str) -> JobJournalEntry:
         """The journal row of a job this session doesn't hold."""

@@ -488,6 +488,7 @@ def _prune(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> Prunin
     with _immediate(connection):
         (total,) = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()
         candidates = connection.execute(
+            # julianday() returns NULL for second 60; the service writes finished_at from datetime, which never does
             "SELECT rowid, coalesce(finished_at < ?, 0) AS aged FROM jobs WHERE status IN (?, ?, ?, ?)"
             " ORDER BY aged DESC, julianday(finished_at), finished_at, job_id",
             (cutoff, *_FINAL_VALUES),
