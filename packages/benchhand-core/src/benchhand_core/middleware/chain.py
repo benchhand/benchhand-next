@@ -35,7 +35,7 @@ from benchhand_core.middleware.cache import Cache, CacheStep
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
 from benchhand_core.middleware.failures import ChainPass, StepFailure
-from benchhand_core.middleware.findings import Placement, place_owned
+from benchhand_core.middleware.findings import Placement, holds_findings, place_owned
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
 from benchhand_core.middleware.provenance import ProvenanceStep
 from benchhand_core.middleware.step import (
@@ -197,13 +197,17 @@ class Chain:
         steps = self._steps
         for name in ("telemetry", "cache", "provenance"):
             _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
-        _place_added(run.call, Placement.before_cut)
-        bounding.cut(run.call)
-        for name in ("audit", "policy", "validation"):
+        # On a surface that refreshes, the builder's sort is the one order of the findings present at the cut
+        # (spec 008 FR-008), so the findings the steps added are appended in the order they came and sorted there.
+        refresh = bounding.refreshes(run.call)
+        _place_added(run.call, Placement.after_cut if refresh else Placement.before_cut)
+        bounding.cut(run.call, refresh=refresh)
+        for name in ("audit", "policy"):
             _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
-            _place_added(
-                run.call, Placement.validation_first if name == "validation" else Placement.after_cut
-            )
+            _place_added(run.call, Placement.after_cut)
+        held = len(run.call.added)
+        _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+        _place_validated(run.call, held)
 
     def _commit(self, run: _Run) -> None:
         steps = self._steps
@@ -360,12 +364,24 @@ def _place_committed(call: CallState) -> bool:
     return _place_added(call, Placement.after_cut)
 
 
+def _place_validated(call: CallState, held: int) -> None:
+    """Place the findings outbound validation added first (FR-028), then append the first ``held`` findings of
+    ``call.added``, which waited before validation ran because the envelope's findings were malformed, behind its
+    error. Each finding keeps its owner."""
+    waiting, waiting_owners = call.added[:held], call.added_owners[:held]
+    del call.added[:held], call.added_owners[:held]
+    _place_added(call, Placement.validation_first)
+    call.added[:0] = waiting
+    call.added_owners[:0] = waiting_owners
+    _place_added(call, Placement.after_cut)
+
+
 def _place_added(call: CallState, placement: Placement) -> bool:
     """Move the findings steps added into the envelope by ``placement``, dropping none (FR-028, FR-029), and keep
-    the owner of each finding beside it. An envelope whose ``findings`` is no list keeps them waiting, so outbound
-    validation still sees the malformed result, and rebuilds it with them. True when it placed any."""
+    the owner of each finding beside it. An envelope whose ``findings`` is no list of findings keeps them waiting,
+    so outbound validation still sees the malformed result, and rebuilds it with them. True when it placed any."""
     envelope = _envelope(call)
-    placed = bool(call.added) and isinstance(envelope.findings, list)
+    placed = bool(call.added) and holds_findings(envelope.findings)
     if placed:
         findings, owners = place_owned(
             envelope.findings, call.owners_of_findings(), call.added, call.added_owners, placement
