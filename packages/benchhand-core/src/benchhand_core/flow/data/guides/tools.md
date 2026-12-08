@@ -134,7 +134,7 @@ Use it to check the play and the clearance of a joint or an interface against it
 
 ## motion.simulate
 
-Use it to solve a mechanism with coupled joints in the assembly solver. Only the joints that the solver solved count as independent evidence.
+Use it to simulate a mechanism in the assembly solver. In limit mode it refuses an assembly with coupled joints, because it would drive them independently. In cross-check mode it checks the coupled joints against the frames of the plan that you supply. Joint values that you drive, or that the plan supplies, are not independent evidence. Only what the solver solved counts.
 
 ## recheck.verify
 
@@ -142,16 +142,16 @@ Use it before you commit a change to the record, to check that the stamp of the 
 
 ## evidence.digest
 
-Use it at the design freeze, after all the required evidence is accepted, to get the digest of that evidence. The freeze records it beside the hash of the sealed manifest.
+Use it at the design freeze, after you sealed the version and its required evidence is accepted. Name the sealed version: without one it takes the latest seal, and it refuses a version that is not sealed. The freeze records the digest beside the hash of the sealed manifest.
 
 ## version.seal
 
-Use it at the design freeze to snapshot the record and the latest build outputs of a version. The user approves the sealed manifest, and the approval carries its hash.
+Use it at the design freeze, before the evidence digest, to snapshot the record and the latest build outputs of a version. The user approves the sealed manifest, and the approval carries its hash.
 
 ## docset.build
 
-Use it at the release, to build the guides that the record derives for the frozen version and the revision, with the UTC date of the release run. It states only what the record states, and infers no tool or process setting.
+Use it at the release, after the user approved the release gate; the release iteration of `checks.run` runs it. It builds the guides that the record derives for the frozen version and the revision, with the UTC date of the release run. It states only what the record states, and infers no tool or process setting.
 
 ## release.package
 
-Use it at the release stage, after the user has approved the release gate. It seals the package of the frozen version for a revision, and it refuses and seals nothing while an item is missing, stale or failing. Never reuse a revision.
+Use it at the release stage, after the user has approved the release gate; the release iteration of `checks.run` runs it. It seals the package of the frozen version for a revision, and it refuses and seals nothing while an item is missing, stale or failing. Never reuse a revision.

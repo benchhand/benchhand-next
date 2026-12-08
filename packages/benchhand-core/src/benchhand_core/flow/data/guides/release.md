@@ -14,15 +14,14 @@ The lead does this stage itself. The release gate is a single human gate, and it
 
 1. Read the record with `record.read`. Confirm that the design freeze names the version, the sealed manifest and the evidence digest, and that the previous human gate passed. Release only a frozen, validated version.
 2. Choose the revision letter to issue. Never reuse a revision. A different frozen manifest under a revision already issued needs a new revision.
-3. Read the gate with `flow.gate_packet`. Show the user the frozen version, the revision letter, the contents of the package and the verification. Present what the package holds as structured lists or tables, never as inline prose:
+3. Read the gate with `flow.gate_packet`. It shows the release blockers before you ask: the current freeze of the version and the evidence that the profile requires for the release. Fix each blocker, or report it to the user and keep the gate open. Do not ask the user to approve a release that the gate would refuse. Show the user the frozen version, the revision letter, the contents of the package and the verification. Present what the package holds as structured lists or tables, never as inline prose:
    - the print and make files;
    - the parts to buy, with their designations or order codes, and each open identity with its reason;
    - the assembly steps;
    - the checks and their results.
 4. Give every file as an absolute path on its own line. Add the URL of a live viewer while one runs.
-5. Ask the user to approve the release of the frozen version as the chosen revision. Only after the user explicitly approves, call `flow.transition` with the approval: the channel, who approved and their words. The transition records the gate decision itself.
-6. Build the guides that the record derives for the frozen version and the revision, with the UTC date of the release run. If it refuses because a guide was edited since it was generated, read the edits, and replace them only when replacing them is intended.
-7. Seal the release package with `release.package`, citing the approval. The release refuses and seals nothing while an item is missing, stale or failing, and unknown never passes. Fix the cause, and run it again.
+5. Ask the user to approve the release of the frozen version as the chosen revision. Only after the user explicitly approves, call `flow.transition` with `to: release`, the frozen `version` from the design freeze, and the release gate's decision request: gate `release`, status `approved`, and the approval with the channel, who approved and their words. These inputs make the call the release step. The transition records the gate decision itself and leaves the stage at release.
+6. After the approval, run `checks.run` for the frozen version. The release iteration then builds the guides that the record derives for the frozen version and the revision, with the UTC date of the release run, and seals the release package, citing the approval. If the guide build refuses because a guide was edited since it was generated, read the edits, and replace them only when replacing them is intended. The release refuses and seals nothing while an item is missing, stale or failing, and unknown never passes. Fix the cause, and run it again.
 
 Only the user's explicit approval opens the way past this gate. Never take approval from silence, a preview, a passing check, a successful build, an agent verdict or a release file. If the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, keep the gate open, leave the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval.
 
@@ -52,5 +51,3 @@ Report the revision, the version, the package path and its manifest, and what th
 - `record.read`
 - `flow.gate_packet`
 - `flow.transition`
-- `docset.build`
-- `release.package`

@@ -713,6 +713,8 @@ CATALOGUE_NAME_OF_CHECK = {
     "render.views": "render.product",
     "render.visibility": "render.product",
     "render.visibility_result": "render.product",
+    "build_guide": "docset.build",
+    "release.seal": "release.package",
 }
 LISTED_TOOL = re.compile(r"^- `([^`]+)`$", re.MULTILINE)
 
@@ -950,71 +952,189 @@ def test_a_stage_guide_has_the_gate_recorded_by_the_transition_after_its_inputs(
 NEW_GUIDES = ("analysis", "critique", "reconcile", "design_freeze", "release")
 
 
-def prose_of(stage_name: str) -> str:
-    """One line of the guide's prose, without its Tools list, so that a tool named in a step is the first mention."""
-    text = one_line((SHIPPED / guide_file(stage_name)).read_text(encoding="utf-8"))
-    return text.partition(" Tools - ")[0]
+def lead_prose(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> str:
+    """One line of the prose of the stage's `lead` fragment, as the loaded flow resolves it and without its Tools
+    list, so that a tool named in a step is the first mention."""
+    fragment = rendered_fragments(SHIPPED, guides, (stage_name,))[f"{stage_name}/lead"]
+    return one_line(fragment).partition(" Tools - ")[0]
 
 
 @pytest.mark.parametrize("stage_name", NEW_GUIDES)
-def test_a_new_guide_leaves_the_gate_decision_to_the_transition(stage_name: str) -> None:
-    text = one_line((SHIPPED / guide_file(stage_name)).read_text(encoding="utf-8"))
+def test_a_new_guide_leaves_the_gate_decision_to_the_transition(
+    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    text = lead_prose(shipped_guides, stage_name)
     assert "record the confirmation and the approval decision" not in text
     assert "After the decision is recorded" not in text
     assert "record the gate decision yourself" not in text
 
 
-def test_the_analysis_guide_passes_the_provisional_gate_after_the_fast_checks_and_asks_before_the_human_step() -> (
-    None
-):
-    text = one_line((SHIPPED / "guides" / "analysis.md").read_text(encoding="utf-8"))
+def test_the_analysis_guide_passes_the_provisional_gate_after_the_fast_checks_and_asks_before_the_human_step(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    text = lead_prose(shipped_guides, "analysis")
     fast = text.index("Run the fast checks of the version with `checks.run`")
     provisional = text.index("call `flow.transition` with the version")
     full = text.index("Run the full check on the same version")
     asks = text.index("ask the user to approve the analysis")
     human = text.index("Call `flow.transition` with the approval")
     assert fast < provisional < full < asks < human
-    # The user's choice about the unproved intervals comes before the decision that records it.
-    assert text.index("ask which") < text.index("record a decision on the same version that says so")
 
 
-def test_the_critique_guide_moves_on_only_when_both_verdicts_are_in() -> None:
-    text = prose_of("critique")
+def test_the_analysis_guide_needs_the_interval_acceptance_in_every_approval_mode(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """flow.yaml: the human step needs a same-version decision that accepts the unproved intervals, whatever the
+    policy mode is (`policy.mode == "auto" || ...` covers the approval only). The gate stays pending until a finer
+    sweep clears them or the user accepts them, and the decision is recorded after the user answers. The engine
+    supplies its citation (docs/contract/flow.md, "Gate decisions"), so the approval does not carry it."""
+    text = lead_prose(shipped_guides, "analysis")
+    assert (
+        "the gate stays pending until a finer sweep clears them or the user explicitly accepts them" in text
+    )
+    assert "This holds in every approval mode, also when the gate does not ask the user to approve" in text
+    # The old text asked about the intervals only "if the gate asks you to check with the user".
+    assert "If the gate asks you to check with the user, ask which" not in text
+    asks = text.index("Ask the user which")
+    answered = text.index("Only after the user has answered")
+    records = text.index("record a design decision on the same version that accepts the unproved intervals")
+    assert asks < answered < records < text.index("The flow finds that decision in the record")
+    assert "cite it in the approval" not in text
+    assert "so do not put it in the approval" in text
+
+
+def test_the_critique_guide_moves_on_only_when_both_verdicts_are_in(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    text = lead_prose(shipped_guides, "critique")
     assert text.index("When both verdicts are in, call `flow.transition`") > text.index(
         "Keep the verdict of each reviewer"
     )
 
 
-def test_the_reconcile_guide_records_dispositions_before_the_transition_and_asks_before_a_waiver() -> None:
-    text = prose_of("reconcile")
-    assert text.index("Record a disposition for each finding") < text.index("`flow.transition`")
+def test_the_reconcile_guide_writes_and_stages_the_dispositions_before_it_stamps_and_verifies(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """Spec 013 FR-032 to FR-035: the stamp binds the staged record tree and verify judges that same tree, so a
+    disposition written after the check is not covered by it."""
+    text = lead_prose(shipped_guides, "reconcile")
+    dispositions = text.index("Record a disposition for each finding")
+    staged = text.index("Finish and stage every record write first: the dispositions and their decisions")
+    stamp = text.index("stamp the record with the recheck stamp through `checks.run`")
+    verify = text.index("`recheck.verify`")
+    transition = text.index("Call `flow.transition` to move to the design freeze")
+    assert dispositions < staged < stamp < verify < transition
+    assert "Before you commit a change to the record, run `recheck.verify`" not in text
     assert text.index("ask the user first, and record the decision with the user's words only after") > 0
 
 
-def test_the_design_freeze_guide_seals_and_asks_before_the_transition() -> None:
-    text = prose_of("design_freeze")
-    digest = text.index("`evidence.digest`")
+def test_the_reconcile_guide_gives_the_waiver_and_the_unknown_acceptance_their_own_inputs(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """common.tsp `waiver`: an expiry or the change that ends it. Spec 001 FR-071: accepted_not_verified applies to
+    one unknown result row, not to a finding, and needs an owner decision scoped to the row."""
+    text = lead_prose(shipped_guides, "reconcile")
+    assert (
+        "`accepted_waiver` needs a decision and the waiver's subject, criterion, operating envelope" in text
+    )
+    assert "It also needs an expiry or the change that ends it" in text
+    unknown = text[text.index("Accept an unknown result as it stands") : text.index("When both reviews")]
+    assert "is no finding disposition" in unknown
+    assert "one result row whose outcome is unknown" in unknown
+    assert (
+        "scope names the same requirement, version, obligation and bundle, "
+        "and the identity of the bundle's current result" in unknown
+    )
+    assert "`accepted_not_verified` accepts one unknown result as it stands" not in text
+
+
+def test_the_reconcile_guide_has_an_empty_findings_list_recorded_when_both_reviews_are_clean(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """flow.yaml, edge reconcile -> design_freeze: `has(critique.findings)` fails for a missing wrapper."""
+    text = lead_prose(shipped_guides, "reconcile")
+    assert "When both reviews returned no findings, record an explicit empty findings list" in text
+    assert text.index("record an explicit empty findings list") < text.index(
+        "Call `flow.transition` to move to the design freeze"
+    )
+
+
+def test_the_design_freeze_guide_seals_binds_the_evidence_and_digests_before_it_asks(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """Spec 007 FR-044: the digest refuses an unsealed version and, without a version, takes the latest seal. So the
+    freeze seals first, binds the required evidence to that seal, digests it by version, and only then asks."""
+    text = lead_prose(shipped_guides, "design_freeze")
     seal = text.index("`version.seal`")
+    bound = text.index("Bind the required evidence to that exact seal")
+    digest = text.index("`evidence.digest`")
     packet = text.index("`flow.gate_packet`")
     asks = text.index("Ask the user to approve the freeze")
     transition = text.index("`flow.transition`")
-    assert digest < seal < packet < asks < transition
+    assert seal < bound < digest < packet < asks < transition
+    assert "naming the sealed version" in text[bound:packet]
     assert "Only after the user explicitly approves" in text
 
 
-def test_the_release_guide_asks_before_the_transition_and_seals_after_it() -> None:
-    text = prose_of("release")
+def test_the_release_guide_asks_before_the_transition_and_runs_the_release_checks_after_it(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    text = lead_prose(shipped_guides, "release")
     packet = text.index("`flow.gate_packet`")
     asks = text.index("Ask the user to approve the release")
     transition = text.index("`flow.transition`")
-    package = text.index("`release.package`")
-    assert packet < asks < transition < package
+    after = text.index("After the approval, run `checks.run` for the frozen version")
+    assert packet < asks < transition < after
     assert "Only after the user explicitly approves" in text
 
 
+def test_the_release_guide_names_the_inputs_of_the_release_step_and_shows_the_blockers_first(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """Spec 001 FR-057: the release step is `to: release`, the frozen version and a decision request for gate
+    `release` with status `approved`; the gate refuses a release whose freeze or evidence is not current."""
+    text = lead_prose(shipped_guides, "release")
+    packet = text.index("`flow.gate_packet`")
+    blockers = text.index("It shows the release blockers before you ask")
+    asks = text.index("Ask the user to approve the release")
+    call = text.index("call `flow.transition` with `to: release`")
+    assert packet < blockers < asks < call
+    step = text[call : text.index("After the approval")]
+    assert "the frozen `version` from the design freeze" in step
+    assert "gate `release`, status `approved`" in step
+    assert (
+        "the current freeze of the version and the evidence that the profile requires" in text[blockers:asks]
+    )
+
+
+def test_the_release_guide_lists_no_tool_the_rule_list_selects(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """The release iteration selects build_guide and release.seal (checks-by-iteration.celpolicy), the catalogue's
+    docset.build and release.package, once the release gate is approved. `checks.run` runs them."""
+    release = rendered_fragments(SHIPPED, shipped_guides, ("release",))["release/lead"]
+    assert {"docset.build", "release.package"} <= selectable_checks()
+    assert set(listed_tools(release)) & {"docset.build", "release.package"} == set()
+
+
+def test_the_simulate_note_states_both_modes_and_keeps_driven_values_out_of_the_evidence() -> None:
+    """prototype-inventory.md, freecad_assembly.py: limit mode refuses a coupled assembly; cross-check mode checks the
+    plan frames."""
+    note = one_line(tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))["motion.simulate"])
+    assert "In limit mode it refuses an assembly with coupled joints" in note
+    assert (
+        "In cross-check mode it checks the coupled joints against the frames of the plan that you supply"
+        in note
+    )
+    assert "are not independent evidence" in note
+    assert "Use it to solve a mechanism with coupled joints" not in note
+
+
 @pytest.mark.parametrize("stage_name", ("design_freeze", "release"))
-def test_a_key_gate_guide_has_no_path_for_a_gate_that_does_not_ask(stage_name: str) -> None:
+def test_a_key_gate_guide_has_no_path_for_a_gate_that_does_not_ask(
+    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
     """The design freeze and the release always ask the user (flow.yaml: policy.mode != "auto")."""
-    text = prose_of(stage_name)
+    text = lead_prose(shipped_guides, stage_name)
     assert not NON_ASKING_PATH.search(text)
     assert "does not ask" not in text
