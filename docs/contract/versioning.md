@@ -77,7 +77,7 @@ The check walks the old and new schema in parallel through `properties`, `$defs`
 | `schema-constrained` | A subschema that accepted everything, or was absent, gets constraints, for example a new `allOf` branch, `then`, `else` or `additionalProperties` schema. |
 | `schema-closed` | A schema becomes `false`, for example `additionalProperties: false` is added. |
 | `branches-reduced` | `anyOf` loses a branch, or is added where there was none. |
-| `constraint-added` | `oneOf`, `not`, `if`, `contains` or `dependentSchemas` is added. |
+| `constraint-added` | `oneOf`, `not`, `if` or `contains` is added, or a `dependentSchemas` entry is, with the exception below. |
 | `evaluation-dropped` | A keyword or `allOf` branch that marks properties or items as evaluated is removed, while an `unevaluatedProperties` or `unevaluatedItems` other than `true` exists in the schema or in any other contract. See below. |
 | `unproven-change` | Anything else changes, as described below. |
 
@@ -86,6 +86,8 @@ The check walks the old and new schema in parallel through `properties`, `$defs`
 - a wider `oneOf` branch can overlap another, so an instance that matched one branch now matches two;
 - `not` and `if` invert their subschema;
 - `contains` is bounded by `maxContains`.
+
+`dependentSchemas` is compared entry by entry. A removed or changed entry is `unproven-change`: once an entry is gone, the properties its subschema evaluated are unevaluated, and `unevaluatedProperties` can refuse them. Removing the whole `dependentSchemas` map is `evaluation-dropped` instead, because the map is a keyword that evaluates properties; removing one entry while the map remains is `unproven-change`. A new entry is `constraint-added`, unless it asks only for some of what the old `dependentRequired` list of its property asked for, alone or as one branch of an `anyOf`. Such an entry is a widening.
 
 Superseded by bhn-8y77, `evaluation-dropped`: `unevaluatedProperties` and `unevaluatedItems` refuse what no keyword in the schema evaluated, and `$ref`, `allOf`, `anyOf`, `oneOf`, `if`, `then`, `else`, `contains`, `items`, `additionalProperties` and a nested `unevaluated*` count as evaluating. Removing one of them, or an `allOf` branch, can turn a property or item that an old instance carried into one that nothing evaluates. The check reports the removal when an `unevaluated*` keyword with a schema other than `true` exists anywhere in the new contracts, because it doesn't follow which contract references which. Without such a keyword the removal is a widening. `not` never evaluates anything, so removing it is always a widening. A property dropped from a branch is `property-removed`, as anywhere else.
 
@@ -145,6 +147,8 @@ The breaking-change check against `main` reports `ref-changed` on `path`, `const
 The 1.1.2 schema closes the finding object, so no finding valid under 1.1.2 holds either property. Every finding valid under 1.1.2 stays valid. The published 1.1.0 examples also still validate. That doesn't hold for every finding 1.1.0 accepted: 1.1.1 refuses a `path` such as `C:/hw/x.yaml`, and 1.2.0 still does.
 
 Security cut S13 adds two info codes, `flow.legacy_settled.set_aside` and `flow.legacy_settled.kept_save`, for the one-time notices of a legacy flow settle. `FindingCode` is an open pattern and the flow engine's catalogue of codes is `flow/findings.py`, so both codes fit `common/finding.schema.json` 1.2.1 unchanged, and no version moves.
+
+`common/finding.schema.json` 1.3.0 lets a finding about a file outside the project carry its line, so a finding about the user's `benchhand.toml` can point at a line (spec 009 FR-063). `line` leaves `dependentRequired`. A `dependentSchemas` entry asks a finding with `line` for `path` or `host_path` instead. `column` still needs `line`, and `pointer` still needs `path`, so a finding with `host_path` carries no pointer. The generated Python model and the TypeScript types leave out `dependentRequired` and `dependentSchemas`. `benchhand_contracts.Finding` and the Ajv validator check the published schema, so both refuse what it refuses. Every 1.2.1 finding with `line` has `path`, which meets the first branch. The breaking-change check against `main` reports no breaking change, and the minor version goes up. Migration note: a finding about a host file may now carry `line` and `column`. A consumer that read the line of a host file from `message` can read the field instead. The `host_path` description also no longer says "with ~ for the home folder": the path is shown as read, with no `~` rewriting (owner item 62). This is a description change, so it needs no further bump.
 
 `jobs/job.schema.json` 1.1.0 is the first of three steps that replace the per-job run record with the `jobs` table of the state database (ADR-0023 §7, spec 004). It adds the following, and removes nothing:
 

@@ -406,8 +406,9 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   | `envelope.store_max_session_results` | 256 | 4,096 | no | FR-048, R12 |
   | `envelope.handle_retention_days` | 14 | 224 | yes | R12 |
   | `envelope.handle_max_rows` | 1,000 | 16,000 | yes | R12 |
-  | `envelope.quote_max_chars` (the guidance bound of FR-051; FR-035's quote of a YAML scalar uses 005 FR-082's bound) | 200 | 3,200 | yes | FR-051 |
+  | `envelope.quote_max_chars` (the guidance bound of FR-051; FR-035's quote of a YAML scalar uses 005 FR-082's bound). | 200 | 3,200 | yes | FR-051 |
 
+- **`envelope.quote_max_chars`**: Superseded by security cut (owner item 62; bead bhn-9l9; S23 retired settings-tunable limits). FR-051's quote bound is a fixed constant of 200 characters, and no registry entry or ceiling exists. The key was planned only: no config contract carried it, so it is not a retired key (ADR-0024 amendment). History: the table's last row, with default 200, ceiling 3,200 and "project may raise" yes.
 - **The bound's minimum**: spec 011's largest fallback plus its reserve must fit, about 15,750 bytes (011
   research R17), so the minimum is 16,384. Spec 011's T025 measures it.
 - **Not tunable**: `warm_reason`'s 200 characters, a contract bound that the fallback counts (FR-003); the first

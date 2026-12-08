@@ -87,7 +87,7 @@ outputs.
 
 **Performance Goals** (estimates, measured in the tests and reported in the phase doc):
 
-- `build()` takes under 1 ms for a result with 100 findings.
+- `build()` runs one schema check per build, pinned by a work-count test; 100 findings build in under 15 ms on the laptop, which is informational and not a CI gate.
 - `bound()` is linear in the findings and the marked payload lists, and takes under 20 ms for 10,000 findings.
 - `flow.guide` returns in under 200 ms with the record read once, far inside the host's call budget of about 30 s
   (ADR-0018).
