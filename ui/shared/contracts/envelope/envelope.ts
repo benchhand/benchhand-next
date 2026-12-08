@@ -294,13 +294,13 @@ export interface JobHandle {
    */
   kind: string;
   /**
-   * The key the job runs under, or null. Required from 3.0.0.
+   * The key the job runs under, or null.
    */
-  idempotencyKey?: string | null;
+  idempotencyKey: string | null;
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
-  inputsDigest?: string;
+  inputsDigest: string;
   /**
    * queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final.
    */

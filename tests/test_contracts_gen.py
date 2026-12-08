@@ -553,8 +553,7 @@ def _job_examples(name: str) -> list[Any]:
 
 
 _JOB_ENTRY = next(entry for entry in _job_examples("JobJournalEntry") if entry["recoveryAction"] is None)
-# A handle without the two new fields, which stay optional until 3.0.0 (bhn-5qa).
-_JOB_HANDLE = next(job for job in _job_examples("Job") if "argv" not in job and "idempotencyKey" not in job)
+_JOB_HANDLE = next(job for job in _job_examples("Job") if "progress" in job and job["idempotencyKey"] is None)
 _SHA256 = "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0"
 _JOB_CASES: list[tuple[str, str, Any, bool]] = [
     # jobs/job 1.1.0 (spec 004 FR-026): an idempotency key is at most 128 characters and starts alphanumeric.
@@ -604,6 +603,9 @@ _JOB_CASES: list[tuple[str, str, Any, bool]] = [
     ("jobs/job", "JobHandle", {**_JOB_HANDLE, "idempotencyKey": None, "inputsDigest": _SHA256}, True),
     ("jobs/job", "JobHandle", {**_JOB_HANDLE, "inputsDigest": "sha256:" + _SHA256}, False),
     ("jobs/job", "JobHandle", {**_JOB_HANDLE, "idempotencyKey": ".seal"}, False),
+    # jobs/job 4.0.0 (bhn-5qa): the handle's key and digest are required.
+    ("jobs/job", "JobHandle", {k: v for k, v in _JOB_HANDLE.items() if k != "idempotencyKey"}, False),
+    ("jobs/job", "JobHandle", {k: v for k, v in _JOB_HANDLE.items() if k != "inputsDigest"}, False),
 ]
 EDGE_CASES: list[tuple[str, str, Any, bool]] = [
     ("provider/protocol", "HookId", "kernel", True),
@@ -791,13 +793,16 @@ def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Pa
     }
 
 
-def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> None:
-    """jobs/job 1.1.0 (spec 004 B1) is additive: JobRecord stays in the root union, the entry stays outside it.
-    2.0.0 bounds the fields (FR-058) and keeps both, and 3.0.0 drops the two retired settings."""
+def test_jobs_job_4_0_0_puts_the_journal_entry_in_place_of_the_run_record() -> None:
+    """jobs/job 1.1.0 (spec 004 B1) added the journal entry, 2.0.0 bounds the fields (FR-058) and 3.0.0 drops the
+    two retired settings. 4.0.0 removes JobRecord, puts the entry in the root union and requires the handle's key
+    and digest (bhn-5qa)."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "3.0.0"
-    assert schema["oneOf"] == [{"$ref": "#/$defs/JobRecord"}, {"$ref": "#/$defs/JobHandle"}]
+    assert schema["x-version"] == "4.0.0"
+    assert schema["oneOf"] == [{"$ref": "#/$defs/JobJournalEntry"}, {"$ref": "#/$defs/JobHandle"}]
+    assert "JobRecord" not in defs
+    assert {"idempotencyKey", "inputsDigest"} <= set(defs["JobHandle"]["required"])
     assert "interrupted" in defs["JobStatus"]["enum"]
     tool_name = "../tool/descriptor.schema.json#/$defs/ToolName"
     assert defs["JobJournalEntry"]["properties"]["tool"]["$ref"] == tool_name

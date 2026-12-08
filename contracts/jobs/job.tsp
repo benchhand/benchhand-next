@@ -23,13 +23,13 @@ using TypeSpec.JsonSchema;
 )
 namespace Jobs.Job;
 
-/** A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. JobJournalEntry is the entry of one row of the jobs table in the state database, which replaces JobRecord. */
+/** A long-running job of the job service. JobJournalEntry is the entry of one row of the jobs table in the state database; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. */
 @summary("benchhand job")
 @id("https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json")
 @oneOf
-@extension("x-version", "3.0.0")
+@extension("x-version", "4.0.0")
 union Job {
-  JobRecord,
+  JobJournalEntry,
   JobHandle,
 }
 
@@ -148,7 +148,7 @@ model ProcessIdentity {
   identity: string;
 }
 
-/** The exitCode property that JobRecord, JobHandle and JobJournalEntry share by spread. A named integer scalar under a union with null generates a pydantic RootModel, so the bounds sit on the property. */
+/** The exitCode property that JobHandle and JobJournalEntry share by spread. A named integer scalar under a union with null generates a pydantic RootModel, so the bounds sit on the property. */
 @extension("x-inline", true)
 model ExitCodeField {
   /** The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. */
@@ -157,50 +157,16 @@ model ExitCodeField {
   exitCode: integer | null;
 }
 
-model JobRecord {
-  jobId: JobId;
-  kind: JobKind;
-  status: JobStatus;
-  progress: JobProgress;
-
-  @minItems(1)
-  argv: string[];
-
-  cwd: string;
-
-  /** The host the job runs on. A record of another host cannot be checked. */
-  host: string;
-
-  /** The process of the job service that started the job. It reaps the job and writes its final status. */
-  owner: ProcessIdentity;
-
-  /** The job's supervisor: it starts the command in a process group of its own, ends that group when the command ends or its owner does, and exits with the command's status. Null while queued. */
-  @oneOf
-  process: ProcessIdentity | null;
-
-  /** Where the job is to write its result. Absolute. */
-  resultPath: string;
-
-  /** The job's standard output and error. Absolute. */
-  logPath: string;
-
-  ...ExitCodeField;
-  error: string | null;
-  createdAt: UtcTimestamp;
-  startedAt: OptionalUtcTimestamp;
-  finishedAt: OptionalUtcTimestamp;
-}
-
 model JobHandle {
   jobId: JobId;
   kind: JobKind;
 
-  /** The key the job runs under, or null. Required from 3.0.0. */
+  /** The key the job runs under, or null. */
   @oneOf
-  idempotencyKey?: IdempotencyKey | null;
+  idempotencyKey: IdempotencyKey | null;
 
-  /** The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0. */
-  inputsDigest?: Provider.Protocol.Sha256;
+  /** The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. */
+  inputsDigest: Provider.Protocol.Sha256;
 
   status: JobStatus;
   progress: JobProgress;
@@ -281,21 +247,12 @@ model JobJournalEntry {
   #{
     jobId: "3f9c1a7b02de",
     kind: "collision/sweep",
+    idempotencyKey: "sweep:LMP-0003:7f1c",
+    inputsDigest: "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
     status: "running",
     progress: #{ fraction: 0.4, message: "pair 12 of 30" },
-    argv: #["python3", "-m", "sweep", "--version", "LMP-0003"],
-    cwd: "/work/lamp",
-    host: "workstation",
-    owner: #{
-      pid: 4121,
-      identity: "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377",
-    },
-    process: #{
-      pid: 4188,
-      identity: "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391",
-    },
-    resultPath: "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-    logPath: "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+    resultPath: null,
+    logPath: "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
     exitCode: null,
     error: null,
     createdAt: "2026-03-02T09:14:07Z",
@@ -308,10 +265,12 @@ model JobJournalEntry {
   #{
     jobId: "3f9c1a7b02de",
     kind: "collision/sweep",
+    idempotencyKey: "sweep:LMP-0003:7f1c",
+    inputsDigest: "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
     status: "succeeded",
     progress: #{ fraction: 1, message: "30 of 30 pairs" },
-    resultPath: "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-    logPath: "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+    resultPath: "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+    logPath: "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
     exitCode: 0,
     error: null,
     createdAt: "2026-03-02T09:14:07Z",
@@ -324,10 +283,12 @@ model JobJournalEntry {
   #{
     jobId: "a81e5c0d77b4",
     kind: "fem/solve",
+    idempotencyKey: null,
+    inputsDigest: "f7c8d46e9478f46edf23fc68138057c57acdd386a6c9518f3ed7f99353787194",
     status: "failed",
     progress: #{ fraction: null, message: null },
     resultPath: null,
-    logPath: "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
+    logPath: "/work/lamp/.benchhand/logs/jobs/a81e5c0d77b4.log",
     exitCode: 3,
     error: "the job exited with status 3",
     createdAt: "2026-03-02T09:20:00Z",
