@@ -68,6 +68,10 @@ Use it for a design decision, such as the route or the variant you select at a g
 
 Use it before the first build, and when a tool fails for a reason that looks like the environment. It reports what is missing.
 
+## jobs.status
+
+Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. Poll it while the job is queued or running. When the job has ended, read its result.
+
 ## selection.assess
 
 Use it at the intent stage on the recorded alternatives, before you recommend a route. It only reports. Run it again when its inputs change.
