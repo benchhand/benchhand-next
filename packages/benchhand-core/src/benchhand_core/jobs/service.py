@@ -850,12 +850,14 @@ class JobService:
                 with suppress(Exception):  # the launch error is the one raised
                     job.work.terminate(self.grace_seconds)
                 job.work = None
+            job.finaliser = (
+                None  # a failed launch is never reaped, so nothing else releases it, written or not
+            )
             # A refused write of the failed row raises here, as itself: then nothing runs, and nothing claims the
             # row says failed.
             self._record(
                 job, _revised(entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now())
             )
-            job.finaliser = None  # a failed launch is never reaped, so nothing else releases it
             if isinstance(error, ValueError) or not isinstance(error, Exception):
                 raise  # a launcher's refusal of its input is a caller's bug (FR-051), and an interrupt stays one
             raise LaunchFailed(_handle_of(job), error) from error

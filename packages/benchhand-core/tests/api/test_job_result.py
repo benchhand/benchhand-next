@@ -18,6 +18,7 @@ import io
 import json
 import os
 import re
+import select
 import subprocess
 import weakref
 from collections.abc import Callable, Iterator
@@ -42,6 +43,7 @@ from benchhand_core.jobs import (
 )
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.finalise import ResultFinaliser
+from benchhand_core.jobs.journal import JobJournal, RowRefused, RowRule
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.middleware.digest import canonical_json
 from job_support import (
@@ -306,8 +308,10 @@ time.sleep(600)
 finaliser, prints its job id, and keeps running until it is killed."""
 WRITES_OUTPUT_AND_SLEEPS = python(
     "import os, time\n"
-    "with open(os.environ['BENCHHAND_JOB_RESULT'], 'w') as output:\n"
+    "path = os.environ['BENCHHAND_JOB_RESULT']\n"
+    "with open(path + '.part', 'w') as output:\n"
     "    output.write('{\"answer\": 42}')\n"
+    "os.replace(path + '.part', path)\n"
     "time.sleep(600)"
 )
 
@@ -325,6 +329,8 @@ def chain_service_child(project: Path, arguments: dict[str, JsonValue], argv: li
     assert process.stdout is not None
     child = ServiceChild(process, [])
     try:
+        ready, _, _ = select.select([process.stdout], [], [], STARTUP_SECONDS)
+        assert ready, "the service child did not report its job in time"
         child.job_ids = [process.stdout.readline().strip()]
         assert child.job_ids[0], "the service child did not report its job"
     except BaseException:
@@ -421,6 +427,32 @@ def test_the_service_releases_the_finaliser_of_a_job_whose_launch_failed(
     outcome = start_job(service, start_of([str(tmp_path / "no-such-program")]), wrap=watch)  # type: ignore[arg-type]
     assert isinstance(outcome, Refused)
     assert outcome.code == "jobs.launch_failed"
+    gc.collect()
+    assert [ref() for ref in held] == [None]
+
+
+def test_the_service_releases_the_finaliser_of_a_failed_launch_whose_failed_row_the_journal_refuses(
+    project: Path, services: ExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#309 r2: the release comes before the failed row's write, so a refused write still lets the finaliser go."""
+    service = open_service(project, services)
+    held: list[weakref.ref[ResultFinaliser]] = []
+    write = JobJournal.write
+
+    def refuse_failed(journal: JobJournal, entry: Any) -> Any:
+        if entry.status is JobStatus.failed:
+            raise RowRefused(RowRule.valid_entry)
+        return write(journal, entry)
+
+    def watch(inner: ResultFinaliser) -> ResultFinaliser:
+        held.append(weakref.ref(inner))
+        return inner
+
+    monkeypatch.setattr(JobJournal, "write", refuse_failed)
+    outcome = start_job(service, start_of([str(tmp_path / "no-such-program")]), wrap=watch)  # type: ignore[arg-type]
+    monkeypatch.setattr(JobJournal, "write", write)
+    assert isinstance(outcome, Refused)
+    assert outcome.code != "jobs.launch_failed"
     gc.collect()
     assert [ref() for ref in held] == [None]
 

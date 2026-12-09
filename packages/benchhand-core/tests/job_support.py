@@ -200,7 +200,7 @@ class ServiceChild:
     def kill(self) -> None:
         """SIGKILL the service, so nothing of it can clean up, and reap it."""
         self.process.send_signal(signal.SIGKILL)
-        self.process.wait()
+        self.process.wait(timeout=STARTUP_SECONDS)
         assert self.process.stdout is not None
         self.process.stdout.close()
 
