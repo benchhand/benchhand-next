@@ -103,6 +103,18 @@ def test_an_out_folder_inside_the_record_copy_or_holding_files_is_refused(tmp_pa
         run(project, tmp_path / "full", calls=1)
 
 
+def test_an_out_folder_inside_the_record_under_another_spelling_is_refused(tmp_path: Path) -> None:
+    """#305 r2: on a case-insensitive volume (macOS by default) another case of the record's name is the same
+    folder, which a comparison of resolved paths misses."""
+    project = make_record_copy(tmp_path)
+    other = tmp_path / "RECORD"
+    if not other.exists():
+        pytest.skip("the temp folder's volume is case-sensitive")
+    with pytest.raises(SystemExit, match="inside the record copy"):
+        run(project, other / "hw" / "out", calls=1)
+    assert not (project / "hw" / "out").exists()
+
+
 def test_the_tree_digest_hashes_a_link_to_a_folder_and_stops_on_an_unreadable_folder(tmp_path: Path) -> None:
     project = make_record_copy(tmp_path)
     before = tree_digest(project / "hw")

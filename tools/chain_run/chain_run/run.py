@@ -112,6 +112,15 @@ def call_problems(
     return problems
 
 
+def inside(path: Path, folder: Path) -> bool:
+    """Whether ``path``, or the nearest of its parents that exists, is ``folder`` or under it. Compared by file
+    identity, so another spelling of the same folder (a case-insensitive volume, a link) is still inside."""
+    existing = path.absolute()
+    while not existing.exists():
+        existing = existing.parent
+    return any(candidate.samefile(folder) for candidate in (existing, *existing.parents))
+
+
 def run(record_copy: Path, out: Path, calls: int = OVERHEAD_CALLS) -> Report:
     """Run the tools on ``record_copy`` (a project folder holding ``hw/``), write the envelopes and the audit lines
     under ``out``, and check them."""
@@ -122,7 +131,7 @@ def run(record_copy: Path, out: Path, calls: int = OVERHEAD_CALLS) -> Report:
         raise SystemExit(
             f"{record_copy} already holds an audit from an earlier run; use a fresh copy of the record"
         )
-    if out.resolve().is_relative_to(record_copy.resolve()):
+    if inside(out, record_copy):
         raise SystemExit("--out is inside the record copy; choose a folder outside it")
     if out.exists() and any(out.iterdir()):
         raise SystemExit("--out already holds files; choose a new or empty folder")
