@@ -20,7 +20,6 @@ from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobStatu
 
 from benchhand_core.jobs.identity import Unsupported, process_runs
 
-UNFINISHED = frozenset({JobStatus.queued, JobStatus.running})
 # The job contract's own wording for an interrupted job (contracts/jobs/job.tsp, the interrupted example).
 INTERRUPTED_ERROR = "the server that ran the job stopped before it finished"
 
