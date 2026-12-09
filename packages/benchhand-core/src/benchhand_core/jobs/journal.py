@@ -261,17 +261,19 @@ class JobsStateDatabase:
 
 
 # Why spec 003 left the database unavailable, as the reason the journal is off. Every other reason is
-# `cannot_open`; contention (`locked`) leaves the journal on.
+# `cannot_open`; contention (`locked`) and an integrity check past its deadline (`check_timeout`) leave the
+# journal on, as neither says the file is unusable, and a keyed start refused busy never runs without its claim.
 _OFF_REASONS = {
     StateUnavailableReason.read_only: JournalOffReason.read_only,
     StateUnavailableReason.path_refused: JournalOffReason.unsafe_file,
     StateUnavailableReason.kept_table_changed: JournalOffReason.schema_mismatch,
 }
+_BUSY_REASONS = frozenset({StateUnavailableReason.locked, StateUnavailableReason.check_timeout})
 
 
 def _refused(reason: StateUnavailableReason) -> JournalError:
-    """The journal's error for a database spec 003 left unavailable: contention, or the reason it is off."""
-    if reason is StateUnavailableReason.locked:
+    """The journal's error for a database spec 003 left unavailable: busy for now, or the reason it is off."""
+    if reason in _BUSY_REASONS:
         return JournalBusy()
     return JournalUnavailable(_OFF_REASONS.get(reason, JournalOffReason.cannot_open))
 

@@ -116,17 +116,20 @@ A step that fails spoils the transaction: every later step raises the same error
 
 ### The state database
 
-`JobsDatabase` is the protocol through which the journal opens its connection (`jobs/journal.py:227-235`). `JobsStateDatabase` implements it (`jobs/journal.py:237-259`): each `connect` registers `JOBS_TABLE` with a `TableRegistry` of its own and opens spec 003's state database, so the journal owns the connection it gets and shares none with another owner. Spec 003 checks the entries, settles the kept `jobs` table and resets a file with confirmed damage, moving it aside and starting a fresh one (spec 003 FR-041). Spec 003's unavailable reasons map to the journal's (`jobs/journal.py:262-275`):
+`JobsDatabase` is the protocol through which the journal opens its connection (`jobs/journal.py:227-235`). `JobsStateDatabase` implements it (`jobs/journal.py:237-259`): each `connect` registers `JOBS_TABLE` with a `TableRegistry` of its own and opens spec 003's state database, so the journal owns the connection it gets and shares none with another owner. Spec 003 checks the entries, settles the kept `jobs` table and resets a file with confirmed damage, moving it aside and starting a fresh one (spec 003 FR-041). Spec 003's unavailable reasons map to the journal's (`jobs/journal.py:262-278`):
 
 | Spec 003 reason | Journal |
 |---|---|
 | `locked` | `JournalBusy`; the journal stays on |
+| `check_timeout` | `JournalBusy`; the journal stays on, so a keyed start is refused and the next call opens again |
 | `read_only` | `read_only` |
 | `path_refused` | `unsafe_file` |
 | `kept_table_changed` | `schema_mismatch` |
 | any other | `cannot_open` |
 
 The open's findings, `state.reset` and `jobs.journal_reset` among them, aren't reported to the service.
+
+Spec 003's open writes, settling the table under `BEGIN IMMEDIATE`, before it returns a connection. A service that hasn't opened the journal yet therefore gets `JournalBusy` from `status` or any other read while another writer holds the file past `writer_wait_ms`, though a WAL read alone would succeed.
 
 ### The inputs digest function
 

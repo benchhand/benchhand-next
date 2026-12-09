@@ -35,6 +35,7 @@ from benchhand_core.jobs.journal import (
 )
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH
+from benchhand_core.storage import state as state_module
 from job_support import STARTUP_SECONDS, python, rows, wait_until
 from pydantic import JsonValue
 
@@ -261,6 +262,30 @@ def test_a_keyed_start_that_waits_past_writer_wait_behind_another_start_raises_b
     assert handles["first"].status is JobStatus.running
     assert claims(project) == {handles["first"].job_id: KEY}
     assert len(spawns.workers) == 1
+
+
+def test_a_keyed_start_whose_journal_open_times_out_on_its_check_raises_busy_and_spawns_nothing(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
+) -> None:
+    """FR-025: an open whose integrity check passes its deadline can't read the key's claim, so a keyed start
+    answers jobs.journal_busy rather than run from memory; an unkeyed one still runs from memory, and the journal
+    stays on, so once the check finishes the keyed start replays the job that holds the claim."""
+    first = open_service(project, services, monkeypatch).start(keyed(python("pass")))
+    assert wait_until(lambda: spawns.alive() == 0, STARTUP_SECONDS)
+    with monkeypatch.context() as patch:
+        patch.setattr(state_module, "_check_rows", lambda *_: state_module._TIMED_OUT)
+        later = open_service(project, services, monkeypatch)
+        with pytest.raises(JournalBusy):
+            later.start(keyed(python("pass")))
+        assert (len(spawns.workers), later.list_jobs()) == (1, [])
+        spawns.journaled = False
+        unkeyed = later.start(
+            JobStart("jobs.start", {"kind": "kernel/build"}, JobSpec("kernel/build", SLEEP))
+        )
+        assert len(spawns.workers) == 2 and unkeyed.job_id not in rows(project)
+    spawns.journaled = True
+    assert later.start(keyed(python("pass"))).job_id == first.job_id
+    assert len(spawns.workers) == 2
 
 
 def test_a_keyed_start_whose_arguments_differ_only_as_true_and_1_is_not_a_retry_of_the_unconfirmed_one(
