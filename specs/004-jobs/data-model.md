@@ -152,7 +152,7 @@ These are Python types in `benchhand_core.jobs`. They cross no process boundary 
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `JobSpec` | kind, argv, cwd, env, output path | as today (`service.py:53`) |
-| `JobStart` | tool, call arguments, key, kind, `JobSpec` or `JobWork`, `ResultFinaliser`, and the recovery action for a lost result (`ReRunCall` or none) | what a tool body passes to `JobService.start`; none means "re-run under a fresh key" (FR-032). The service writes the action into the entry's `recoveryAction` at start, so a fresh service answers it (C3) |
+| `JobStart` | tool, call arguments, key, kind, `JobSpec` or `WorkSpec` (the launcher builds the `JobWork`), `ResultFinaliser`, and the recovery action for a lost result (`ReRunCall` or none) | what a tool body passes to `JobService.start`; none means "re-run under a fresh key" (FR-032). The service writes the action into the entry's `recoveryAction` at start, so a fresh service answers it (C3) |
 | `StartOutcome` | `Started(handle)`, `Replayed(handle)` or `Refused(code, reason, next_action)` | FR-021, FR-022, FR-025, FR-048. `Replayed` carries the handle's status: spec 24 answers `pending` for `queued` or `running`, and `ok` with the handle and a `jobs.result` next action for `succeeded` (critique C4) |
 | `JobWork` | identity, provider id or none, `exited()`, `terminate(grace)`, exit status | FR-054, FR-056, research R18. `exited()` decides "done" during a session. Several jobs may share one identity, judged only after a restart. `SupervisedProcess` implements it with no provider id. Work that isn't a POSIX process exits 0 or 1 (FR-058). A `WorkSpec`'s launcher builds the `JobWork` after the `queued` row is committed and read back (FR-050); a built `JobWork` is never passed in `JobStart` |
 | `JobKinds` | kind to its generated argument model, its approved executables (for a `JobSpec`) or provider ids (for a `JobWork`), whether a re-run is safe, and a factory from validated arguments to `JobSpec` or `JobWork` | FR-054, research R13 |
@@ -167,6 +167,10 @@ These are Python types in `benchhand_core.jobs`. They cross no process boundary 
 | `CheckpointScope` | inputs digest, code digest | FR-040 |
 | `CheckpointStore` | `get(scope, unit)`, `put(scope, unit, value)` | `MemoryCheckpointStore` until the fact cache; FR-039 |
 | `Checkpoints` | `done(unit)`, `record(unit, value)`, `resumed` | FR-042 |
+
+Known limitation (bhn-mol-zg6.8): `JobWork.terminate(grace)` documents a grace period, but `SupervisedProcess` doesn't honour a different one. Its supervisor fixes the TERM-to-KILL escalation at launch, so the `grace` argument only sets how long `terminate` waits for the supervisor to end.
+
+History: the `JobStart` row named `JobSpec` or `JobWork` as the work. Superseded by bhn-mol-zg6.8: a tool body passes a `JobSpec` or a `WorkSpec`, and the service builds the `JobWork` through the launcher after the `queued` row is committed (FR-050).
 
 ## Finding codes
 

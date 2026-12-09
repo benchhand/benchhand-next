@@ -242,6 +242,75 @@ def test_pipes_mode_gives_the_caller_a_broken_pipe_when_the_command_closes_stdin
             process.stdin.close()
 
 
+# The real supervisor, run from a copy of its own script that pauses the supervisor (not its anchor) right after
+# `_release_stdio()`, the call that lets go of the owner's pipes. The supervisor runs in a child process by path, so a
+# monkeypatch cannot reach it; swapping `SUPERVISOR_SCRIPT` for this wrapper is the smallest seam that does.
+PAUSED_SUPERVISOR = textwrap.dedent("""
+    import importlib.util, os, sys, time
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("supervisor_under_test", {real!r})
+    supervisor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(supervisor)
+    supervisor_pid = os.getpid()
+    release = supervisor._release_stdio
+    def paused_release():
+        release()
+        if os.getpid() == supervisor_pid:
+            Path(os.environ["PAUSED_AT_RELEASE"]).write_text("paused")
+            go = Path(os.environ["RESUME_AFTER_RELEASE"])
+            deadline = time.monotonic() + 60
+            while not go.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+    supervisor._release_stdio = paused_release
+    supervisor.supervise(int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5:])
+""")
+NOT_STARTED_WINDOW_SECONDS = 1.0
+
+
+def test_pipes_mode_lets_go_of_the_owner_pipes_before_it_reports_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#295: with the supervisor held inside its release of stdio, the owner has no "started" line yet, so its
+    constructor has not returned. Reported first, an owner could proceed while the supervisor still held the pipes."""
+    from benchhand_core.jobs import process as process_module
+
+    wrapper = tmp_path / "paused_supervisor.py"
+    wrapper.write_text(PAUSED_SUPERVISOR.format(real=str(process_module.SUPERVISOR_SCRIPT)))
+    monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", wrapper)
+    paused, resume = tmp_path / "paused", tmp_path / "resume"
+    env = {**os.environ, "PAUSED_AT_RELEASE": str(paused), "RESUME_AFTER_RELEASE": str(resume)}
+    launched: list[SupervisedProcess] = []
+    failures: list[BaseException] = []
+
+    def launch() -> None:
+        try:
+            launched.append(SupervisedProcess(python("pass"), cwd=tmp_path, env=env, output=None))
+        except BaseException as error:  # noqa: BLE001 - handed to the test thread
+            failures.append(error)
+
+    launcher = threading.Thread(target=launch)
+    launcher.start()
+    try:
+        assert wait_until(paused.exists, STARTUP_SECONDS), "the supervisor never reached its release of stdio"
+        launcher.join(NOT_STARTED_WINDOW_SECONDS)
+        assert launcher.is_alive(), 'the owner read "started" before the supervisor let go of its pipes'
+    finally:
+        resume.write_text("go")
+        launcher.join(STARTUP_SECONDS)
+    assert not failures and len(launched) == 1
+    process = launched[0]
+    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+    try:
+        assert readable(process.stdout)
+        assert process.stdout.read() == b""
+    finally:
+        process.terminate()
+        for pipe in (process.stdout, process.stderr):
+            pipe.close()
+        with suppress(BrokenPipeError):
+            process.stdin.close()
+
+
 def test_the_default_mode_has_no_pipes(tmp_path: Path) -> None:
     process = spawn(python("pass"), tmp_path)
     assert (process.stdin, process.stdout, process.stderr) == (None, None, None)
