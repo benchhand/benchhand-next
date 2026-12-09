@@ -38,7 +38,7 @@ Expected:
 
 - after the run, the test project's `.benchhand/` has no `runs/` folder, and the `jobs` table has one row per job (SC-001);
 - a job started after the database file was deleted still starts, answers and cancels from memory (SC-007);
-- a `status` call with 10,000 rows answers in under 200 ms, with the measured time printed (SC-009);
+- the p95 of 1,000 `status` calls over 10,000 rows, asked of a fresh service, is under 200 ms, with the value printed (SC-009);
 - every test that passed on `main` before the change passes, or is replaced by a test of the same behaviour (SC-010).
 
 ## 3. Keys and restarts (B3)
