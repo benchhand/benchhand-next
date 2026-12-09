@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from importlib.resources import files
 from itertools import product
 from typing import Any
@@ -88,7 +88,7 @@ def test_order_errors_block_and_warnings_never_do() -> None:
     assert first_actionable_finding(reversed(given)) == finding("d", ERROR)
 
 
-def test_order_first_actionable_finding_copies_only_the_finding_it_returns(
+def test_order_first_actionable_finding_copies_at_most_one_finding_per_severity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     given = [finding("i1", INFO), finding("w1", WARNING), finding("e1", ERROR), finding("e2", ERROR)]
@@ -103,7 +103,7 @@ def test_order_first_actionable_finding_copies_only_the_finding_it_returns(
     first = first_actionable_finding(given)
     assert first == finding("e1", ERROR)
     assert first is not given[2]
-    assert copied == [given[2].code]
+    assert copied == [given[0].code, given[1].code, given[2].code]  # each new best, never e2
 
 
 def test_order_first_actionable_finding_of_no_findings_is_none() -> None:
@@ -639,3 +639,17 @@ def test_refresh_guidance_checks_the_contract_once(monkeypatch: pytest.MonkeyPat
     refreshed = refresh_guidance(envelope)
     assert checked == [ENVELOPE_SCHEMA_ID]
     assert len(refreshed.findings) == 100
+
+
+def test_first_actionable_finding_copies_the_finding_when_it_is_yielded() -> None:
+    """Review #296 r1: a producer that changes a finding after yielding it doesn't change the answer, as with
+    order_findings."""
+    error = finding("e1", ERROR)
+
+    def changing() -> Iterator[Finding]:
+        yield error
+        error.code = "changed.later"
+        yield finding("w1", WARNING)
+
+    first = first_actionable_finding(changing())
+    assert first == finding("e1", ERROR)

@@ -835,19 +835,13 @@ def test_jobs_job_settings_have_the_data_model_defaults() -> None:
 
 def test_publish_reports_an_output_folder_it_cannot_delete(tmp_path: Path) -> None:
     fresh, tree = tmp_path / "fresh", tmp_path / "tree"
-    kept = tree / OUTPUT_DIRS[0] / "locked"
-    kept.mkdir(parents=True)
-    (kept / "old.txt").write_text("old")
+    (tree / OUTPUT_DIRS[0]).parent.mkdir(parents=True)
+    (tree / OUTPUT_DIRS[0]).write_text("old")  # a file where the folder goes: rmtree refuses it, as any user
     (fresh / OUTPUT_DIRS[0]).mkdir(parents=True)
     (fresh / OUTPUT_DIRS[0] / "new.txt").write_text("new")
-    kept.chmod(0o500)  # a folder that can't lose its file
-    try:
-        with pytest.raises(OSError, match="locked"):
-            publish(fresh, tree)
-    finally:
-        kept.chmod(0o700)
-    assert (kept / "old.txt").read_text() == "old"
-    assert not (tree / OUTPUT_DIRS[0] / "new.txt").exists()
+    with pytest.raises(NotADirectoryError):
+        publish(fresh, tree)
+    assert (tree / OUTPUT_DIRS[0]).read_text() == "old"
 
 
 def test_publish_waits_for_another_publication_of_the_same_tree(tmp_path: Path) -> None:
