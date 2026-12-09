@@ -273,8 +273,11 @@ def _describe_exit(code: int) -> str:
 
 
 def _status_unread(entry: JobJournalEntry, error: Exception) -> JobJournalEntry:
-    """`entry` failed: its work is over, but `terminate`, which gives the exit status, raised `error`."""
-    described = f"the job ended, but its exit status could not be read: terminate raised {error!r}"
+    """`entry` failed: its work is over, but `terminate`, which gives the exit status, raised `error`. The error
+    names the exception's type only, never its text, which may carry an adapter's credentials (FR-053)."""
+    described = (
+        f"the job ended, but its exit status could not be read: terminate raised {type(error).__name__}"
+    )
     return _revised(entry, status=JobStatus.failed, error=described[:ERROR_MAX_CHARS], finished_at=_now())
 
 
@@ -682,7 +685,7 @@ class JobService:
         try:
             code = job.work.terminate(self.grace_seconds)
         except Exception as error:
-            if not exited:
+            if not (exited or job.work.exited()):  # the terminate may have stopped the work before it raised
                 raise
             job.work = None
             self._record(job, _status_unread(job.entry, error))

@@ -190,7 +190,8 @@ def test_a_terminate_that_raises_on_ended_work_fails_that_job_and_spares_the_oth
     handles = {handle.job_id: handle for handle in jobs.list_jobs()}
     failed = handles[one.job_id]
     assert failed.status is JobStatus.failed
-    assert "terminate raised RuntimeError('the provider connection is gone')" in (failed.error or "")
+    assert "terminate raised RuntimeError" in (failed.error or "")
+    assert "connection is gone" not in (failed.error or "")  # the exception's text stays out of the record
     assert handles[two.job_id].status is JobStatus.succeeded
     assert {row["status"] for row in rows(project).values()} == {"failed", "succeeded"}
 
@@ -203,6 +204,24 @@ def test_live_work_whose_terminate_raises_stays_tracked_until_it_ends(jobs: JobS
     assert jobs.status(handle.job_id).status is JobStatus.running  # still tracked for the next reap
     work.finish(0)
     assert jobs.status(handle.job_id).status is JobStatus.failed
+
+
+class StopsThenRaises(SyntheticWork):
+    """A work whose `terminate` stops it, then raises while reading its exit status."""
+
+    def terminate(self, grace_seconds: float) -> int:
+        self.terminated_with.append(grace_seconds)
+        self.finish(0)
+        raise RuntimeError("the status read failed")
+
+
+def test_work_that_a_failing_terminate_stopped_is_failed_once_at_close(project: Path) -> None:
+    work = StopsThenRaises()
+    jobs = JobService(project, grace_seconds=GRACE)
+    handle = jobs.start(start_of(work))
+    jobs.close()
+    assert rows(project)[handle.job_id]["status"] == "failed"
+    assert work.terminated_with == [GRACE]
 
 
 class IdentityFails(SyntheticWork):
