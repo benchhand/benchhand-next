@@ -30,6 +30,7 @@ is gone is written `interrupted` and answers the call that started it (FR-011, F
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import socket
 import stat
@@ -49,6 +50,7 @@ from benchhand_contracts.models.jobs.job_schema import (
     JobJournalEntry,
     JobProgress,
     JobStatus,
+    OwnToolJobKind,
     ProcessIdentity,
     ReRunCall,
 )
@@ -62,7 +64,7 @@ from benchhand_core.jobs.errors import (
     RecordError,
     UnknownJob,
 )
-from benchhand_core.jobs.finalise import KeepOutput, ResultFinaliser
+from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob, KeepOutput, ResultFinaliser
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
 from benchhand_core.jobs.journal import (
     JobJournal,
@@ -84,6 +86,7 @@ from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, CommandLauncher
 from benchhand_core.jobs.recovery import INTERRUPTS, OwnerState, interrupted, judge_owner, rerun_call
 from benchhand_core.jobs.work import BoundedLog, JobWork, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
+from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
 TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
@@ -95,6 +98,9 @@ JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.
 JOB_HANDLE_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobHandle"
 JOB_FILE_PATH_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobFilePath"
 IDEMPOTENCY_KEY_FIELD = "idempotency_key"  # the jobs.start descriptor's key field (contracts/jobs/tools.tsp)
+# The kinds only their own tool starts. Every other kind is started through jobs.start, whose caller can't choose
+# where the worker's output goes (FR-051).
+OWN_TOOL_KINDS = frozenset(kind.value for kind in OwnToolJobKind)
 LAUNCH_FAILED = "jobs.launch_failed: the job's program could not be started"  # FR-050
 ERROR_MAX_CHARS = 500  # the contract's bound on a row's `error`
 LEGACY_RUN_FOLDER_ACTION = (
@@ -104,9 +110,10 @@ LEGACY_RUN_FOLDER_ACTION = (
 
 @dataclass(frozen=True)
 class JobSpec:
-    """What to run. `env` is added to the service's environment. The job writes its result to
-    `result_path`, which defaults to .benchhand/logs/jobs/<jobId>.output.json, and finds it in
-    BENCHHAND_JOB_RESULT (its id is in BENCHHAND_JOB_ID)."""
+    """What to run. `env` is added to the service's environment. The job writes its output to `result_path`, which
+    defaults to .benchhand/logs/jobs/<jobId>.output.json, and finds it in BENCHHAND_JOB_RESULT (its id is in
+    BENCHHAND_JOB_ID). Only a kind its own tool starts (OwnToolJobKind) may choose `result_path`. The kept result is
+    always .benchhand/logs/jobs/<jobId>.result.json (FR-051)."""
 
     kind: str
     argv: Sequence[str]
@@ -171,11 +178,14 @@ class StartReport:
 @dataclass
 class _Job:
     """One job of this session. `entry` is its state, which every answer comes from; it is journaled when
-    `journaled`. `output` is the file its worker writes its result to. `work` is the job's work until reaped."""
+    `journaled`. `output` is the file its worker writes its result to. `work` is the job's work until reaped.
+    `finaliser` turns it into its kept result when it is reaped (FR-057); the reap detaches it for that one call,
+    so a reaped job holds none."""
 
     entry: JobJournalEntry
     output: Path
     journaled: bool
+    finaliser: ResultFinaliser | None
     progress: JobProgress = field(default_factory=lambda: JobProgress(fraction=None, message=None))
     work: JobWork | None = None
 
@@ -220,13 +230,13 @@ def _too_large(job_id: str) -> JobResultTooLarge:
     return JobResultTooLarge(f"job {job_id}'s result is over {RESULT_MAX_BYTES} bytes, so it isn't read")
 
 
-def _check_job_file_paths(**paths: str) -> None:
+def _check_job_file_paths(*paths: tuple[str, str]) -> None:
     """Refuse, before anything is recorded or spawned, a log or result path that the handle's JobFilePath
-    would refuse: over 512 characters, with a control character, or not I-JSON. The ContractRefusal names the
-    handle field and the rule, never the path."""
+    would refuse: over 512 characters, with a control character, or not I-JSON. Each path comes with the name of
+    the field that holds it. The ContractRefusal names that field and the rule, never the path."""
     found = [
         ContractViolation(JOB_HANDLE_SCHEMA, f"/{name}", violation.schema_path, _rule(violation))
-        for name, path in paths.items()
+        for name, path in paths
         for violation in violations(JOB_FILE_PATH_SCHEMA, path)
     ]
     if found:
@@ -292,6 +302,27 @@ def _status_unread(entry: JobJournalEntry, error: Exception) -> JobJournalEntry:
         f"the job ended, but its exit status could not be read: terminate raised {type(error).__name__}"
     )
     return _revised(entry, status=JobStatus.failed, error=described[:ERROR_MAX_CHARS], finished_at=_now())
+
+
+def _not_finalised(entry: JobJournalEntry, error: Exception) -> str:
+    """The row's error once the job's result couldn't be finalised or kept: the job's own error, if any, then the
+    exception's type, never its text (FR-053)."""
+    note = f"the job's result was not kept: finalising it raised {type(error).__name__}"
+    described = note if entry.error is None else f"{entry.error}; {note}"
+    return described[:ERROR_MAX_CHARS]
+
+
+def _worker_output(path: Path) -> bytes | None:
+    """The bytes the worker wrote to its output file, as written, or None when there is no regular file there, it
+    can't be read, or it is over RESULT_MAX_BYTES (FR-055). The open doesn't block, so a FIFO isn't waited on."""
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            content = stream.read(RESULT_MAX_BYTES + 1)
+    except OSError:
+        return None
+    return None if len(content) > RESULT_MAX_BYTES else content
 
 
 class JobService:
@@ -404,8 +435,9 @@ class JobService:
 
         A program that cannot be executed from the job's cwd raises FileNotFoundError or PermissionError, as
         subprocess does, and its row ends `failed` with `jobs.launch_failed`. An invalid kind or tool raises
-        pydantic's ValidationError (a ValueError). A log or result path the job contract refuses raises
-        ContractRefusal (a ValueError). Neither of those two leaves a row. A transaction that fails before its
+        pydantic's ValidationError (a ValueError). A result path for a kind that jobs.start starts, any kind but an
+        OwnToolJobKind, raises ValueError (FR-051). A log or result path the job contract refuses raises
+        ContractRefusal (a ValueError). None of those leaves a row. A transaction that fails before its
         commit raises its JournalError and leaves no row, with the claim where it was (FR-024).
 
         A commit that raised, or a reread that failed, raises StartUndetermined (`jobs.start_undetermined`), whose
@@ -417,6 +449,16 @@ class JobService:
         spec = start.spec
         if isinstance(spec, JobSpec) and not spec.argv:
             raise ValueError("a job needs a command")
+        if spec.result_path is not None and spec.kind not in OWN_TOOL_KINDS:
+            raise ValueError(f"a {spec.kind} job can't choose its result path: only its own tool's kinds can")
+        if spec.result_path is not None and Path(spec.result_path).resolve().is_relative_to(
+            self._layout.job_logs.resolve()
+        ):
+            # The service clears the output path before each spawn, and this folder holds the jobs' logs and
+            # kept results, so an output there could delete another job's file.
+            raise ValueError(
+                "a job's result path can't be inside .benchhand/logs/jobs; choose a path of your own"
+            )
         cwd = Path(spec.cwd) if spec.cwd is not None else self.project_root
         with self._lock:
             retry_of = self._unconfirmed_start_of(start)
@@ -464,7 +506,10 @@ class JobService:
         output = Path(spec.result_path) if spec.result_path is not None else logs / f"{job_id}.output.json"
         output = output.resolve()
         log_path = str(logs / f"{job_id}.log")
-        _check_job_file_paths(logPath=log_path, resultPath=str(output))
+        # The worker's output and the kept result are both a resultPath: the handle's and the row's.
+        _check_job_file_paths(
+            ("logPath", log_path), ("resultPath", str(output)), ("resultPath", str(self._kept_path(job_id)))
+        )
         # Deep copies: the entry is the journal's own, so a caller that edits its nested arguments or action
         # after the start can't change what a later write of this row serialises.
         arguments = copy.deepcopy(dict(start.arguments))
@@ -489,7 +534,11 @@ class JobService:
             started_at=None,
             finished_at=None,
         )
-        return _Job(entry, output, journaled=False)
+        return _Job(entry, output, journaled=False, finaliser=start.finaliser)
+
+    def _kept_path(self, job_id: str) -> Path:
+        """Where the job's kept result is written: .benchhand/logs/jobs/<jobId>.result.json (FR-051)."""
+        return self._layout.job_logs / f"{job_id}.result.json"
 
     def _commit_queued(self, job: _Job, start: JobStart, cwd: Path) -> JobHandle | None:
         """Commit the `queued` row and read it back (FR-050 steps 1 and 2), then mark the job journaled. Returns the
@@ -543,10 +592,15 @@ class JobService:
 
     def _spawn(self, job: _Job, launcher: WorkLauncher, cwd: Path) -> None:
         """Launch the job's work. The service owns the work once the launcher returns it, so an error after that,
-        closing the log or reading the identity, stops the work before the job is failed as a launch failure."""
+        closing the log or reading the identity, stops the work before the job is failed as a launch failure. A
+        file already at the output path is deleted first, so a reused path can't hand an earlier job's output to
+        this job's finaliser."""
         entry = job.entry
         try:
-            self._layout.job_logs.mkdir(parents=True, exist_ok=True)
+            make_dirs(self._layout.job_logs)
+            if not job.output.is_dir():  # a folder there is no result, and stays (see _worker_output)
+                with suppress(FileNotFoundError):
+                    job.output.unlink()
             with open(entry.log_path, "ab") as log:
                 job.work = launcher(
                     WorkLaunch(
@@ -757,10 +811,11 @@ class JobService:
         return self._finish(job, cancelled=False)
 
     def _finish(self, job: _Job, *, cancelled: bool) -> JobHandle:
-        """Stop the job if it still runs, reap its work and record the final status. The outcome is the job's
-        state from here on, whatever becomes of its journal write (FR-008). A `terminate` that raises on work that
-        still runs raises, and the job stays tracked for the next reap. On work that is over it can't hold the job
-        back: the job is failed with an error that names the terminate failure."""
+        """Stop the job if it still runs, reap its work, finalise it and record the final status with its result. The
+        outcome is the job's state from here on, whatever becomes of its journal write (FR-008). A `terminate` that
+        raises on work that still runs raises, and the job stays tracked for the next reap. On work that is over it
+        can't hold the job back: the job is failed with an error that names the terminate failure. The work is
+        dropped before the finaliser runs, so a job is finalised once."""
         assert job.work is not None
         exited = job.work.exited()
         try:
@@ -769,11 +824,42 @@ class JobService:
             if not (exited or job.work.exited()):  # the terminate may have stopped the work before it raised
                 raise
             job.work = None
-            self._record(job, _status_unread(job.entry, error))
+            self._record(job, self._finalised(job, _status_unread(job.entry, error)))
             return _handle_of(job)
         job.work = None
-        self._record(job, _ended(job.entry, code, cancelled=cancelled))
+        self._record(job, self._finalised(job, _ended(job.entry, code, cancelled=cancelled)))
         return _handle_of(job)
+
+    def _finalised(self, job: _Job, entry: JobJournalEntry) -> JobJournalEntry:
+        """`entry`, final, with its kept result (FR-051, FR-057): the job's finaliser turns it into bytes, which are
+        written to .benchhand/logs/jobs/<jobId>.result.json by atomic rename, and their sha256 goes in the row
+        that records the final status. Bytes over RESULT_MAX_BYTES aren't kept: the row has their sha256 and no
+        path (FR-049). A finaliser or a write that raises leaves the job its final status with no result, and the
+        error names the exception's type only, never its text (FR-053). An `interrupted` job isn't finalised. The
+        finaliser is detached from the job here, so neither it nor anything it caches outlives this call."""
+        finaliser, job.finaliser = job.finaliser, None
+        if finaliser is None or entry.status not in FINISHED_STATUSES:
+            return entry
+        finished = FinishedJob(
+            job_id=entry.job_id,
+            tool=entry.tool,
+            arguments=copy.deepcopy(entry.arguments),
+            status=entry.status,
+            output=_worker_output(job.output),
+        )
+        try:
+            result = finaliser.finalise(finished)
+            kept = None
+            if len(result) <= RESULT_MAX_BYTES:
+                kept = self._kept_path(entry.job_id)
+                write_atomic(kept, result)
+        except Exception as error:  # noqa: BLE001 - the job keeps its final status
+            return _revised(entry, error=_not_finalised(entry, error))
+        return _revised(
+            entry,
+            result_path=None if kept is None else str(kept),
+            result_sha256=hashlib.sha256(result).hexdigest(),
+        )
 
     def cancel(self, job_id: str) -> JobHandle:
         """Stop a job: SIGTERM to its process group, the grace period, then SIGKILL. A job that
