@@ -9,6 +9,7 @@ from benchhand_core.middleware.build import BodyFactory, RunInputs, build_chain
 from benchhand_core.middleware.cache import Cache
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot
+from benchhand_core.middleware.finaliser import ChainResultFinaliser
 from benchhand_core.middleware.parse import ArgumentsRefused, parse_arguments
 from benchhand_core.middleware.policy import (
     PolicyStep,
@@ -49,6 +50,7 @@ __all__ = [
     "CallFacts",
     "CallState",
     "Chain",
+    "ChainResultFinaliser",
     "ChainSlots",
     "ContractValidation",
     "Envelope",

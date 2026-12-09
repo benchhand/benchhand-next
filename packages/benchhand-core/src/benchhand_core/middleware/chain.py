@@ -35,6 +35,7 @@ from benchhand_core.middleware.cache import Cache, CacheStep
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
 from benchhand_core.middleware.failures import ChainPass, StepFailure
+from benchhand_core.middleware.finaliser import ChainResultFinaliser
 from benchhand_core.middleware.findings import Placement, holds_findings, place_owned
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
 from benchhand_core.middleware.provenance import ProvenanceStep
@@ -55,6 +56,7 @@ from benchhand_core.middleware.validation import ContractValidation
 from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
+    from benchhand_core.jobs.finalise import ResultFinaliser
     from benchhand_core.middleware.registry import ToolSchemas
 
 ToolBody = Callable[[CallState], Envelope]
@@ -151,6 +153,12 @@ class Chain:
         }
         self._steps = steps
 
+        def make_job_finaliser(start: CallState) -> ResultFinaliser:
+            # A closure, not a bound method: a deep copy of the call shares it and copies no chain.
+            return ChainResultFinaliser(start, self._finalise_pass)
+
+        self._make_job_finaliser = make_job_finaliser
+
     def call(self, tool_name: str, raw_arguments: bytes, context: CallContext) -> Envelope:
         """Run the tool ``tool_name`` on the JSON bytes ``raw_arguments`` through dispatch and the six steps, and
         return its envelope.
@@ -169,6 +177,7 @@ class Chain:
             call = CallState(descriptor=None, context=context, facts=facts)
         else:
             call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context, facts=facts)
+        call.make_job_finaliser = self._make_job_finaliser
         run = _Run(call)
         if isinstance(dispatched, DispatchRefused):
             call.envelope = dispatched.envelope.model_copy(deep=True)
@@ -178,6 +187,15 @@ class Chain:
                 _run_body(dispatched.tool, run) if answer is None else answer.model_copy(deep=True)
             )
         call.finding_owners = call.owners_of_findings()
+        self._outbound(run)
+        self._commit(run)
+        return _envelope(call).model_copy(deep=True)
+
+    def _finalise_pass(self, call: CallState) -> Envelope:
+        """Run the outbound steps and commit on ``call``, a job's final result, without the cut, and return its
+        envelope (FR-062). The job ran, so the body counts as run; no inbound step acts on a job's result."""
+        call.finding_owners = call.owners_of_findings()
+        run = _Run(call, body_ran=True, send=False)
         self._outbound(run)
         self._commit(run)
         return _envelope(call).model_copy(deep=True)
@@ -201,7 +219,7 @@ class Chain:
         # (spec 008 FR-008), so the findings the steps added are appended in the order they came and sorted there.
         refresh = bounding.refreshes(run.call)
         _place_added(run.call, Placement.after_cut if refresh else Placement.before_cut)
-        bounding.cut(run.call, refresh=refresh)
+        bounding.cut(run.call, refresh=refresh, send=run.send)
         for name in ("audit", "policy"):
             _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
             _place_added(run.call, Placement.after_cut)
@@ -212,9 +230,9 @@ class Chain:
     def _commit(self, run: _Run) -> None:
         steps = self._steps
         _attempt(run, "audit", ChainPass.commit, _commit_of(steps.audit))
-        warned = _place_committed(run.call)
+        warned = _place_committed(run.call, cut=run.send)
         _attempt(run, "cache", ChainPass.commit, _commit_of(steps.cache))
-        warned = _place_committed(run.call) or warned
+        warned = _place_committed(run.call, cut=run.send) or warned
         if warned:
             # A warning added at commit comes after the outbound validation check, so the envelope is checked
             # once more (research R6, "The commit phase").
@@ -225,11 +243,13 @@ class Chain:
 
 @dataclass
 class _Run:
-    """One call as the chain runs it: its state, the steps that failed on it, and whether the body ran."""
+    """One call as the chain runs it: its state, the steps that failed on it, whether the body ran, and whether
+    its result is sent, so the cut applies; a job's final result is kept, not sent (FR-062)."""
 
     call: CallState
     failed: set[str] = field(default_factory=set)
     body_ran: bool = False
+    send: bool = True
 
 
 @dataclass(frozen=True)
@@ -356,10 +376,10 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     return envelope.model_copy(deep=True)
 
 
-def _place_committed(call: CallState) -> bool:
+def _place_committed(call: CallState, *, cut: bool) -> bool:
     """Place the findings a commit added after the cut. On a call that was cut, each carries ``after_cut: true``,
     because it isn't in the saved result (FR-028; plan A9). True when it placed any."""
-    if bounding.cuts(call.context):
+    if cut and bounding.cuts(call.context):
         call.added[:] = [finding.model_copy(update={"after_cut": True}) for finding in call.added]
     return _place_added(call, Placement.after_cut)
 

@@ -191,6 +191,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - `chain.policy.stage_unknown`;
   - `chain.audit.not_written`;
   - `chain.provenance.not_stamped`;
+  - `chain.job.mismatch`, `chain.job.output_invalid` and `chain.job.not_succeeded` (FR-062);
   - `chain.<step>.failed`.
 
   Each matches the finding code pattern (`contracts/common/finding.tsp:18`). Steps add their findings through the
