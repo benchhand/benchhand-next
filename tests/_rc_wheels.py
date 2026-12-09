@@ -16,8 +16,10 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import tomllib
 from pathlib import Path
+from typing import IO
 
 ROOT = Path(__file__).resolve().parents[1]
 UV = shutil.which("uv")
@@ -36,14 +38,32 @@ def _env() -> dict[str, str]:
     return {key: value for key, value in os.environ.items() if key not in ("PYTHONPATH", "VIRTUAL_ENV")}
 
 
-def run(cwd: Path, *command: str | Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, cwd=cwd, env=_env(), capture_output=True, text=True, check=False)
+def run(cwd: Path, *command: str | Path, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+    """``command`` run to its end; with ``timeout``, killed and raised as ``subprocess.TimeoutExpired`` past it."""
+    return subprocess.run(
+        command, cwd=cwd, env=_env(), capture_output=True, text=True, check=False, timeout=timeout
+    )
 
 
-def ok(cwd: Path, *command: str | Path) -> str:
-    done = run(cwd, *command)
+def ok(cwd: Path, *command: str | Path, timeout: float | None = None) -> str:
+    done = run(cwd, *command, timeout=timeout)
     assert done.returncode == 0, f"{command}:\n{done.stdout}{done.stderr}"
     return done.stdout
+
+
+def start(cwd: Path, *command: str | Path) -> subprocess.Popen[str]:
+    """Start ``command`` as ``run`` would, with its stdout on a pipe, for a process the caller ends itself."""
+    return subprocess.Popen(command, cwd=cwd, env=_env(), stdout=subprocess.PIPE, text=True)
+
+
+def first_line(stream: IO[str], seconds: float) -> str:
+    """The first line ``stream`` gives within ``seconds``, or "" when it closes or the time runs out, partial line or
+    not: the read runs in a daemon thread, which the caller's kill of the writer ends."""
+    lines: list[str] = []
+    reader = threading.Thread(target=lambda: lines.append(stream.readline()), daemon=True)
+    reader.start()
+    reader.join(seconds)
+    return lines[0] if lines else ""
 
 
 def install_wheels(root: Path) -> Path:
