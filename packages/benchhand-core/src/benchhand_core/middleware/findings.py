@@ -7,12 +7,14 @@ FR-061). Each code matches the finding code pattern of ``contracts/common/findin
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import TypeGuard
 
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 
+from benchhand_core.envelope.order import order_findings
 from benchhand_core.record.finding import Finding, Severity
 
 DISPATCH_UNKNOWN_TOOL = "chain.dispatch.unknown_tool"
@@ -77,21 +79,20 @@ def holds_findings(value: object) -> TypeGuard[list[BenchhandFinding]]:
 def place_findings(
     present: Sequence[BenchhandFinding], added: Sequence[Finding], placement: Placement
 ) -> list[BenchhandFinding]:
-    """The findings ``present`` with ``added`` placed by ``placement``. The findings present keep their order,
-    and the added ones keep the producer's order, so a warning a step adds on a refused call follows the
-    refusal's findings (FR-061) and the chain drops none (FR-029)."""
-    # STUB(bhn-lplr): spec 008's envelope builder places the findings added before the cut.
-    errors = [finding for finding in added if finding.severity is Severity.error]
-    others = [finding for finding in added if finding.severity is not Severity.error]
+    """The findings ``present`` with ``added`` placed by ``placement``. Before the cut, spec 008's builder orders
+    them (``order_findings``): errors, then warnings, then information findings, each severity in the order the
+    findings came, so a warning a step adds on a refused call follows the refusal's findings (FR-061). The chain
+    drops none (FR-029). The findings returned are copies on the before-cut path."""
     if placement is Placement.after_cut:
         return [*present, *added]
     if placement is Placement.validation_first:
+        errors = [finding for finding in added if finding.severity is Severity.error]
+        others = [finding for finding in added if finding.severity is not Severity.error]
         return [*errors, *present, *others]
-    split = next(
-        (index for index, finding in enumerate(present) if finding.severity is not Severity.error), None
-    )
-    split = len(present) if split is None else split
-    return [*present[:split], *errors, *present[split:], *others]
+    try:
+        return order_findings([*present, *added])
+    except KeyError:  # a severity the builder doesn't order: keep every finding, in the order they came
+        return [*present, *added]
 
 
 def place_owned(
@@ -104,7 +105,30 @@ def place_owned(
     """``place_findings`` with each finding's owner carried along by the finding object, not its value, so two
     equal findings keep their own owners. Each owner list is aligned with its findings."""
     placed = place_findings(present, added, placement)
+    if placement is Placement.before_cut:  # the builder's copies, so match each to its owner by value
+        return placed, owners_after([*present, *added], [*present_owners, *added_owners], placed)
     owners_of: dict[int, list[str | None]] = {}
     for finding, owner in zip([*present, *added], [*present_owners, *added_owners], strict=True):
         owners_of.setdefault(id(finding), []).append(owner)
     return placed, [owners_of[id(finding)].pop(0) for finding in placed]
+
+
+def owners_after(
+    before: Sequence[BenchhandFinding], owners: Sequence[str | None], after: Sequence[BenchhandFinding]
+) -> list[str | None]:
+    """The owner of each of ``after``, whose findings were copied from ``before`` and may have moved or dropped.
+    Equal findings have equal severity, so a stable order keeps them in step; a finding made since has no owner."""
+    waiting: defaultdict[str, list[str | None]] = defaultdict(list)
+    for finding, owner in zip(before, owners, strict=True):
+        waiting[_identity(finding)].append(owner)
+    owned: list[str | None] = []
+    for finding in after:
+        queue = waiting[_identity(finding)]
+        owned.append(queue.pop(0) if queue else None)
+    return owned
+
+
+def _identity(finding: BenchhandFinding) -> str:
+    """A key that equal findings share. The text of the fields, not JSON, so a finding holding a lone surrogate,
+    which a malformed body result can, still has one."""
+    return repr(finding.model_dump())

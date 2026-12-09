@@ -40,7 +40,16 @@ from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.finding import Finding, Severity
 
 from .conftest import encoded, no_argument_schemas
-from .recording import VALIDATED, Log, Recorders, RecordingValidation, recorders, recording_steps, spy_on_cut
+from .recording import (
+    VALIDATED,
+    Log,
+    Recorders,
+    RecordingValidation,
+    recorders,
+    recording_steps,
+    spy_on_cut,
+    spy_on_refresh,
+)
 
 TOOL = "example.tool"
 SEED = "seed-7f3a"
@@ -193,6 +202,72 @@ def test_added_findings_keep_the_present_order_errors_before_the_cut_and_append_
     # The cut call site orders by severity (spec 008 FR-008) with the producer's order kept within one.
     before_cut = ["p.error", "b.warning", "t.warning", "b.info", "p.info"]
     assert codes == [*before_cut, "o.error", "a.warning"]
+
+
+def refresh_log(monkeypatch: pytest.MonkeyPatch) -> Log:
+    return spy_on_refresh(Log(), monkeypatch)
+
+
+def test_the_cli_surface_refreshes_guidance_once_after_provenance_and_before_audit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = refresh_log(monkeypatch)
+
+    recording_chain(log, recording_steps(log)).call(TOOL, encoded(RAW), context(Surface.cli))
+
+    assert log.events == [*INBOUND, "body", *OUTBOUND_BEFORE_CUT, "refresh", *OUTBOUND_AFTER_CUT, *COMMIT]
+
+
+@pytest.mark.parametrize("surface", [Surface.mcp, Surface.debug])
+def test_the_chain_refreshes_guidance_on_no_other_surface(
+    monkeypatch: pytest.MonkeyPatch, surface: Surface
+) -> None:
+    log = refresh_log(monkeypatch)
+
+    recording_chain(log, recording_steps(log)).call(TOOL, encoded(RAW), context(surface))
+
+    assert "refresh" not in log.events
+
+
+def test_on_cli_a_finding_added_after_the_refresh_follows_those_present_and_validation_errors_go_first() -> (
+    None
+):
+    log = Log()
+    steps = recorders(log)
+    steps.later["provenance"].adds["outbound"] = [finding("p.error", Severity.error)]
+    steps.later["audit"].adds["outbound"] = [finding("a.warning", Severity.warning)]
+    steps.later["policy"].adds["outbound"] = [finding("o.info", Severity.info)]
+    steps.validation = RecordingValidation(
+        log, "validation", adds={"outbound": [finding("v.error", Severity.error)]}
+    )
+
+    def body(call: CallState) -> Envelope:
+        return envelope(EnvelopeStatus.ok, finding("b.info", Severity.info))
+
+    chain = Chain._with_steps({TOOL: BoundTool(descriptor(), body)}, steps.steps())
+    result = chain.call(TOOL, encoded(RAW), context(Surface.cli))
+
+    # The refresh sorted the findings present, the error first. The warning audit adds after it follows the
+    # information finding present, and only outbound validation's error goes before them all.
+    assert [item.code for item in result.findings] == ["v.error", "p.error", "b.info", "a.warning", "o.info"]
+
+
+def test_the_debug_surface_orders_findings_through_the_builder_with_no_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = refresh_log(monkeypatch)
+    steps = recorders(log)
+    steps.later["telemetry"].adds["outbound"] = [finding("t.warning", Severity.warning)]
+    steps.later["provenance"].adds["outbound"] = [finding("p.error", Severity.error)]
+
+    def body(call: CallState) -> Envelope:
+        return envelope(EnvelopeStatus.ok, finding("b.info", Severity.info))
+
+    chain = Chain._with_steps({TOOL: BoundTool(descriptor(), body)}, steps.steps())
+    result = chain.call(TOOL, encoded(RAW), context(Surface.debug))
+
+    assert [item.code for item in result.findings] == ["p.error", "t.warning", "b.info"]
+    assert "refresh" not in log.events
 
 
 def test_empty_slots_pass_the_call_through_to_the_body_and_add_nothing() -> None:

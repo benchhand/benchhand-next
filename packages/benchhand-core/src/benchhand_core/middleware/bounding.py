@@ -3,22 +3,19 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The call site of spec 008's cut (FR-063, research R17). The chain calls ``cut`` after the outbound provenance
-step and before the outbound audit, policy and validation steps. On the MCP and command-line surfaces ``cut``
-calls the builder's ``refresh_guidance()`` (spec 008 FR-036), so the findings present at this point set the order
-and the guidance; the debug surface prints the result with neither a cut nor a refresh (spec 011 FR-028). Only the
-MCP surface is cut, by ``bound``. Each finding keeps the owner it had."""
+step and before the outbound audit, policy and validation steps. On the MCP surface ``cut`` calls ``bound``, which
+orders the findings and refreshes the guidance as spec 008's ``bound`` does. On the command line, where nothing is
+cut, ``cut`` calls the builder's ``refresh_guidance()`` itself (spec 008 FR-036; spec 011 FR-028, FR-063), so the
+findings present at this point set the order and the guidance. The debug surface prints the result with neither a
+cut nor a refresh (spec 011 FR-028). Each finding keeps the owner it had."""
 
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Sequence
-
 from benchhand_contracts import violations
 from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 
 from benchhand_core.envelope import refresh_guidance
-from benchhand_core.middleware.findings import holds_findings
+from benchhand_core.middleware.findings import holds_findings, owners_after
 from benchhand_core.middleware.step import CallContext, CallState, Envelope, Surface
 
 REFRESHING_SURFACES = frozenset({Surface.mcp, Surface.cli})
@@ -27,9 +24,9 @@ REFRESHING_SURFACES = frozenset({Surface.mcp, Surface.cli})
 
 def bound(envelope: Envelope, context: CallContext) -> Envelope:
     """The envelope as the MCP surface sends it."""
-    # STUB(bhn-ozek): spec 008's bound(envelope, context, budget) replaces this identity, with the budget less the
-    # chain's reserve. It gets the result after the cut call site has refreshed it.
-    return envelope
+    # STUB(bhn-ozek): spec 008's bound(envelope, context, budget) replaces this, with the budget less the chain's
+    # reserve. Until then it keeps the one thing its result has with no cut: the builder's order and guidance.
+    return _refreshed(envelope) if _meets_contract(envelope) else envelope
 
 
 def cuts(context: CallContext) -> bool:
@@ -48,8 +45,15 @@ def refreshes(call: CallState) -> bool:
     if not holds_findings(envelope.findings):
         return False
     appended = envelope.model_copy(update={"findings": [*envelope.findings, *call.added]})
+    return _meets_contract(appended)
+
+
+def _meets_contract(envelope: Envelope) -> bool:
+    """Whether ``envelope`` holds a list of findings and meets the envelope contract."""
+    if not holds_findings(envelope.findings):
+        return False
     try:
-        return not violations(ENVELOPE_SCHEMA_ID, appended.to_wire())
+        return not violations(ENVELOPE_SCHEMA_ID, envelope.to_wire())
     except ValueError:  # a value the wire form can't hold
         return False
 
@@ -63,12 +67,14 @@ def cut(call: CallState, *, refresh: bool, send: bool = True) -> None:
     if before is None:
         return
     rebuilt = _rebuilt(before) if refresh else None
-    after = before if rebuilt is None else _refreshed(rebuilt)
+    held = before if rebuilt is None else rebuilt
     if send and cuts(call.context):
-        after = bound(after, call.context)
+        after = bound(held, call.context)
+    else:
+        after = held if rebuilt is None else _refreshed(rebuilt)
     if after is not before:
         origin = before if rebuilt is None else rebuilt
-        call.finding_owners = _owners_after(origin.findings, call.owners_of_findings(), after.findings)
+        call.finding_owners = owners_after(origin.findings, call.owners_of_findings(), after.findings)
     call.envelope = after
 
 
@@ -92,24 +98,3 @@ def _refreshed(envelope: Envelope) -> Envelope:
         return refresh_guidance(envelope)
     except ValueError:
         return envelope
-
-
-def _owners_after(
-    before: Sequence[BenchhandFinding], owners: Sequence[str | None], after: Sequence[BenchhandFinding]
-) -> list[str | None]:
-    """The owner of each of ``after``, whose findings the cut copied and may have moved or dropped. Equal findings
-    have equal severity, so a stable order keeps them in step; a finding the cut made has no owner."""
-    waiting: defaultdict[str, list[str | None]] = defaultdict(list)
-    for finding, owner in zip(before, owners, strict=True):
-        waiting[_identity(finding)].append(owner)
-    owned: list[str | None] = []
-    for finding in after:
-        queue = waiting[_identity(finding)]
-        owned.append(queue.pop(0) if queue else None)
-    return owned
-
-
-def _identity(finding: BenchhandFinding) -> str:
-    """A key that equal findings share. The text of the fields, not JSON, so a finding holding a lone surrogate,
-    which a malformed body result can, still has one."""
-    return repr(finding.model_dump())
