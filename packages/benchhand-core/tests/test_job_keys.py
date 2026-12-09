@@ -268,7 +268,7 @@ def judged(
     monkeypatch.setattr(service_module, "judge_owner", judge)
 
 
-@pytest.mark.parametrize("state", [OwnerState.owned, OwnerState.orphaned, OwnerState.unverifiable])
+@pytest.mark.parametrize("state", [OwnerState.owned, OwnerState.unverifiable])
 def test_a_keyed_start_replays_a_claim_holder_whose_owner_is_not_gone(
     project: Path,
     services: ExitStack,
@@ -276,8 +276,8 @@ def test_a_keyed_start_replays_a_claim_holder_whose_owner_is_not_gone(
     monkeypatch: pytest.MonkeyPatch,
     state: OwnerState,
 ) -> None:
-    """Research R5, R6: only a `gone` owner is dead. An owner that runs, one whose supervisor still runs, or one that
-    can't be checked from here leaves its row as written, and the start replays it."""
+    """Research R5, R6: an owner that runs, or one that can't be checked from here, leaves its row as written, and the
+    start replays it."""
     first = open_service(project, services)
     second = open_service(project, services)  # opened first: its own start judges every row too (FR-011)
     old = first.start(keyed())
@@ -439,3 +439,24 @@ def test_a_keyed_start_in_a_second_service_replays_the_firsts_running_then_succe
     assert same_job(done) == same_job(started)
     assert claims(project) == {started.job_id: KEY}
     assert len(spawned) == 1
+
+
+def test_a_keyed_start_judges_an_orphaned_claim_holder_as_every_recovery_path_does(
+    project: Path,
+    services: ExitStack,
+    spawned: list[SupervisedProcess],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review #299 r2: startup and `jobs.status` write an `orphaned` row `interrupted` (FR-011), so the keyed start
+    does too. Otherwise status would interrupt a row that the keyed start replays. The first service stands in for
+    one whose owner is gone, so its own close can't record the row it no longer owns."""
+    first = JobService(project, grace_seconds=0.5)
+    second = open_service(project, services)
+    old = first.start(keyed())
+    judged(monkeypatch, OwnerState.orphaned)
+    fresh = second.start(keyed())
+    assert fresh.job_id != old.job_id
+    assert rows(project)[old.job_id]["status"] == "interrupted"
+    assert claims(project) == {old.job_id: None, fresh.job_id: KEY}
+    with pytest.raises(ExceptionGroup):
+        first.close()

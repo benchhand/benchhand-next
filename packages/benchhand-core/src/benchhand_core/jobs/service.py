@@ -634,8 +634,9 @@ class JobService:
 
     def _gone_holder(self, entry: JobJournalEntry) -> JobJournalEntry | None:
         """The row that holds `entry`'s key claim when it has no finish, is of the same request, and its owner is
-        `gone` (research R5, R6). It is read and judged before the start transaction, so a slow owner probe never
-        holds the writer (FR-055). Any other owner state, `orphaned` and `unverifiable` included, is no death."""
+        `orphaned` or `gone`, the states every recovery path writes `interrupted` (research R5, R6; FR-011). It is
+        read and judged before the start transaction, so a slow owner probe never holds the writer (FR-055). An
+        `owned` or `unverifiable` owner is no death."""
         key = entry.idempotency_key
         holder = None if key is None else self._journal.claim_holder(key)
         if (
@@ -644,7 +645,7 @@ class JobService:
             or not same_request(holder, entry)
         ):
             return None
-        return holder if judge_owner(holder) is OwnerState.gone else None
+        return holder if judge_owner(holder) in INTERRUPTS else None
 
     def _claim(
         self, transaction: StartTransaction, entry: JobJournalEntry, gone: JobJournalEntry | None
