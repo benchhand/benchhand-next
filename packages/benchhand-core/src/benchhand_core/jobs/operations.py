@@ -206,7 +206,8 @@ def _unknown(service: JobService, error: UnknownJob) -> str:
 
 def _refused(error: BaseException, tool: str) -> Refused:
     status = EnvelopeStatus.refused if isinstance(error, _REFUSALS) else EnvelopeStatus.error
-    return Refused(status, _finding(_code(error), tool, _message(error)), _next_actions(error))
+    code = _code(error)
+    return Refused(status, _finding(code, tool, _message(error)), _next_actions(error))
 
 
 def _code(error: BaseException) -> str:
