@@ -31,9 +31,9 @@ from benchhand_core.jobs.journal import (
     JobsStateDatabase,
     JournalBusy,
     JournalWriteFailed,
-    RowRefused,
     StartUndetermined,
 )
+from benchhand_core.jobs.keys import JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH
 from benchhand_core.storage import state as state_module
@@ -293,7 +293,7 @@ def test_a_keyed_start_whose_arguments_differ_only_as_true_and_1_is_not_a_retry_
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
 ) -> None:
     """The retry match compares canonical digests, as the claim does, so the second call reaches the claim
-    check, which refuses it: another request holds the key."""
+    check, which refuses it with jobs.key_conflict: another request holds the key."""
     faults = Faults()
     service = open_service(project, services, monkeypatch, faults)
 
@@ -304,7 +304,7 @@ def test_a_keyed_start_whose_arguments_differ_only_as_true_and_1_is_not_a_retry_
     faults.arm(COMMIT, "after")
     undetermined(service, flagged(True))
     [job_id] = rows(project)
-    with pytest.raises(RowRefused):
+    with pytest.raises(KeyConflict):
         service.start(flagged(1))
     assert [handle.job_id for handle in service.list_jobs()] == [job_id]  # the first, spawned by the reread
     assert len(spawns.workers) == 1
@@ -495,20 +495,26 @@ def test_a_keyed_retry_after_its_start_was_confirmed_late_matches_the_call_as_ma
     [job_id] = rows(project)
     assert [handle.job_id for handle in service.list_jobs()] == [job_id]  # the reread spawned it
     arguments["arguments"] = {"clean": False}
-    with pytest.raises(RowRefused):
+    with pytest.raises(KeyConflict):
         service.start(JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP)))
     assert len(spawns.workers) == 1
 
 
-def test_an_undetermined_start_whose_commit_turned_the_journal_off_is_dropped_and_its_retry_starts_fresh(
+def test_an_undetermined_start_whose_commit_turned_the_journal_off_is_dropped_and_its_keyed_retry_is_refused(
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
 ) -> None:
+    """Nothing can confirm the first start, and it was never spawned. Its keyed retry can't claim the key with the
+    journal off, so it is refused (FR-025), and the same call without the key runs from memory."""
     faults = Faults()
     service = open_service(project, services, monkeypatch, faults)
     faults.arm(COMMIT, code=sqlite3.SQLITE_READONLY)
     undetermined(service, keyed())
     spawns.journaled = False
-    handle = service.start(keyed())  # nothing can confirm the first; it was never spawned
+    with pytest.raises(JournalUnavailableRefusal):
+        service.start(keyed())
+    assert (rows(project), spawns.workers, service.list_jobs()) == ({}, [], [])
+    unkeyed = {name: value for name, value in keyed().arguments.items() if name != "idempotency_key"}
+    handle = service.start(JobStart("jobs.start", unkeyed, JobSpec("kernel/build", SLEEP)))
     assert handle.status is JobStatus.running
     assert (rows(project), len(spawns.workers)) == ({}, 1)
 

@@ -25,6 +25,7 @@ from benchhand_core.jobs.errors import (
     UnknownKind,
 )
 from benchhand_core.jobs.identity import Unsupported, process_identity
+from benchhand_core.jobs.keys import JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.kinds import JobKind, JobKinds
 from benchhand_core.jobs.service import (
     JobService,
@@ -52,6 +53,8 @@ __all__ = [
     "JobStart",
     "JobUnverifiable",
     "JobWork",
+    "JournalUnavailableRefusal",
+    "KeyConflict",
     "KindRequiresOwnTool",
     "LegacyRunFolder",
     "MemoryCheckpointStore",

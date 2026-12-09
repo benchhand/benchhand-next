@@ -83,6 +83,13 @@ from benchhand_core.jobs.journal import (
     confirms_start,
     same_request,
 )
+from benchhand_core.jobs.keys import (
+    IDEMPOTENCY_KEY_FIELD,
+    JournalUnavailableRefusal,
+    KeyConflict,
+    KeyOutcome,
+    key_outcome,
+)
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, CommandLauncher
 from benchhand_core.jobs.recovery import (
@@ -100,14 +107,10 @@ from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
 TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
-# A keyed start of the same request replays the row that holds the key's claim in these statuses; from the other
-# final statuses the claim moves to a fresh run (FR-021, FR-028).
-REPLAYED = frozenset({JobStatus.queued, JobStatus.running, JobStatus.succeeded})
 JOB_ID_LENGTH = 12
 JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
 JOB_HANDLE_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobHandle"
 JOB_FILE_PATH_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobFilePath"
-IDEMPOTENCY_KEY_FIELD = "idempotency_key"  # the jobs.start descriptor's key field (contracts/jobs/tools.tsp)
 # The kinds only their own tool starts. Every other kind is started through jobs.start, whose caller can't choose
 # where the worker's output goes (FR-051).
 OWN_TOOL_KINDS = frozenset(kind.value for kind in OwnToolJobKind)
@@ -294,6 +297,12 @@ def _handle_of(job: _Job) -> JobHandle:
     return _handle(job.entry, job.progress, job.output)
 
 
+def _unchanged(holder: JobJournalEntry, judged: JobJournalEntry) -> bool:
+    """Whether the claim holder read inside the start transaction is still the row judged before it: the same job,
+    status and process."""
+    return (holder.job_id, holder.status, holder.process) == (judged.job_id, judged.status, judged.process)
+
+
 def _revised(entry: JobJournalEntry, **changes: Any) -> JobJournalEntry:
     """A validated copy of `entry` with `changes`."""
     return JobJournalEntry.model_validate(entry.model_dump() | changes)
@@ -464,9 +473,11 @@ class JobService:
         and inserts the row as `queued`, moving the claim off an old row of the same request that ended `failed`,
         `cancelled` or `interrupted` (FR-028). It commits, and a reread confirms the row before the worker is
         spawned. A keyed start whose claim a `queued`, `running` or `succeeded` row of the same request holds
-        replays that job's handle and spawns nothing. Until keys.py (bhn-55v), a key that another request claims
-        raises RowRefused, and a claim row that fails a read rule raises RecordError; neither leaves a row. A keyed
-        start whose journal is busy raises JournalBusy and spawns nothing; an unkeyed one runs from memory (FR-007).
+        replays that job's handle and spawns nothing; one whose claim another request holds, another tool or inputs
+        digest, raises KeyConflict (`jobs.key_conflict`), and a claim row that fails a read rule raises RecordError;
+        neither leaves a row (keys.py). A keyed start whose journal is off raises JournalUnavailableRefusal
+        (`jobs.journal_unavailable`, FR-025), and one whose journal is busy raises JournalBusy; neither spawns
+        anything. An unkeyed one runs from memory (FR-007).
 
         A program that cannot be executed from the job's cwd raises FileNotFoundError or PermissionError, as
         subprocess does, and its row ends `failed` with `jobs.launch_failed`. An invalid kind or tool raises
@@ -577,17 +588,20 @@ class JobService:
 
     def _commit_queued(self, job: _Job, start: JobStart, cwd: Path) -> JobHandle | None:
         """Commit the `queued` row and read it back (FR-050 steps 1 and 2), then mark the job journaled. Returns the
-        replayed handle of a keyed start, which commits nothing. A journal that is off leaves the job in memory only
-        (FR-007), and so does a busy one for an unkeyed start; a keyed start raises JournalBusy, since without its
-        claim another start of the key could spawn too. A commit or a reread that fails keeps the start as
-        unconfirmed and raises StartUndetermined."""
+        replayed handle of a keyed start, which commits nothing. A journal that is off leaves an unkeyed job in memory
+        only (FR-007), and so does a busy one; a keyed start raises JournalUnavailableRefusal or JournalBusy, since
+        without its claim another start of the key could spawn too (FR-025). A commit or a reread that fails keeps
+        the start as unconfirmed and raises StartUndetermined."""
         entry = job.entry
         try:
+            gone = self._gone_holder(entry)
             with self._journal.start() as transaction:
-                replayed = self._claim(transaction, entry)
+                replayed = self._claim(transaction, entry, gone)
             if replayed is None:
                 self._journal.confirm_queued(entry.job_id, self._owner)
-        except JournalUnavailable:
+        except JournalUnavailable as off:
+            if entry.idempotency_key is not None:
+                raise self._journal_unavailable(start, entry.idempotency_key, off.reason) from None
             return None
         except JournalBusy:
             if entry.idempotency_key is not None:
@@ -603,27 +617,64 @@ class JobService:
         job.journaled = True
         return None
 
-    def _claim(self, transaction: StartTransaction, entry: JobJournalEntry) -> JobHandle | None:
-        """Inside the start transaction: insert `entry` with its key's claim, moving the claim off an old row of the
-        same request that ended without success, or return the handle of the row of the same request that holds
-        it while queued, running or succeeded, inserting nothing (data-model.md, State of one keyed start)."""
+    def _journal_unavailable(
+        self, start: JobStart, key: str, reason: JournalOffReason
+    ) -> JournalUnavailableRefusal:
+        """The refusal of a keyed start while the journal is off (FR-025), with the status of this session's latest
+        running job started with the key, when it holds one."""
+        held = [
+            job_id
+            for job_id, job in self._jobs.items()
+            if job.entry.idempotency_key == key and job.entry.status is JobStatus.running
+        ]
+        return JournalUnavailableRefusal(
+            start.tool,
+            start.arguments,
+            database=self._layout.state_database,
+            reason=reason,
+            held_job_id=held[-1] if held else None,
+        )
+
+    def _gone_holder(self, entry: JobJournalEntry) -> JobJournalEntry | None:
+        """The row that holds `entry`'s key claim when it has no finish, is of the same request, and its owner is
+        `orphaned` or `gone`, the states every recovery path writes `interrupted` (research R5, R6; FR-011). It is
+        read and judged before the start transaction, so a slow owner probe never holds the writer (FR-055). An
+        `owned` or `unverifiable` owner is no death."""
+        key = entry.idempotency_key
+        holder = None if key is None else self._journal.claim_holder(key)
+        if (
+            not isinstance(holder, JobJournalEntry)
+            or holder.status in TERMINAL
+            or not same_request(holder, entry)
+        ):
+            return None
+        return holder if judge_owner(holder) in INTERRUPTS else None
+
+    def _claim(
+        self, transaction: StartTransaction, entry: JobJournalEntry, gone: JobJournalEntry | None
+    ) -> JobHandle | None:
+        """Inside the start transaction: follow research R5's table for the row that holds the key's claim
+        (keys.py; data-model.md, State of one keyed start). A claim of another request raises KeyConflict before
+        anything is written. A holder judged `gone` before the transaction, and still unchanged, is written
+        `interrupted`. Insert `entry` with the claim, moving it off an old row of the same request that ended
+        without success, or return the handle of the row of the same request that holds it while queued, running
+        or succeeded, inserting nothing."""
         key = entry.idempotency_key
         holder = None if key is None else transaction.claim_holder(key)
-        if holder is None:
-            transaction.insert_queued(entry)
-            return None
         if isinstance(holder, UnverifiableEntry):
             raise RecordError(
                 f"the journal row that holds the key's claim fails the rule {holder.rule.value}"
             )
-        if not same_request(holder, entry):
-            transaction.insert_queued(entry)  # refused: another request holds the claim (bhn-55v names it)
+        if holder is not None and key_outcome(holder, entry) is KeyOutcome.conflict:
+            raise KeyConflict(holder)
+        if holder is not None and gone is not None and _unchanged(holder, gone):
+            holder = interrupted(holder, _now())
+            transaction.write(holder)
+        if holder is None or key_outcome(holder, entry) is KeyOutcome.fresh_run:
+            transaction.insert_queued(entry, move_claim_from=None if holder is None else holder.job_id)
             return None
-        if holder.status in REPLAYED:
-            job = self._jobs.get(holder.job_id)
-            return _handle_of(job) if job is not None else _handle(holder)
-        transaction.insert_queued(entry, move_claim_from=holder.job_id)
-        return None
+        job = self._jobs.get(holder.job_id)
+        return _handle_of(job) if job is not None else _handle(holder)
 
     def _spawn(self, job: _Job, launcher: WorkLauncher, cwd: Path) -> None:
         """Launch the job's work. The service owns the work once the launcher returns it, so an error after that,
