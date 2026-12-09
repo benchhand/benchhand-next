@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -47,11 +48,11 @@ class Report:
 
 
 def tree_digest(root: Path) -> tuple[str, int]:
-    """The sha256 over every path (relative to ``root``, sorted) and every file's bytes under ``root``, leaving out
-    the top-level ``.benchhand/``, and the file count. A link is hashed by its target text and never followed. A
-    folder that can't be read stops the run."""
-    digest = hashlib.sha256()
-    files = 0
+    """The sha256 of a manifest of every entry under ``root``, leaving out the top-level ``.benchhand/``, and the
+    entry count. The manifest holds one JSON line per entry, sorted by relative path: the path, its type (file or
+    link) and the file's own sha256 or the link's target text, so a changed type, a moved byte or a removed file
+    each change it. A link is never followed. A folder that can't be read stops the run."""
+    entries: list[tuple[str, str, str]] = []
 
     def unreadable(error: OSError) -> None:
         raise SystemExit(f"the project copy has a folder that can't be read: {error.__class__.__name__}")
@@ -59,19 +60,22 @@ def tree_digest(root: Path) -> tuple[str, int]:
     for folder, subfolders, names in os.walk(root, onerror=unreadable):
         if Path(folder) == root and STATE_FOLDER in subfolders:
             subfolders.remove(STATE_FOLDER)
-        subfolders.sort()
         links = [name for name in subfolders if Path(folder, name).is_symlink()]
-        for name in sorted([*names, *links]):
+        for name in [*names, *links]:
             path = Path(folder, name)
-            digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+            relative = path.relative_to(root).as_posix()
             if path.is_symlink():
-                digest.update(os.readlink(path).encode())
-            else:
-                with path.open("rb") as handle:
-                    for block in iter(lambda: handle.read(1 << 20), b""):
-                        digest.update(block)
-            files += 1
-    return digest.hexdigest(), files
+                entries.append((relative, "link", os.readlink(path)))
+                continue
+            file_digest = hashlib.sha256()
+            with path.open("rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    file_digest.update(block)
+            entries.append((relative, "file", file_digest.hexdigest()))
+    manifest = hashlib.sha256()
+    for entry in sorted(entries):
+        manifest.update(json.dumps(entry).encode() + b"\n")
+    return manifest.hexdigest(), len(entries)
 
 
 def _kill_owner(project: Path) -> tuple[dict[str, str], int]:
@@ -81,6 +85,9 @@ def _kill_owner(project: Path) -> tuple[dict[str, str], int]:
     try:
         if owner.stdout is None:
             raise RuntimeError("the job service process has no output pipe")
+        ready, _, _ = select.select([owner.stdout], [], [], REPORT_SECONDS)
+        if not ready:
+            raise SystemExit(f"the job service process reported no jobs within {REPORT_SECONDS:.0f} seconds")
         line = owner.stdout.readline()
         if not line:
             raise SystemExit("the job service process ended before it reported its jobs")
@@ -139,13 +146,15 @@ def run(project: Path) -> Report:
     with JobService(project) as service:
         start_report = service.start_report
         answers = _answers(service, ids, problems)
-    after, _ = tree_digest(project)
+    after, files_after = tree_digest(project)
     if returncode != -signal.SIGKILL:
         problems.append("the job service process did not end by SIGKILL")
     if not start_report.journal_available:
         problems.append("the journal is off")
     if start_report.interrupted != (ids["long"],):
         problems.append("the start report does not list the long job, and only it, as interrupted")
-    if after != before:
+    if start_report.unjudged_staging:
+        problems.append("the start kept staging folders it could not judge")
+    if (after, files_after) != (before, files):
         problems.append("the project copy changed outside .benchhand/")
     return Report(files, before, after, returncode, start_report, answers, problems)
