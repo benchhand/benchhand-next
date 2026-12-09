@@ -18,12 +18,12 @@ Status: run for the owner's review gate (bead `bhn-f2xh`, spec 004, `specs/004-j
 |---|---|---|
 | 1 | `mktemp -d`, then `cp -R <test project>/<each entry except .cad-work> <temp folder>/benchhand-test-project/` | 0 for each entry |
 | 2 | `PYTHONPATH=tools/jobs_smoke uv run python -m jobs_smoke <temp folder>/benchhand-test-project` | 0 |
-| 3 | `uv run pytest tests/test_jobs_smoke.py` | 0 (12 passed) |
+| 3 | `uv run pytest tests/test_jobs_smoke.py` | 0 (13 passed) |
 | 4 | `uv run pytest packages/benchhand-core/tests/api/test_job_operations.py -k sc_009 -s` (three runs) | 0 |
 | 5 | `just check` (nohup, load average over 5 minutes under 60) | 0 |
 | 6 | `uvx slopvac lint docs/phases/phase-2-jobs.md --format json` | 0, 0 errors |
 
-Commands 4 and 5 ran on code commit `dfbd555fe`. Commands 2 and 3 ran again on `8fd0808c`, after the review made the tree digest a manifest of each entry's path, type and own sha256, bounded the wait for the owner's report and made unjudged staging a failure. That rerun gives the output below.
+Command 4 ran on code commit `dfbd555fe`. Commands 2, 3 and 5 ran again after the review, after the review made the tree digest a manifest of each entry's path, type and own sha256, bounded the wait for the owner's whole report line and made unjudged staging a failure. That rerun gives the output below.
 
 Command 2 is the smoke command. The task text names `scripts/jobs_smoke.py`. The repository has no `scripts/` folder, so the tool follows the layout of `tools/chain_run`: `tools/jobs_smoke/jobs_smoke/`, run as a module with `PYTHONPATH=tools/jobs_smoke`. It isn't installed or packaged.
 

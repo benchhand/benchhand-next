@@ -15,6 +15,7 @@ from benchhand_contracts.models.jobs.job_schema import JobStatus
 from jobs_smoke.cli import main
 from jobs_smoke.run import run, tree_digest
 
+PARTIAL_REPORT = "import sys, time\nsys.stdout.write('{\"short\": ')\nsys.stdout.flush()\ntime.sleep(600)\n"
 NOTES = "the lamp sweep notes, a line the output must never repeat\n"
 
 
@@ -144,12 +145,14 @@ def test_main_exits_one_when_a_record_file_changes_during_the_run(
     assert "PROBLEM: the project copy changed outside .benchhand/" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("owner_code", ["import time\ntime.sleep(600)\n", PARTIAL_REPORT])
 def test_an_owner_that_never_reports_is_killed_within_the_bound(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner_code: str
 ) -> None:
-    """#310 r1: the wait for the owner's report is bounded, and the owner is killed and reaped when it runs out."""
+    """#310 r1 and its delta: the wait for the owner's whole report line is bounded, a silent owner and one that
+    stalls in the middle of its line alike, and the owner is killed and reaped when it runs out."""
     silent = tmp_path / "silent_owner.py"
-    silent.write_text("import time\ntime.sleep(600)\n", encoding="utf-8")
+    silent.write_text(owner_code, encoding="utf-8")
     monkeypatch.setattr(run_module, "OWNER", silent)
     monkeypatch.setattr(run_module, "REPORT_SECONDS", 1.0)
 

@@ -9,12 +9,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import select
 import signal
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobStatus
@@ -78,6 +79,16 @@ def tree_digest(root: Path) -> tuple[str, int]:
     return manifest.hexdigest(), len(entries)
 
 
+def _first_line(stream: IO[str], seconds: float) -> str | None:
+    """The first line ``stream`` gives within ``seconds``, "" when it closes first, None when the time runs out,
+    partial line or not: the read runs in a daemon thread, which the caller's kill of the owner ends."""
+    lines: list[str] = []
+    reader = threading.Thread(target=lambda: lines.append(stream.readline()), daemon=True)
+    reader.start()
+    reader.join(seconds)
+    return lines[0] if lines else None
+
+
 def _kill_owner(project: Path) -> tuple[dict[str, str], int]:
     """Start the job service process on ``project``, read the ids of its two jobs once the short one succeeded and
     the long one runs, kill the process with SIGKILL, and return the ids and its return code."""
@@ -85,10 +96,9 @@ def _kill_owner(project: Path) -> tuple[dict[str, str], int]:
     try:
         if owner.stdout is None:
             raise RuntimeError("the job service process has no output pipe")
-        ready, _, _ = select.select([owner.stdout], [], [], REPORT_SECONDS)
-        if not ready:
+        line = _first_line(owner.stdout, REPORT_SECONDS)
+        if line is None:
             raise SystemExit(f"the job service process reported no jobs within {REPORT_SECONDS:.0f} seconds")
-        line = owner.stdout.readline()
         if not line:
             raise SystemExit("the job service process ended before it reported its jobs")
         ids: dict[str, str] = json.loads(line)
