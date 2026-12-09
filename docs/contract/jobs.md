@@ -116,7 +116,17 @@ A step that fails spoils the transaction: every later step raises the same error
 
 ### The state database
 
-`JobsDatabase` is the protocol through which the journal opens its connection (`jobs/journal.py:227-235`). `JobsStateDatabase` implements it (`jobs/journal.py:237-259`): each `connect` registers `JOBS_TABLE` with a `TableRegistry` of its own and opens spec 003's state database, so the journal owns the connection it gets and shares none with another owner. Spec 003 checks the entries, settles the kept `jobs` table and resets a file with confirmed damage, moving it aside and starting a fresh one (spec 003 FR-041). The unavailable reasons map to the journal's: `locked` is `JournalBusy`, and the journal stays on; `read_only` is `read_only`; `path_refused` is `unsafe_file`; `kept_table_changed` is `schema_mismatch`; every other reason is `cannot_open` (`jobs/journal.py:262-275`). The open's findings, `state.reset` and `jobs.journal_reset` among them, aren't reported to the service.
+`JobsDatabase` is the protocol through which the journal opens its connection (`jobs/journal.py:227-235`). `JobsStateDatabase` implements it (`jobs/journal.py:237-259`): each `connect` registers `JOBS_TABLE` with a `TableRegistry` of its own and opens spec 003's state database, so the journal owns the connection it gets and shares none with another owner. Spec 003 checks the entries, settles the kept `jobs` table and resets a file with confirmed damage, moving it aside and starting a fresh one (spec 003 FR-041). Spec 003's unavailable reasons map to the journal's (`jobs/journal.py:262-275`):
+
+| Spec 003 reason | Journal |
+|---|---|
+| `locked` | `JournalBusy`; the journal stays on |
+| `read_only` | `read_only` |
+| `path_refused` | `unsafe_file` |
+| `kept_table_changed` | `schema_mismatch` |
+| any other | `cannot_open` |
+
+The open's findings, `state.reset` and `jobs.journal_reset` among them, aren't reported to the service.
 
 ### The inputs digest function
 
