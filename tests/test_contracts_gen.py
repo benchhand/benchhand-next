@@ -8,12 +8,15 @@ fixtures, TypeScript and docs generated from those, and drift."""
 from __future__ import annotations
 
 import copy
+import fcntl
 import importlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -24,13 +27,14 @@ from benchhand_contracts.validation import ContractValidator
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
-from contracts_gen.generate import drift, generate
+from contracts_gen.generate import drift, generate, publish
 from contracts_gen.python_models import write_python
 from contracts_gen.sources import (
     CONTRACTS_DIR,
     DOCS_OUT,
     EXAMPLES_OUT,
     MODELS_OUT,
+    OUTPUT_DIRS,
     REPO_ROOT,
     SCHEMAS_OUT,
     TYPESCRIPT_OUT,
@@ -827,6 +831,43 @@ def test_jobs_job_settings_have_the_data_model_defaults() -> None:
         "writer_wait_ms": 5_000,
         "writer_hold_ms": 2_000,
     }
+
+
+def test_publish_reports_an_output_folder_it_cannot_delete(tmp_path: Path) -> None:
+    fresh, tree = tmp_path / "fresh", tmp_path / "tree"
+    kept = tree / OUTPUT_DIRS[0] / "locked"
+    kept.mkdir(parents=True)
+    (kept / "old.txt").write_text("old")
+    (fresh / OUTPUT_DIRS[0]).mkdir(parents=True)
+    (fresh / OUTPUT_DIRS[0] / "new.txt").write_text("new")
+    kept.chmod(0o500)  # a folder that can't lose its file
+    try:
+        with pytest.raises(OSError, match="locked"):
+            publish(fresh, tree)
+    finally:
+        kept.chmod(0o700)
+    assert (kept / "old.txt").read_text() == "old"
+    assert not (tree / OUTPUT_DIRS[0] / "new.txt").exists()
+
+
+def test_publish_waits_for_another_publication_of_the_same_tree(tmp_path: Path) -> None:
+    fresh, tree = tmp_path / "fresh", tmp_path / "tree"
+    (fresh / OUTPUT_DIRS[0]).mkdir(parents=True)
+    (fresh / OUTPUT_DIRS[0] / "new.txt").write_text("new")
+    tree.mkdir()
+    other = os.open(tree, os.O_RDONLY)
+    fcntl.flock(other, fcntl.LOCK_EX)
+    second = threading.Thread(target=publish, args=(fresh, tree))
+    try:
+        second.start()
+        second.join(timeout=0.5)
+        assert second.is_alive()
+        assert not (tree / OUTPUT_DIRS[0]).exists()
+    finally:
+        os.close(other)
+    second.join(timeout=10)
+    assert not second.is_alive()
+    assert (tree / OUTPUT_DIRS[0] / "new.txt").read_text() == "new"
 
 
 @needs_node

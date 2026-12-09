@@ -88,6 +88,24 @@ def test_order_errors_block_and_warnings_never_do() -> None:
     assert first_actionable_finding(reversed(given)) == finding("d", ERROR)
 
 
+def test_order_first_actionable_finding_copies_only_the_finding_it_returns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given = [finding("i1", INFO), finding("w1", WARNING), finding("e1", ERROR), finding("e2", ERROR)]
+    copied: list[str] = []
+    real_copy = Finding.model_copy
+
+    def spy(self: Finding, *, update: Any = None, deep: bool = False) -> Finding:
+        copied.append(self.code)
+        return real_copy(self, update=update, deep=deep)
+
+    monkeypatch.setattr(Finding, "model_copy", spy)
+    first = first_actionable_finding(given)
+    assert first == finding("e1", ERROR)
+    assert first is not given[2]
+    assert copied == [given[2].code]
+
+
 def test_order_first_actionable_finding_of_no_findings_is_none() -> None:
     assert first_actionable_finding([]) is None
 

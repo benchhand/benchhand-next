@@ -30,5 +30,5 @@ def order_findings[F: BenchhandFinding](findings: Iterable[F]) -> list[F]:
 def first_actionable_finding[F: BenchhandFinding](findings: Iterable[F]) -> F | None:
     """A copy of the finding that comes first after ``order_findings``: the first error, else the first warning,
     else the first information finding. None when there is no finding."""
-    ordered = order_findings(findings)
-    return ordered[0] if ordered else None
+    first = min(findings, key=lambda finding: _RANK[finding.severity], default=None)
+    return first.model_copy(deep=True) if first is not None else None

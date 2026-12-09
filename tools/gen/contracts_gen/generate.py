@@ -10,7 +10,9 @@ the descriptor set, manifest and cel-go env YAML of each rule scope from them an
 
 from __future__ import annotations
 
+import fcntl
 import filecmp
+import os
 import shutil
 import tempfile
 from collections.abc import Sequence
@@ -51,10 +53,25 @@ def generate(out_root: Path, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) ->
     with tempfile.TemporaryDirectory(prefix="contracts-gen-") as scratch:
         fresh_root = Path(scratch)
         _generate_into(fresh_root, contracts_dir)
+        publish(fresh_root, out_root)
+
+
+def publish(fresh_root: Path, out_root: Path) -> None:
+    """Replace each output directory under ``out_root`` with its fresh copy from ``fresh_root``.
+
+    One exclusive ``flock`` on ``out_root`` serialises two regenerations of the same worktree. A directory that
+    can't be deleted raises its ``OSError`` instead of being copied over."""
+    out_root.mkdir(parents=True, exist_ok=True)
+    folder = os.open(out_root, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
         for rel_dir in OUTPUT_DIRS:
-            shutil.rmtree(out_root / rel_dir, ignore_errors=True)
+            if (out_root / rel_dir).exists():
+                shutil.rmtree(out_root / rel_dir)
             if (fresh_root / rel_dir).is_dir():
                 shutil.copytree(fresh_root / rel_dir, out_root / rel_dir)
+    finally:
+        os.close(folder)
 
 
 def _generate_into(out_root: Path, contracts_dir: Path) -> None:
