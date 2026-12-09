@@ -158,12 +158,15 @@ def test_jobs_that_share_an_identity_are_judged_separately_after_a_restart(proje
     )
     journal_row(project, pids, "shared000002", process=shared)  # its owner ended
     restarted = JobService(project, grace_seconds=GRACE)
+    assert restarted.start_report.interrupted == ("shared000002",)
     with pytest.raises(JobError, match="owned by process"):
         restarted.cancel("shared000001")
-    with pytest.raises(JobError, match="lost its owner"):
-        restarted.cancel("shared000002")
+    assert restarted.cancel("shared000002").status is JobStatus.interrupted
     assert resident.poll() is None
-    assert {row["status"] for row in rows(project).values()} == {"running"}
+    assert {job_id: row["status"] for job_id, row in rows(project).items()} == {
+        "shared000001": "running",
+        "shared000002": "interrupted",
+    }
 
 
 def test_the_service_names_no_process_type() -> None:
