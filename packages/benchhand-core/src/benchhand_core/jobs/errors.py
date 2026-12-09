@@ -42,6 +42,16 @@ class JobResultTooLarge(JobError):
     code = "jobs.result_too_large"
 
 
+class OwnedElsewhere(JobError):
+    """A refusal: a cancel of a job that another live server owns, which nothing here signals (FR-047)."""
+
+    code = "jobs.owned_elsewhere"
+
+    def __init__(self, job_id: str, owner_pid: int) -> None:
+        self.job_id = job_id
+        super().__init__(f"job {job_id} is owned by process {owner_pid}, which still runs")
+
+
 class KindRequiresOwnTool(JobError):
     """A refusal: a jobs.start of an `OwnToolJobKind`, which only its own tool starts (FR-048). The tool is the kind
     with `/` read as `.`, and `next_action` calls it with the arguments given for the kind."""

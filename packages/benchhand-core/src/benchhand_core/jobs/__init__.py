@@ -19,6 +19,7 @@ from benchhand_core.jobs.errors import (
     JobNotSucceeded,
     JobUnverifiable,
     KindRequiresOwnTool,
+    OwnedElsewhere,
     ProviderNotApproved,
     RecordError,
     UnknownJob,
@@ -27,6 +28,20 @@ from benchhand_core.jobs.errors import (
 from benchhand_core.jobs.identity import Unsupported, process_identity
 from benchhand_core.jobs.keys import JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.kinds import JobKind, JobKinds
+from benchhand_core.jobs.operations import (
+    Answered,
+    JobOutcome,
+    Refused,
+    Replayed,
+    Started,
+    StartOutcome,
+    Unknown,
+    Unverifiable,
+    cancel_job,
+    job_status,
+    start_job,
+    start_kind_job,
+)
 from benchhand_core.jobs.service import (
     JobService,
     JobSpec,
@@ -39,6 +54,7 @@ from benchhand_core.jobs.staging import StagingState, UnjudgedStaging, staging_s
 from benchhand_core.jobs.work import JobWork, WorkLaunch, WorkLauncher
 
 __all__ = [
+    "Answered",
     "CheckpointScope",
     "CheckpointStore",
     "Checkpoints",
@@ -48,6 +64,7 @@ __all__ = [
     "JobKind",
     "JobKinds",
     "JobNotSucceeded",
+    "JobOutcome",
     "JobService",
     "JobSpec",
     "JobStart",
@@ -58,17 +75,28 @@ __all__ = [
     "KindRequiresOwnTool",
     "LegacyRunFolder",
     "MemoryCheckpointStore",
+    "OwnedElsewhere",
     "ProviderNotApproved",
     "RecordError",
+    "Refused",
+    "Replayed",
     "StagingState",
+    "StartOutcome",
     "StartReport",
+    "Started",
     "UnjudgedStaging",
+    "Unknown",
     "UnknownJob",
     "UnknownKind",
     "Unsupported",
+    "Unverifiable",
     "WorkLaunch",
     "WorkLauncher",
     "WorkSpec",
+    "cancel_job",
+    "job_status",
     "process_identity",
     "staging_state",
+    "start_job",
+    "start_kind_job",
 ]
