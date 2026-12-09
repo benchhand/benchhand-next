@@ -52,9 +52,10 @@ class JobWork(Protocol):
 
     def terminate(self, grace_seconds: float) -> int:
         """Stop the work if it still runs: ask it to stop, and end it by force once `grace_seconds` have passed.
-        Returns its exit status. A POSIX process gives its own, a negative one for the signal that ended it;
-        other work gives 0 for success and 1 for failure (FR-058). Idempotent: once the work is over it only
-        returns the status."""
+        The service passes the grace its launcher got in `WorkLaunch`; a `SupervisedProcess` escalates after that
+        one whatever is passed here. Returns its exit status. A POSIX process gives its own, a negative one for the
+        signal that ended it; other work gives 0 for success and 1 for failure (FR-058). Idempotent: once the work
+        is over it only returns the status. If it raises on work that is over, the job fails without a status."""
         ...
 
 
@@ -71,3 +72,5 @@ class WorkLaunch:
 
 
 WorkLauncher = Callable[[WorkLaunch], JobWork]
+"""Builds and starts a job's work. The service owns the work, and stops it on a later error, only once the launcher
+returns it. A launcher that raises must first undo what it started itself, as `SupervisedProcess` does."""

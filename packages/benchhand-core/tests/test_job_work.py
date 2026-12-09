@@ -169,3 +169,74 @@ def test_jobs_that_share_an_identity_are_judged_separately_after_a_restart(proje
 def test_the_service_names_no_process_type() -> None:
     source = Path(service_module.__file__).read_text()
     assert "SupervisedProcess" not in source
+
+
+class TerminateFails(SyntheticWork):
+    """A work whose `terminate` raises every time, whether or not it is over."""
+
+    def terminate(self, grace_seconds: float) -> int:
+        self.terminated_with.append(grace_seconds)
+        raise RuntimeError("the provider connection is gone")
+
+
+def test_a_terminate_that_raises_on_ended_work_fails_that_job_and_spares_the_others(
+    jobs: JobService, project: Path
+) -> None:
+    broken, healthy = TerminateFails(), SyntheticWork()
+    one = jobs.start(start_of(broken))
+    two = jobs.start(start_of(healthy))
+    broken.finish(0)
+    healthy.finish(0)
+    handles = {handle.job_id: handle for handle in jobs.list_jobs()}
+    failed = handles[one.job_id]
+    assert failed.status is JobStatus.failed
+    assert "terminate raised RuntimeError('the provider connection is gone')" in (failed.error or "")
+    assert handles[two.job_id].status is JobStatus.succeeded
+    assert {row["status"] for row in rows(project).values()} == {"failed", "succeeded"}
+
+
+def test_live_work_whose_terminate_raises_stays_tracked_until_it_ends(jobs: JobService) -> None:
+    work = TerminateFails()
+    handle = jobs.start(start_of(work))
+    with pytest.raises(RuntimeError, match="connection is gone"):
+        jobs.cancel(handle.job_id)
+    assert jobs.status(handle.job_id).status is JobStatus.running  # still tracked for the next reap
+    work.finish(0)
+    assert jobs.status(handle.job_id).status is JobStatus.failed
+
+
+class IdentityFails(SyntheticWork):
+    """A work started by its launcher whose identity can't be read."""
+
+    @property  # type: ignore[override]
+    def identity(self) -> ProcessIdentity:
+        raise OSError("the identity can't be read")
+
+    @identity.setter
+    def identity(self, value: ProcessIdentity) -> None:
+        pass
+
+
+def test_work_whose_identity_read_fails_after_the_launch_is_stopped(jobs: JobService, project: Path) -> None:
+    work = IdentityFails()
+    with pytest.raises(OSError, match="identity"):
+        jobs.start(start_of(work))
+    assert work.terminated_with == [GRACE]
+    [row] = rows(project).values()
+    assert (row["status"], row["error"]) == ("failed", service_module.LAUNCH_FAILED)
+    assert [handle.status for handle in jobs.list_jobs()] == [JobStatus.failed]
+
+
+def test_work_whose_log_fails_to_close_after_the_launch_is_stopped(jobs: JobService, project: Path) -> None:
+    work = SyntheticWork()
+
+    def launch(launch: WorkLaunch) -> JobWork:
+        launch.log.file.write(b"buffered, flushed when the service closes the log")
+        os.close(launch.log.file.fileno())  # the flush on close then fails
+        return work
+
+    with pytest.raises(OSError):
+        jobs.start(JobStart("jobs.start", {}, WorkSpec("provider/request", launch)))
+    assert work.terminated_with == [GRACE]
+    [row] = rows(project).values()
+    assert (row["status"], row["error"]) == ("failed", service_module.LAUNCH_FAILED)

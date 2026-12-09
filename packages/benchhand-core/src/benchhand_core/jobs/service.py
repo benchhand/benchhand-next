@@ -87,6 +87,7 @@ JOB_HANDLE_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobHandle"
 JOB_FILE_PATH_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobFilePath"
 IDEMPOTENCY_KEY_FIELD = "idempotency_key"  # the jobs.start descriptor's key field (contracts/jobs/tools.tsp)
 LAUNCH_FAILED = "jobs.launch_failed: the job's program could not be started"  # FR-050
+ERROR_MAX_CHARS = 500  # the contract's bound on a row's `error`
 LEGACY_RUN_FOLDER_ACTION = (
     "delete .benchhand/runs/ by hand once no server runs for the project; nothing reads it"
 )
@@ -269,6 +270,12 @@ def _ended(entry: JobJournalEntry, code: int | None, *, cancelled: bool) -> JobJ
 
 def _describe_exit(code: int) -> str:
     return f"the job was killed by signal {-code}" if code < 0 else f"the job exited with status {code}"
+
+
+def _status_unread(entry: JobJournalEntry, error: Exception) -> JobJournalEntry:
+    """`entry` failed: its work is over, but `terminate`, which gives the exit status, raised `error`."""
+    described = f"the job ended, but its exit status could not be read: terminate raised {error!r}"
+    return _revised(entry, status=JobStatus.failed, error=described[:ERROR_MAX_CHARS], finished_at=_now())
 
 
 class JobService:
@@ -477,11 +484,13 @@ class JobService:
         return None
 
     def _spawn(self, job: _Job, launcher: WorkLauncher, cwd: Path) -> None:
+        """Launch the job's work. The service owns the work once the launcher returns it, so an error after that,
+        closing the log or reading the identity, stops the work before the job is failed as a launch failure."""
         entry = job.entry
         try:
             self._layout.job_logs.mkdir(parents=True, exist_ok=True)
             with open(entry.log_path, "ab") as log:
-                work = launcher(
+                job.work = launcher(
                     WorkLaunch(
                         job_id=entry.job_id,
                         cwd=cwd,
@@ -490,13 +499,17 @@ class JobService:
                         grace_seconds=self.grace_seconds,
                     )
                 )
+            identity = job.work.identity
         except BaseException:
+            if job.work is not None:
+                with suppress(Exception):  # the launch error is the one raised
+                    job.work.terminate(self.grace_seconds)
+                job.work = None
             self._record(
                 job, _revised(entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now())
             )
             raise
-        job.work = work
-        self._record(job, _revised(entry, status=JobStatus.running, process=work.identity, started_at=_now()))
+        self._record(job, _revised(entry, status=JobStatus.running, process=identity, started_at=_now()))
 
     # -- the journal ---------------------------------------------------------------------------
 
@@ -661,9 +674,19 @@ class JobService:
 
     def _finish(self, job: _Job, *, cancelled: bool) -> JobHandle:
         """Stop the job if it still runs, reap its work and record the final status. The outcome is the job's
-        state from here on, whatever becomes of its journal write (FR-008)."""
+        state from here on, whatever becomes of its journal write (FR-008). A `terminate` that raises on work that
+        still runs raises, and the job stays tracked for the next reap. On work that is over it can't hold the job
+        back: the job is failed with an error that names the terminate failure."""
         assert job.work is not None
-        code = job.work.terminate(self.grace_seconds)
+        exited = job.work.exited()
+        try:
+            code = job.work.terminate(self.grace_seconds)
+        except Exception as error:
+            if not exited:
+                raise
+            job.work = None
+            self._record(job, _status_unread(job.entry, error))
+            return _handle_of(job)
         job.work = None
         self._record(job, _ended(job.entry, code, cancelled=cancelled))
         return _handle_of(job)

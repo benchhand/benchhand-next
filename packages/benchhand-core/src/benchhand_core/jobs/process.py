@@ -112,8 +112,8 @@ class SupervisedProcess:
 
     def terminate(self, grace_seconds: float | None = None) -> int:
         """Ask the supervisor to stop the command: TERM to its group, then KILL. The supervisor kills after the
-        grace period it was started with; `grace_seconds` (default: that one) sets how long this waits for it.
-        Returns the command's exit status (a negative status is the signal that ended it).
+        grace period it was started with, so pass that one; `grace_seconds` (default: that one) only sets how long
+        this waits for it. Returns the command's exit status (a negative status is the signal that ended it).
         Idempotent."""
         grace = self.grace_seconds if grace_seconds is None else grace_seconds
         if self._popen.returncode is None:
