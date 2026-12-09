@@ -11,13 +11,16 @@ a call), parents killed outright, and programs that cannot start.
 from __future__ import annotations
 
 import os
+import select
 import signal
 import subprocess
 import sys
 import textwrap
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
+from typing import IO
 
 import pytest
 from benchhand_core.jobs.process import BoundedLog, SupervisedProcess
@@ -187,6 +190,56 @@ def test_pipes_mode_gives_the_caller_stdin_and_separate_stdout_and_stderr(tmp_pa
     assert process.stderr.read() == b""
     for pipe in (process.stdin, process.stdout, process.stderr):
         pipe.close()
+
+
+CLOSES_STDOUT_THEN_WAITS_FOR_A_LINE = (
+    "import os, sys; os.close(1); line = sys.stdin.readline(); os._exit(0 if line == 'go\\n' else 3)"
+)
+CLOSES_STDIN_THEN_WAITS = "import os, sys, time; os.close(0); print('closed', flush=True); time.sleep(30)"
+PIPE_WAIT_SECONDS = 10.0
+
+
+def readable(pipe: IO[bytes]) -> bool:
+    """Whether `pipe` has data or its end within the wait: a bounded check, so a regression fails instead of hanging."""
+    return bool(select.select([pipe], [], [], PIPE_WAIT_SECONDS)[0])
+
+
+def test_pipes_mode_shows_the_caller_the_end_of_stdout_when_the_command_closes_it_before_it_exits(
+    tmp_path: Path,
+) -> None:
+    """Review r1 of #295: the supervisor and its anchor held copies of the command's pipe ends, so a command that
+    closes stdout and waits on stdin never showed the caller the end, and a caller waiting for it never sent the line."""
+    process = spawn_piped(python(CLOSES_STDOUT_THEN_WAITS_FOR_A_LINE), tmp_path)
+    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+    try:
+        assert readable(process.stdout), "no end of stdout while the command waits on stdin"
+        assert process.stdout.read() == b""
+        assert not process.exited()  # the command is still waiting for its line
+        process.stdin.write(b"go\n")
+        process.stdin.flush()
+        assert wait_until(process.exited, 30)
+        assert process.terminate() == 0
+    finally:
+        process.terminate()
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            pipe.close()
+
+
+def test_pipes_mode_gives_the_caller_a_broken_pipe_when_the_command_closes_stdin(tmp_path: Path) -> None:
+    process = spawn_piped(python(CLOSES_STDIN_THEN_WAITS), tmp_path)
+    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+    try:
+        assert readable(process.stdout)
+        assert process.stdout.readline() == b"closed\n"
+        with pytest.raises(BrokenPipeError):
+            process.stdin.write(b"late\n")
+            process.stdin.flush()
+    finally:
+        process.terminate()
+        for pipe in (process.stdout, process.stderr):
+            pipe.close()
+        with suppress(BrokenPipeError):
+            process.stdin.close()
 
 
 def test_the_default_mode_has_no_pipes(tmp_path: Path) -> None:

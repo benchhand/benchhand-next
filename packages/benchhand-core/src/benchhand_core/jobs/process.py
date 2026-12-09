@@ -25,7 +25,7 @@ from typing import IO
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
-from benchhand_core.jobs.supervisor import NO_LOG, SUPERVISOR_SCRIPT
+from benchhand_core.jobs.supervisor import LOG_PREFIX, PIPES, SUPERVISOR_SCRIPT
 from benchhand_core.jobs.work import BoundedLog, WorkLaunch
 
 DEFAULT_GRACE_SECONDS = 2.0  # TERM to KILL
@@ -67,7 +67,7 @@ class SupervisedProcess:
                     str(os.getpid()),
                     str(grace_seconds),
                     str(write_fd),
-                    str(NO_LOG if output is None else output.max_bytes),
+                    PIPES if output is None else f"{LOG_PREFIX}{output.max_bytes}",
                     *command,
                 ],
                 cwd=cwd,
@@ -96,17 +96,20 @@ class SupervisedProcess:
 
     @property
     def stdin(self) -> IO[bytes] | None:
-        """The command's stdin in pipes mode; None otherwise. Close it to send the end of input."""
+        """The command's stdin in pipes mode; None otherwise. The caller closes it, which sends the end of input.
+        Closing it does not reap the process: use `exited()` or `terminate()` for that."""
         return self._popen.stdin
 
     @property
     def stdout(self) -> IO[bytes] | None:
-        """The command's stdout in pipes mode; None otherwise."""
+        """The command's stdout in pipes mode; None otherwise. The caller drains it as needed (an unread full pipe
+        blocks the command) and closes it. Closing it does not reap the process: use `exited()` or `terminate()`."""
         return self._popen.stdout
 
     @property
     def stderr(self) -> IO[bytes] | None:
-        """The command's stderr in pipes mode; None otherwise."""
+        """The command's stderr in pipes mode; None otherwise. The caller drains it as needed (an unread full pipe
+        blocks the command) and closes it. Closing it does not reap the process: use `exited()` or `terminate()`."""
         return self._popen.stderr
 
     def _close_pipes(self) -> None:
