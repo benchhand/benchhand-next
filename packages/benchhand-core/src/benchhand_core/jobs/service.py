@@ -44,7 +44,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-from benchhand_contracts import ContractRefusal, ContractViolation, violations
+from benchhand_contracts import ContractRefusal, ContractViolation, Finding, violations
 from benchhand_contracts.models.jobs.job_schema import (
     JobHandle,
     JobJournalEntry,
@@ -182,7 +182,8 @@ class StartReport:
     unfinished rows whose owner can't be checked from here, such as another host's, left as written.
     `unjudged_staging`: the staging folders the start kept without judging them, or whose removal failed, each
     with its reason and the operator's action (FR-035). `legacy_run_folder`: a leftover `.benchhand/runs/`, named
-    once, never read or deleted."""
+    once, never read or deleted. `findings`: spec 003's findings from opening the state database, such as
+    `state.reset` and `jobs.journal_reset`, as of the start; a later reconnect's come from `take_findings`."""
 
     journal_off_reason: JournalOffReason | None
     pruned: tuple[str, ...] = ()
@@ -190,6 +191,7 @@ class StartReport:
     unverifiable: tuple[str, ...] = ()
     unjudged_staging: tuple[UnjudgedStaging, ...] = ()
     legacy_run_folder: LegacyRunFolder | None = None
+    findings: tuple[Finding, ...] = ()
 
     @property
     def journal_available(self) -> bool:
@@ -402,7 +404,14 @@ class JobService:
             unverifiable=unverifiable,
             unjudged_staging=unjudged_staging,
             legacy_run_folder=LegacyRunFolder(runs) if runs.exists() else None,
+            findings=self._journal.take_findings(),
         )
+
+    def take_findings(self) -> tuple[Finding, ...]:
+        """The findings recorded since the last take, which the take clears: a reconnect after a busy start that
+        resets the state file reports `jobs.journal_reset` here, not in `start_report`, which holds the start's."""
+        with self._lock:
+            return self._journal.take_findings()
 
     def _judge_unfinished(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Judge every unfinished row at the start (FR-011, research R6). Returns the ids written `interrupted` and
