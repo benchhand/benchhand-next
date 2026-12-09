@@ -55,23 +55,23 @@ from benchhand_core.jobs import (
     WorkSpec,
     cancel_job,
     job_status,
-    start_job,
-    start_kind_job,
 )
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, RowRefused, RowRule, StartUndetermined
 from job_support import (
+    EMPTY_RESULT,
     FAMILY,
     STARTUP_SECONDS,
     journal_row,
     python,
     rows,
     service_child,
-    unkeyed,
     wait_until,
 )
 from pydantic import JsonValue
+
+from api.chain_jobs import NO_ARGUMENTS, start_job, start_kind_job
 
 DATA_MODEL = Path(__file__).resolve().parents[4] / "specs" / "004-jobs" / "data-model.md"
 SLEEP = python("import time; time.sleep(600)")
@@ -96,12 +96,12 @@ Pids = Any  # tests/conftest.py's Pids fixture, which tests/api can't import by 
 
 def keyed(argv: Sequence[str] = SLEEP, **changes: JsonValue) -> JobStart:
     """A jobs.start call of CALL, with the fields `changes` names replaced."""
-    return JobStart("jobs.start", CALL | changes, JobSpec("kernel/build", list(argv)))
+    return JobStart("jobs.start", CALL | changes, JobSpec("kernel/build", list(argv)), finaliser=EMPTY_RESULT)
 
 
 def command(argv: Sequence[str]) -> JobStart:
     """An unkeyed jobs.start of the command `argv`."""
-    return unkeyed(JobSpec("kernel/build", list(argv)))
+    return JobStart("jobs.start", NO_ARGUMENTS, JobSpec("kernel/build", list(argv)), finaliser=EMPTY_RESULT)
 
 
 def waits_for(go: Path) -> list[str]:
@@ -453,7 +453,13 @@ def test_errors_outside_the_finding_table_raise_and_are_no_launch_failure(
         start_job(service, command([]))
     work = StopFails()
     started = start_job(
-        service, JobStart("jobs.start", {}, WorkSpec("provider/request", lambda launch: work))
+        service,
+        JobStart(
+            "jobs.start",
+            NO_ARGUMENTS,
+            WorkSpec("provider/request", lambda launch: work),
+            finaliser=EMPTY_RESULT,
+        ),
     )
     assert isinstance(started, Started)
     try:
@@ -629,7 +635,7 @@ def start_undetermined(case: Case) -> list[Outcome]:
 
 def launch_failed(case: Case) -> list[Outcome]:
     missing = str(case.tmp_path / "no-such-program")
-    return [start_job(case.service(), unkeyed(JobSpec("kernel/build", [missing])))]
+    return [start_job(case.service(), command([missing]))]
 
 
 def owned_elsewhere(case: Case) -> list[Outcome]:

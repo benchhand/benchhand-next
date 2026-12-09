@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import re
 from collections.abc import Callable, Iterator
@@ -32,14 +33,18 @@ from benchhand_core.jobs import (
     Started,
     cancel_job,
     job_result,
-    start_job,
 )
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.finalise import FinishedJob, KeepOutput
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.middleware.digest import canonical_json
-from job_support import STARTUP_SECONDS, journal_row, python, rows, wait_until
+from job_support import EMPTY_RESULT, STARTUP_SECONDS, journal_row, python, rows, wait_until
 from pydantic import JsonValue
+
+from api.chain_jobs import (
+    NO_ARGUMENTS,
+    Counted,
+    start_job,
+)
 
 Pids = Any  # tests/conftest.py's Pids fixture, which tests/api can't import by name
 DATA_MODEL = Path(__file__).resolve().parents[4] / "specs" / "004-jobs" / "data-model.md"
@@ -60,18 +65,6 @@ SEAL_RECOVERY = ReRunCall(tool="version.seal", arguments={"version": "LMP-0003"}
 MARKER = "content-of-the-linked-file"
 
 
-class RecordingFinaliser:
-    """Spec 004's stub finaliser, KeepOutput, that remembers the bytes it returned."""
-
-    def __init__(self) -> None:
-        self.returned: list[bytes] = []
-
-    def finalise(self, finished: FinishedJob) -> bytes:
-        result = KeepOutput().finalise(finished)
-        self.returned.append(result)
-        return result
-
-
 @pytest.fixture
 def services() -> Iterator[ExitStack]:
     with ExitStack() as stack:
@@ -84,23 +77,23 @@ def open_service(project: Path, services: ExitStack) -> JobService:
 
 def start_of(
     argv: list[str],
-    finaliser: RecordingFinaliser | None = None,
     *,
     arguments: dict[str, JsonValue] | None = None,
     recovery: ReRunCall | None = None,
 ) -> JobStart:
-    """A jobs.start of the command `argv`, with `arguments` (none by default) and the job's finaliser."""
+    """A jobs.start of the command `argv`, with `arguments` (an unkeyed call by default). `start_job` here gives the
+    job the chain's finaliser."""
     return JobStart(
         "jobs.start",
-        arguments or {},
+        NO_ARGUMENTS if arguments is None else arguments,
         JobSpec("kernel/build", argv),
         recovery,
-        finaliser or RecordingFinaliser(),
+        finaliser=EMPTY_RESULT,
     )
 
 
-def run_to_end(service: JobService, start: JobStart) -> str:
-    started = start_job(service, start)
+def run_to_end(service: JobService, start: JobStart, counted: Counted | None = None) -> str:
+    started = start_job(service, start, wrap=counted)
     assert isinstance(started, Started), started
     job_id = started.handle.job_id
     assert wait_until(
@@ -153,17 +146,17 @@ def test_a_fresh_service_serves_each_finished_jobs_kept_result_unchanged_on_ever
 ) -> None:
     """FR-049, FR-059, spec 011 A5: a succeeded, a failed (no worker output) and a cancelled job each have a kept
     result, and so does a job whose output holds floats past 2^53, which RFC 8785 writes in integer form. After the
-    service that ran them is closed, a fresh one returns the bytes the finaliser returned beside the job's handle,
-    which names the kept file, and two further lookups return the same bytes."""
-    finaliser = RecordingFinaliser()
+    service that ran them is closed, a fresh one returns the bytes the chain's finaliser returned beside the job's
+    handle, which names the kept file, and two further lookups return the same bytes."""
+    counted = Counted()
     with JobService(project, grace_seconds=0.5) as first:
-        succeeded = run_to_end(first, start_of(python(WRITES_OUTPUT), finaliser))
+        succeeded = run_to_end(first, start_of(python(WRITES_OUTPUT)), counted)
         in_session = job_result(first, succeeded)
         assert isinstance(in_session, Delivered), in_session
         assert in_session.payload.job.result_path == str(kept(project, succeeded))
-        failed = run_to_end(first, start_of(FAILS, finaliser))
-        large = run_to_end(first, start_of(python(WRITES_FLOATS_PAST_2_53), finaliser))
-        started = start_job(first, start_of(SLEEP, finaliser))
+        failed = run_to_end(first, start_of(FAILS), counted)
+        large = run_to_end(first, start_of(python(WRITES_FLOATS_PAST_2_53)), counted)
+        started = start_job(first, start_of(SLEEP), wrap=counted)
         assert isinstance(started, Started)
         cancel_job(first, started.handle.job_id)
         cancelled = started.handle.job_id
@@ -173,12 +166,10 @@ def test_a_fresh_service_serves_each_finished_jobs_kept_result_unchanged_on_ever
         large: JobStatus.succeeded,
         cancelled: JobStatus.cancelled,
     }
-    returned = dict(zip(jobs, finaliser.returned, strict=True))
-    assert returned[failed] == canonical_json({"status": "failed", "output": None})
-    assert (
-        returned[large]
-        == b'{"output":{"big":9007199254740992,"bigger":-1152921504606847000},"status":"succeeded"}'
-    )
+    returned = counted.returned
+    assert set(returned) == set(jobs)
+    assert json.loads(returned[failed])["findings"][0]["code"] == "chain.job.output_invalid"
+    assert b'"big":9007199254740992,"bigger":-1152921504606847000' in returned[large]
     with JobService(project, grace_seconds=0.5) as fresh:
         for job_id, status in jobs.items():
             lookups = [job_result(fresh, job_id) for _ in range(3)]
@@ -197,7 +188,7 @@ def test_a_kept_result_whose_bytes_changed_is_served_as_it_now_reads(
     service = open_service(project, services)
     job_id = run_to_end(service, start_of(python(WRITES_OUTPUT)))
     digest = rows(project)[job_id]["resultSha256"]
-    edited = canonical_json({"status": "succeeded", "output": {"answer": 43}})
+    edited = canonical_json({"edited": True})
     kept(project, job_id).write_bytes(edited)
     assert delivered(job_result(service, job_id)) == edited
     assert rows(project)[job_id]["resultSha256"] == digest
@@ -393,11 +384,11 @@ def test_a_failed_jobs_kept_result_outlives_a_fresh_run_of_its_key_that_fails_to
     """FR-024, FR-050: the key of a failed job starts a fresh run. That run's launch fails, and the old job still
     serves its kept result with its original sha256."""
     service = open_service(project, services)
-    finaliser = RecordingFinaliser()
-    old = run_to_end(service, start_of(FAILS, finaliser, arguments=dict(CALL)))
+    counted = Counted()
+    old = run_to_end(service, start_of(FAILS, arguments=dict(CALL)), counted)
     relaunch = start_job(service, start_of([str(tmp_path / "no-such-program")], arguments=dict(CALL)))
     assert isinstance(relaunch, Refused) and relaunch.code == "jobs.launch_failed"
     assert relaunch.finding.subject == "jobs.start"
-    (returned,) = finaliser.returned
+    returned = counted.returned[old]
     assert delivered(job_result(service, old)) == returned
     assert rows(project)[old]["resultSha256"] == hashlib.sha256(returned).hexdigest()

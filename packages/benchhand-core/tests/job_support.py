@@ -22,8 +22,19 @@ from typing import Any
 
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_core.jobs import JobSpec, JobStart
+from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
 
+
+class EmptyResult:
+    """A finaliser for tests of the service itself, which don't run a chain and don't read a result: every job's
+    result is `{}`. The tests that read a result start their jobs through the chain (tests/api)."""
+
+    def finalise(self, finished: FinishedJob) -> bytes:
+        return b"{}"
+
+
+EMPTY_RESULT = EmptyResult()
 CONTRACT = files("benchhand_contracts") / "schemas" / "jobs" / "job.schema.json"
 
 # A job gets this long to start on a loaded host. A test that waits longer gives up.
@@ -86,9 +97,12 @@ LEAVER = textwrap.dedent("""
 SERVICE_CHILD = textwrap.dedent("""
     import json, sys, time
     from benchhand_core.jobs import JobService, JobSpec, JobStart
+    class Empty:
+        def finalise(self, finished):
+            return b"{}"
     service = JobService(sys.argv[1])
     for tool, arguments, kind, argv in json.loads(sys.argv[2]):
-        handle = service.start(JobStart(tool, arguments, JobSpec(kind, argv)))
+        handle = service.start(JobStart(tool, arguments, JobSpec(kind, argv), finaliser=Empty()))
         print(handle.job_id, flush=True)
     time.sleep(600)
 """)
@@ -112,7 +126,7 @@ def wait_until(predicate: Callable[[], Any], timeout: float = 10.0) -> bool:
 
 def unkeyed(spec: JobSpec, tool: str = "jobs.start") -> JobStart:
     """A start of `spec` by a call of `tool` with no arguments and no idempotency key."""
-    return JobStart(tool=tool, arguments={}, spec=spec)
+    return JobStart(tool=tool, arguments={}, spec=spec, finaliser=EMPTY_RESULT)
 
 
 def rows(project: Path) -> dict[str, dict[str, Any]]:

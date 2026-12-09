@@ -40,7 +40,18 @@ from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.digest import arguments_digest, canonical_sha256
 from conftest import Pids
-from job_support import FAMILY, LEAVER, LINGERER, python, read_only_write, rows, running, unkeyed, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    FAMILY,
+    LEAVER,
+    LINGERER,
+    python,
+    read_only_write,
+    rows,
+    running,
+    unkeyed,
+    wait_until,
+)
 
 STARTUP_SECONDS = 120.0
 
@@ -652,7 +663,13 @@ def test_the_start_row_is_committed_whole_by_the_time_start_returns(
     marker = project / "pids"
     arguments = {"kind": "kernel/build", "arguments": {"version": "LMP-0003"}, "idempotency_key": "build:1"}
     recovery = ReRunCall(tool="version.seal", arguments={"version": "LMP-0003"})
-    start = JobStart("jobs.start", arguments, JobSpec("kernel/build", python(FAMILY, str(marker))), recovery)
+    start = JobStart(
+        "jobs.start",
+        arguments,
+        JobSpec("kernel/build", python(FAMILY, str(marker))),
+        recovery,
+        finaliser=EMPTY_RESULT,
+    )
     handle = service.start(start)
     row = rows(project)[handle.job_id]
     pids.family(marker)
@@ -754,8 +771,12 @@ def test_the_inputs_digest_is_the_arguments_digest_without_the_key(
     """Lead decision 004-Q5: the value spec 011 puts in the audit's arguments_sha256 (middleware.digest)."""
     keyed = {"idempotency_key": "sweep-2026-01", "version": "LMP-0003", "nested": {"idempotency_key": "kept"}}
     other_key = {**keyed, "idempotency_key": "sweep-2026-02"}
-    first = service.start(JobStart("jobs.start", keyed, JobSpec("kernel/build", python("pass"))))
-    second = service.start(JobStart("jobs.start", other_key, JobSpec("kernel/build", python("pass"))))
+    first = service.start(
+        JobStart("jobs.start", keyed, JobSpec("kernel/build", python("pass")), finaliser=EMPTY_RESULT)
+    )
+    second = service.start(
+        JobStart("jobs.start", other_key, JobSpec("kernel/build", python("pass")), finaliser=EMPTY_RESULT)
+    )
     journaled = rows(project)
     expected = canonical_sha256({"version": "LMP-0003", "nested": {"idempotency_key": "kept"}})
     assert journaled[first.job_id]["inputsDigest"] == expected == arguments_digest(keyed, "idempotency_key")

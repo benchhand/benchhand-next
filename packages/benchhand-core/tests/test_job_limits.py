@@ -40,7 +40,7 @@ from benchhand_core.jobs import (
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
-from job_support import STARTUP_SECONDS, python, rows, unkeyed, wait_until
+from job_support import EMPTY_RESULT, STARTUP_SECONDS, python, rows, unkeyed, wait_until
 
 SLEEP = python("import time; time.sleep(600)")
 WRITER_WAIT_MS = 300
@@ -54,7 +54,7 @@ def sleeper() -> JobStart:
 
 def keyed(argv: Sequence[str]) -> JobStart:
     arguments = {"kind": "kernel/build", "arguments": {"version": "LMP-0003"}, "idempotency_key": KEY}
-    return JobStart("jobs.start", arguments, JobSpec("kernel/build", list(argv)))
+    return JobStart("jobs.start", arguments, JobSpec("kernel/build", list(argv)), finaliser=EMPTY_RESULT)
 
 
 @pytest.fixture
