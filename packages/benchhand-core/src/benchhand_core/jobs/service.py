@@ -1002,7 +1002,6 @@ class JobService:
         if job is not None:
             return job, job.entry
         entry, state = self._judged(self._row(job_id))
-        self._prune_after_final()  # the judging may have written the row `interrupted`
         if state is OwnerState.unverifiable:
             raise JobUnverifiable(f"job {job_id} cannot be checked from this host")
         return None, entry
@@ -1215,7 +1214,6 @@ class JobService:
         answers `interrupted` and is never signalled (research R6, FR-015). A row of another host, finished or not,
         is unverifiable (FR-016)."""
         entry, state = self._judged(entry)
-        self._prune_after_final()  # the judging may have written the row `interrupted`
         if state is OwnerState.unverifiable:
             raise JobUnverifiable(f"job {entry.job_id} cannot be checked from this host")
         if entry.status in TERMINAL:

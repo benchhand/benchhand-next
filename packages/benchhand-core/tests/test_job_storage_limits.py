@@ -258,6 +258,9 @@ def test_a_status_ask_that_writes_a_row_interrupted_prunes_to_the_row_cap(
         run_to_end(service, WRITES_OUTPUT)
         journal_row(project, pids)  # another service's job, its owner ended after this service started
         assert service.status("stale0000001").status is JobStatus.interrupted
+        # The status answer is built from the judged row, so the prune it made due runs at the next operation
+        # (#308 r3), never under the answer it would remove.
+        service.list_jobs()
         assert set(rows(project)) == {"stale0000001"}
 
 
