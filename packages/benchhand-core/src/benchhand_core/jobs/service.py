@@ -32,6 +32,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import os
 import socket
 import stat
@@ -392,7 +393,9 @@ def _kept_object(content: bytes) -> dict[str, Any]:
     """The kept result's JSON object, as the JobResult payload holds it, decoded so that it canonicalises to the
     kept bytes again. `NaN` and the infinities aren't JSON, so a file holding one isn't read."""
     try:
-        kept = json.loads(content, parse_constant=_no_constant, parse_int=_kept_integer)
+        kept = json.loads(
+            content, parse_constant=_no_constant, parse_int=_kept_integer, parse_float=_finite_float
+        )
     except ValueError:  # not UTF-8, not JSON, or a constant JSON has no form for
         raise _Unreadable("isn't JSON") from None
     if not isinstance(kept, dict):
@@ -405,7 +408,16 @@ def _kept_integer(token: str) -> int | float:
     ±(2^53 − 1), so a token past that was a binary64 float written in integer form (tests/middleware/test_digest.py),
     and it stays one."""
     value = int(token)
-    return value if abs(value) <= I_JSON_INTEGER_LIMIT else float(token)
+    return value if abs(value) <= I_JSON_INTEGER_LIMIT else _finite_float(token)
+
+
+def _finite_float(token: str) -> float:
+    """A number token as a binary64 float. One past its range, which would read as an infinity, isn't JSON that
+    RFC 8785 can write, so the file isn't read (ValueError, as _kept_object reads it)."""
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("a number past binary64's range")
+    return value
 
 
 def _no_constant(constant: str) -> NoReturn:

@@ -272,8 +272,21 @@ def holds(constant: str) -> Callable[[Path], None]:
         holds("NaN"),
         holds("Infinity"),
         holds("-Infinity"),
+        holds("1" + "0" * 309),
+        holds("1e400"),
     ],
-    ids=["gone", "link", "directory", "fifo", "not-json", "nan", "infinity", "minus-infinity"],
+    ids=[
+        "gone",
+        "link",
+        "directory",
+        "fifo",
+        "not-json",
+        "nan",
+        "infinity",
+        "minus-infinity",
+        "integer-past-binary64",
+        "float-past-binary64",
+    ],
 )
 def test_a_kept_result_that_is_gone_or_not_a_regular_file_is_missing_and_its_content_not_served(
     project: Path, services: ExitStack, replace: Callable[[Path], None]
