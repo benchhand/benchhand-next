@@ -156,18 +156,21 @@ class SupervisedProcess:
 @dataclass(frozen=True)
 class CommandLauncher:
     """The `WorkLauncher` of a `JobSpec`: starts `argv` under a supervisor. `env` is added to the service's
-    environment, and the job finds its id in BENCHHAND_JOB_ID and its result file in BENCHHAND_JOB_RESULT."""
+    environment, and the job finds its id in BENCHHAND_JOB_ID and its result file in BENCHHAND_JOB_RESULT.
+    `env_allowlist`, when set, names the only variables the command gets, from the service's environment or `env`,
+    as a registered kind's command does (FR-054)."""
 
     argv: Sequence[str]
     env: Mapping[str, str]
+    env_allowlist: frozenset[str] | None = None
 
     def __call__(self, launch: WorkLaunch) -> SupervisedProcess:
         env = {
-            **os.environ,
-            **self.env,
-            "BENCHHAND_JOB_ID": launch.job_id,
-            "BENCHHAND_JOB_RESULT": str(launch.output),
+            name: value
+            for name, value in {**os.environ, **self.env}.items()
+            if self.env_allowlist is None or name in self.env_allowlist
         }
+        env |= {"BENCHHAND_JOB_ID": launch.job_id, "BENCHHAND_JOB_RESULT": str(launch.output)}
         return SupervisedProcess(
             self.argv,
             cwd=launch.cwd,

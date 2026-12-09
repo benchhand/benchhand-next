@@ -135,12 +135,15 @@ class JobSpec:
 @dataclass(frozen=True)
 class WorkSpec:
     """Work that is not a command: `launcher` builds the job's `JobWork` once the row is committed (FR-050). It
-    has the other fields of a `JobSpec`, and the launcher gets the cwd, result file and log through `WorkLaunch`."""
+    has the other fields of a `JobSpec`, and the launcher gets the cwd, result file and log through `WorkLaunch`.
+    `provider_id` is the provider its work sends requests to, None for none. A kind's registration approves it
+    before anything is journaled, since the work it names exists only after (FR-054, kinds.py)."""
 
     kind: str
     launcher: WorkLauncher
     cwd: Path | None = None
     result_path: Path | None = None
+    provider_id: str | None = None
 
 
 @dataclass(frozen=True)
