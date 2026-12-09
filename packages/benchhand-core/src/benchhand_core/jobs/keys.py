@@ -91,9 +91,10 @@ class JournalUnavailableRefusal(JobError):
     """A refusal: a keyed start while the job journal is unavailable, so nothing can hold the key's claim (FR-025,
     security review S6). Nothing is started.
 
-    `next_actions` holds, in order: the same start with the same key, once the journal at `database` is restored;
-    `jobs.status` of `held_job_id`, a job of this session started with the key, when there is one; and, as a
-    separate choice, the start without the key, which can run the work twice."""
+    `next_actions` holds, in order: the same start with the same key, once the cause the journal at `database`
+    reports is fixed and a new session is open, since this session's journal stays off; `jobs.status` of
+    `held_job_id`, a running job of this session started with the key, when there is one; and, as a separate
+    choice, the start without the key, which can run the work twice."""
 
     code = "jobs.journal_unavailable"
 
@@ -115,14 +116,14 @@ class JournalUnavailableRefusal(JobError):
         keyed = EnvelopeNextAction(
             tool=tool,
             arguments=copy.deepcopy(dict(arguments)),
-            reason=f"restore the job journal at {database}, which is off ({reason}), then make this start again "
-            f"with the same idempotency key {key}",
+            reason=f"fix the cause the job journal at {database} reports ({reason}), open a new session, then make "
+            f"this start again with the same idempotency key {key}",
             needs_user=True,
         )
         status = EnvelopeNextAction(
             tool=JOBS_STATUS_TOOL,
             arguments={"job_id": held_job_id},
-            reason=f"see job {held_job_id}, which this session started with the idempotency key {key}",
+            reason=f"see job {held_job_id}, which this session started with the idempotency key {key} and still runs",
             needs_user=False,
         )
         keyless = EnvelopeNextAction(

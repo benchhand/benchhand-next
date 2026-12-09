@@ -99,7 +99,7 @@ A step that fails spoils the transaction: every later step raises the same error
 
 ### The key table (`bhn-55v`)
 
-`key_outcome` in `jobs/keys.py` looks research R5's table up for the row that holds the key's claim (`KEY_TABLE`). Inside the start transaction the service first judges a claim holder that has no finish, as it judges any row of another service (research R6). A holder whose owner is `orphaned` or `gone` is written `interrupted` in that transaction. A holder with a live owner, or of another host, stays as written and replays.
+`key_outcome` in `jobs/keys.py` looks research R5's table up for the row that holds the key's claim (`KEY_TABLE`). A claim holder of another tool or digest is refused with `jobs.key_conflict` before anything is written. Before the start transaction, the service judges a claim holder of the same request that has no finish, as it judges any row of another service (research R6). The owner probe runs outside the transaction, so it never holds the writer (FR-055). Inside the transaction the service reads the holder again. When the holder's owner was `gone` and the row still has the same job, status and process, the service writes it `interrupted` in that transaction. A holder that changed takes the table as it now reads, and the next start judges it again. A holder whose owner is live, `orphaned` or of another host stays as written and replays.
 
 | Row that holds the claim | Same tool and same inputs digest | Any other tool or digest |
 | --- | --- | --- |
@@ -112,8 +112,8 @@ A lookup goes through the claim column, so an old row that gave up its claim, wh
 
 - `KeyConflict`, code `jobs.key_conflict`, names the key and the job that holds its claim. Its `next_actions` holds one `EnvelopeNextAction`: `jobs.status` of that job. Nothing is journaled or spawned.
 - `JournalUnavailableRefusal`, code `jobs.journal_unavailable`, refuses a keyed start while the journal is off (FR-025, security review S6). Its message names the state database path and the off reason. Its `next_actions` are, in order:
-  1. the same start with the same key, whose reason says to restore the journal at the state database path and names the off reason;
-  2. only when this session holds a job started with the key, `jobs.status` of the latest such job;
+  1. the same start with the same key, whose reason names the off reason and the state database path, and says to fix that cause, open a new session, then retry with the same key (this session's journal stays off);
+  2. only when this session holds a running job started with the key, `jobs.status` of the latest such job;
   3. the start without the key, as a separate choice whose reason says it can run the work twice.
 
   The first and last have `needs_user` true. An unkeyed start still runs from memory (assumption A-5).
@@ -311,7 +311,7 @@ Each code is stable and has the finding contract's code pattern. Result is the e
 | `jobs.provider_not_approved` | a kind's factory returns work whose provider id is outside its registration | `refused`, nothing journaled or run | `bhn-hnix` |
 | `jobs.kind_requires_own_tool` | `jobs.start` names a kind of `OwnToolJobKind` in [`job.tsp`](../../contracts/jobs/job.tsp) | `refused`; next action: the kind's own tool | `bhn-hnix` |
 | `jobs.key_conflict` | the key's claim is held by another tool or digest | `refused`; the reason names the key; next action: `jobs.status` of the claiming job | `bhn-55v` |
-| `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start once the journal is back, or `jobs.status` of earlier work | `bhn-55v` |
+| `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start in a new session once the cause is fixed, or `jobs.status` of this session's running job of the key | `bhn-55v` |
 | `jobs.journal_busy` | a start waited on the writer past `writer_wait_ms`, or its transaction hadn't committed within `writer_hold_ms` and its rollback is confirmed | `error`, nothing spawned | `bhn-bfou` |
 | `jobs.start_undetermined` | the commit raised for a reason other than the interrupted commit above, the reread after it failed, the rollback of an interrupted commit isn't confirmed, or the job's fence can't be taken after a confirmed commit | `error`, nothing spawned; next action: the same call with the same key | `bhn-10c0` |
 | `jobs.launch_failed` | the worker failed to launch after a confirmed commit | `error`; the row is `failed` with this code, written in its own transaction | `bhn-10c0` |

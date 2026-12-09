@@ -81,6 +81,7 @@ from benchhand_core.jobs.journal import (
     StartUndetermined,
     UnverifiableEntry,
     confirms_start,
+    same_request,
 )
 from benchhand_core.jobs.keys import (
     IDEMPOTENCY_KEY_FIELD,
@@ -288,6 +289,12 @@ def _handle(
 
 def _handle_of(job: _Job) -> JobHandle:
     return _handle(job.entry, job.progress, job.output)
+
+
+def _unchanged(holder: JobJournalEntry, judged: JobJournalEntry) -> bool:
+    """Whether the claim holder read inside the start transaction is still the row judged before it: the same job,
+    status and process."""
+    return (holder.job_id, holder.status, holder.process) == (judged.job_id, judged.status, judged.process)
 
 
 def _revised(entry: JobJournalEntry, **changes: Any) -> JobJournalEntry:
@@ -577,8 +584,9 @@ class JobService:
         the start as unconfirmed and raises StartUndetermined."""
         entry = job.entry
         try:
+            gone = self._gone_holder(entry)
             with self._journal.start() as transaction:
-                replayed = self._claim(transaction, entry)
+                replayed = self._claim(transaction, entry, gone)
             if replayed is None:
                 self._journal.confirm_queued(entry.job_id, self._owner)
         except JournalUnavailable as off:
@@ -603,8 +611,12 @@ class JobService:
         self, start: JobStart, key: str, reason: JournalOffReason
     ) -> JournalUnavailableRefusal:
         """The refusal of a keyed start while the journal is off (FR-025), with the status of this session's latest
-        job started with the key, when it holds one."""
-        held = [job_id for job_id, job in self._jobs.items() if job.entry.idempotency_key == key]
+        running job started with the key, when it holds one."""
+        held = [
+            job_id
+            for job_id, job in self._jobs.items()
+            if job.entry.idempotency_key == key and job.entry.status is JobStatus.running
+        ]
         return JournalUnavailableRefusal(
             start.tool,
             start.arguments,
@@ -613,37 +625,45 @@ class JobService:
             held_job_id=held[-1] if held else None,
         )
 
-    def _claim(self, transaction: StartTransaction, entry: JobJournalEntry) -> JobHandle | None:
+    def _gone_holder(self, entry: JobJournalEntry) -> JobJournalEntry | None:
+        """The row that holds `entry`'s key claim when it has no finish, is of the same request, and its owner is
+        `gone` (research R5, R6). It is read and judged before the start transaction, so a slow owner probe never
+        holds the writer (FR-055). Any other owner state, `orphaned` and `unverifiable` included, is no death."""
+        key = entry.idempotency_key
+        holder = None if key is None else self._journal.claim_holder(key)
+        if (
+            not isinstance(holder, JobJournalEntry)
+            or holder.status in TERMINAL
+            or not same_request(holder, entry)
+        ):
+            return None
+        return holder if judge_owner(holder) is OwnerState.gone else None
+
+    def _claim(
+        self, transaction: StartTransaction, entry: JobJournalEntry, gone: JobJournalEntry | None
+    ) -> JobHandle | None:
         """Inside the start transaction: follow research R5's table for the row that holds the key's claim
-        (keys.py; data-model.md, State of one keyed start). Insert `entry` with the claim, moving it off an old row of
-        the same request that ended without success, or return the handle of the row of the same request that holds
-        it while queued, running or succeeded, inserting nothing. A claim of another request raises KeyConflict."""
+        (keys.py; data-model.md, State of one keyed start). A claim of another request raises KeyConflict before
+        anything is written. A holder judged `gone` before the transaction, and still unchanged, is written
+        `interrupted`. Insert `entry` with the claim, moving it off an old row of the same request that ended
+        without success, or return the handle of the row of the same request that holds it while queued, running
+        or succeeded, inserting nothing."""
         key = entry.idempotency_key
         holder = None if key is None else transaction.claim_holder(key)
         if isinstance(holder, UnverifiableEntry):
             raise RecordError(
                 f"the journal row that holds the key's claim fails the rule {holder.rule.value}"
             )
-        if holder is not None:
-            holder = self._judged_holder(transaction, holder)
-        outcome = key_outcome(holder, entry)
-        if holder is None or outcome is KeyOutcome.fresh_run:
+        if holder is not None and key_outcome(holder, entry) is KeyOutcome.conflict:
+            raise KeyConflict(holder)
+        if holder is not None and gone is not None and _unchanged(holder, gone):
+            holder = interrupted(holder, _now())
+            transaction.write(holder)
+        if holder is None or key_outcome(holder, entry) is KeyOutcome.fresh_run:
             transaction.insert_queued(entry, move_claim_from=None if holder is None else holder.job_id)
             return None
-        if outcome is KeyOutcome.conflict:
-            raise KeyConflict(holder)
         job = self._jobs.get(holder.job_id)
         return _handle_of(job) if job is not None else _handle(holder)
-
-    def _judged_holder(self, transaction: StartTransaction, holder: JobJournalEntry) -> JobJournalEntry:
-        """The claim holder, judged first when it has no finish (research R5, R6): one whose owner is orphaned or
-        gone is written `interrupted` inside the start transaction, so its key starts a fresh run. A live owner's
-        row, or another host's, stays as written and replays."""
-        if holder.status in TERMINAL or judge_owner(holder) not in INTERRUPTS:
-            return holder
-        judged = interrupted(holder, _now())
-        transaction.write(judged)
-        return judged
 
     def _spawn(self, job: _Job, launcher: WorkLauncher, cwd: Path) -> None:
         """Launch the job's work. The service owns the work once the launcher returns it, so an error after that,

@@ -417,6 +417,14 @@ def _row(connection: sqlite3.Connection, job_id: str) -> tuple[Any, ...] | None:
     ).fetchone()
 
 
+def _claim_row(connection: sqlite3.Connection, key: str) -> tuple[Any, ...] | None:
+    return connection.execute(
+        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
+        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE claim_key = ?",
+        (key,),
+    ).fetchone()
+
+
 def _changeable(connection: sqlite3.Connection, job_id: str) -> tuple[str | None, JobJournalEntry]:
     """The claim and the entry of `job_id`'s row, for a write that changes it; a row that fails a read rule
     stays as written."""
@@ -566,11 +574,7 @@ class StartTransaction:
     def claim_holder(self, key: str) -> JobJournalEntry | UnverifiableEntry | None:
         """The row that holds `key`'s claim, or None when no row does."""
         with self._step():
-            row = self._connection.execute(
-                "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-                " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE claim_key = ?",
-                (key,),
-            ).fetchone()
+            row = _claim_row(self._connection, key)
         return None if row is None else _verified(row)
 
     def write(self, entry: JobJournalEntry) -> None:
@@ -710,6 +714,14 @@ class JobJournal:
         if latest is not None:
             return latest.checked.model_copy(deep=True)
         row = self._run(partial(_row, job_id=job_id))
+        return None if row is None else _verified(row)
+
+    def claim_holder(self, key: str) -> JobJournalEntry | UnverifiableEntry | None:
+        """The committed row that holds `key`'s claim, read outside any transaction, or None when no row does. A
+        keyed start judges this row's owner here, so a slow probe never holds the writer (FR-055); the start
+        transaction reads the holder again before it acts."""
+        self._flush()
+        row = self._run(partial(_claim_row, key=key))
         return None if row is None else _verified(row)
 
     def unfinished(self) -> tuple[JobJournalEntry | UnverifiableEntry, ...]:

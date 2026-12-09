@@ -14,19 +14,27 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
-from collections.abc import Iterator
-from contextlib import ExitStack, closing, suppress
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, closing, contextmanager, suppress
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts.models.jobs.job_schema import JobHandle, JobSettings, JobStatus
-from benchhand_core.jobs import JobService, JobSpec, JobStart, JournalUnavailableRefusal, KeyConflict
+from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntry, JobSettings, JobStatus
+from benchhand_core.jobs import (
+    JobService,
+    JobSpec,
+    JobStart,
+    JournalUnavailableRefusal,
+    KeyConflict,
+    recovery,
+)
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOffReason
+from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOffReason, StartTransaction
 from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.jobs.recovery import OwnerState
 from conftest import Pids
 from job_support import STARTUP_SECONDS, python, rows, service_child, wait_until
 from pydantic import JsonValue
@@ -194,10 +202,23 @@ def test_an_interrupted_jobs_rerun_call_with_its_key_starts_a_fresh_run_under_th
 
 
 def test_a_keyed_start_judges_the_claim_holder_whose_service_died_after_this_one_opened(
-    project: Path, services: ExitStack, pids: Pids, spawned: list[SupervisedProcess]
+    project: Path,
+    services: ExitStack,
+    pids: Pids,
+    spawned: list[SupervisedProcess],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Research R5: the claim holder is judged inside the start transaction. While its owner runs, the start
-    replays it; once its owner is killed, the same start writes it `interrupted` and runs fresh."""
+    """Research R5, FR-055: the claim holder's owner is judged before the start transaction, never while it holds
+    the writer. While its owner runs, the start replays it; once its owner and the job's supervisor are gone, the
+    same start writes it `interrupted` and runs fresh."""
+    writer_held = held_writer(monkeypatch)
+    judged_while_held: list[bool] = []
+
+    def judge(entry: JobJournalEntry) -> OwnerState:
+        judged_while_held.append(bool(writer_held))
+        return recovery.judge_owner(entry)
+
+    monkeypatch.setattr(service_module, "judge_owner", judge)
     owner = service_child(project, [("jobs.start", CALL, "kernel/build", SLEEP)])
     [old_id] = owner.job_ids
     pids.known += [owner.process.pid, rows(project)[old_id]["process"]["pid"]]
@@ -207,10 +228,99 @@ def test_a_keyed_start_judges_the_claim_holder_whose_service_died_after_this_one
         assert service.start(keyed()).job_id == old_id
     finally:
         owner.kill()
+    entry = JobJournalEntry.model_validate(rows(project)[old_id])
+    assert wait_until(lambda: recovery.judge_owner(entry) is OwnerState.gone, STARTUP_SECONDS)
     fresh = service.start(keyed())
     assert fresh.job_id != old_id
     assert rows(project)[old_id]["status"] == "interrupted"
     assert claims(project) == {old_id: None, fresh.job_id: KEY}
+    assert len(spawned) == 1
+    assert judged_while_held and not any(judged_while_held)
+
+
+def held_writer(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """A list that holds one item while a start transaction holds the writer, and none otherwise."""
+    held: list[bool] = []
+    start = JobJournal.start
+
+    @contextmanager
+    def holding(journal: JobJournal) -> Iterator[StartTransaction]:
+        with start(journal) as transaction:
+            held.append(True)
+            try:
+                yield transaction
+            finally:
+                held.pop()
+
+    monkeypatch.setattr(JobJournal, "start", holding)
+    return held
+
+
+def judged(
+    monkeypatch: pytest.MonkeyPatch, state: OwnerState, before: Callable[[], object] = lambda: None
+) -> None:
+    """Every owner of a claim holder judges `state`, after `before` runs."""
+
+    def judge(entry: JobJournalEntry) -> OwnerState:
+        before()
+        return state
+
+    monkeypatch.setattr(service_module, "judge_owner", judge)
+
+
+@pytest.mark.parametrize("state", [OwnerState.owned, OwnerState.orphaned, OwnerState.unverifiable])
+def test_a_keyed_start_replays_a_claim_holder_whose_owner_is_not_gone(
+    project: Path,
+    services: ExitStack,
+    spawned: list[SupervisedProcess],
+    monkeypatch: pytest.MonkeyPatch,
+    state: OwnerState,
+) -> None:
+    """Research R5, R6: only a `gone` owner is dead. An owner that runs, one whose supervisor still runs, or one that
+    can't be checked from here leaves its row as written, and the start replays it."""
+    first = open_service(project, services)
+    second = open_service(project, services)  # opened first: its own start judges every row too (FR-011)
+    old = first.start(keyed())
+    judged(monkeypatch, state)
+    assert second.start(keyed()).job_id == old.job_id
+    assert rows(project)[old.job_id]["status"] == "running"
+    assert claims(project) == {old.job_id: KEY}
+    assert len(spawned) == 1
+
+
+def test_a_claim_holder_that_changed_after_it_was_judged_gone_is_not_written_interrupted(
+    project: Path, services: ExitStack, spawned: list[SupervisedProcess], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Research R5: the start transaction reads the holder again. Cancelled between the judging and the transaction,
+    it keeps its own final status, and the start takes the table as the row now reads: a fresh run."""
+    first = open_service(project, services)
+    second = open_service(project, services)
+    old = first.start(keyed())
+    judged(monkeypatch, OwnerState.gone, before=lambda: first.cancel(old.job_id))
+    fresh = second.start(keyed())
+    assert fresh.job_id != old.job_id
+    assert rows(project)[old.job_id]["status"] == "cancelled"
+    assert claims(project) == {old.job_id: None, fresh.job_id: KEY}
+    assert len(spawned) == 2
+
+
+def test_a_key_conflict_is_refused_before_the_claim_holder_is_judged_or_written(
+    project: Path, services: ExitStack, spawned: list[SupervisedProcess], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-022: another request's start is refused with jobs.key_conflict whatever the holder's owner, so a failed
+    recovery write can't stand in for the conflict."""
+    old = open_service(project, services).start(keyed())
+    second = open_service(project, services)
+    judged(monkeypatch, OwnerState.gone)
+
+    def failing(transaction: StartTransaction, entry: JobJournalEntry) -> None:
+        raise RuntimeError("the recovery write failed")
+
+    monkeypatch.setattr(StartTransaction, "write", failing)
+    with pytest.raises(KeyConflict) as raised:
+        second.start(keyed(arguments={"version": "LMP-0004"}))
+    assert raised.value.job_id == old.job_id
+    assert rows(project)[old.job_id]["status"] == "running"
     assert len(spawned) == 1
 
 
@@ -238,8 +348,9 @@ def test_a_keyed_start_while_the_journal_is_unavailable_is_refused_with_the_same
     project: Path, services: ExitStack, spawned: list[SupervisedProcess]
 ) -> None:
     """FR-025, security review S6: the refusal says why, its first next action is the same start with the same key,
-    to make once the journal is restored, and the start without the key is a separate choice that warns of a second
-    run. With no job of the key in this session there is no jobs.status action. An unkeyed start still runs (A-5)."""
+    to make in a new session once the cause is fixed, and the start without the key is a separate choice that warns
+    of a second run. With no job of the key in this session there is no jobs.status action. An unkeyed start still
+    runs (A-5)."""
     database = project.resolve() / ".benchhand" / "state.sqlite"
     JobService(project).close()
     database.chmod(0o444)
@@ -253,6 +364,7 @@ def test_a_keyed_start_while_the_journal_is_unavailable_is_refused_with_the_same
     same, keyless = refusal.next_actions
     assert (same.tool, same.arguments) == ("jobs.start", CALL)
     assert str(database) in same.reason and "read_only" in same.reason
+    assert "open a new session" in same.reason
     assert (keyless.tool, keyless.arguments) == ("jobs.start", UNKEYED_CALL)
     assert "twice" in keyless.reason
     assert (spawned, service.list_jobs()) == ([], [])
@@ -260,11 +372,13 @@ def test_a_keyed_start_while_the_journal_is_unavailable_is_refused_with_the_same
     assert unkeyed.status is JobStatus.running
 
 
+@pytest.mark.parametrize("runs", [True, False], ids=["running", "finished"])
 def test_a_keyed_start_refused_for_the_journal_offers_the_status_of_this_sessions_job_of_the_key(
-    project: Path, monkeypatch: pytest.MonkeyPatch, spawned: list[SupervisedProcess]
+    project: Path, monkeypatch: pytest.MonkeyPatch, spawned: list[SupervisedProcess], runs: bool
 ) -> None:
-    """FR-025: the journal turns off while a job started with the key runs. The keyed start's second next action is
-    jobs.status of that job, between the keyed start and the keyless choice, and nothing else is spawned."""
+    """FR-025: the journal turns off after a job was started with the key. While that job runs, the keyed start's
+    second next action is jobs.status of that job, between the keyed start and the keyless choice; once it
+    finished, there is no jobs.status action. Nothing else is spawned."""
     connections: list[sqlite3.Connection] = []
 
     class RecordingStateDatabase(JobsStateDatabase):
@@ -275,7 +389,9 @@ def test_a_keyed_start_refused_for_the_journal_offers_the_status_of_this_session
     monkeypatch.setattr(service_module, "JobsStateDatabase", RecordingStateDatabase)
     service = JobService(project, grace_seconds=0.5)
     try:
-        running = service.start(keyed())
+        earlier = service.start(keyed(SLEEP if runs else python("pass")))
+        if not runs:
+            assert finished(service, earlier.job_id).status is JobStatus.succeeded
         connections[-1].execute("PRAGMA query_only = ON")  # every write now fails with SQLITE_READONLY
         service.start(JobStart("jobs.start", UNKEYED_CALL, JobSpec("kernel/build", SLEEP)))  # turns it off
         with pytest.raises(JournalUnavailableRefusal) as raised:
@@ -283,16 +399,19 @@ def test_a_keyed_start_refused_for_the_journal_offers_the_status_of_this_session
         actions = [(action.tool, action.arguments) for action in raised.value.next_actions]
         assert actions == [
             ("jobs.start", CALL),
-            ("jobs.status", {"job_id": running.job_id}),
+            *([("jobs.status", {"job_id": earlier.job_id})] if runs else []),
             ("jobs.start", UNKEYED_CALL),
         ]
-        assert service.status(running.job_id).status is JobStatus.running
+        assert (service.status(earlier.job_id).status is JobStatus.running) is runs
         assert len(spawned) == 2
     except BaseException:
         with suppress(ExceptionGroup):
             service.close()
         raise
-    with pytest.raises(ExceptionGroup):  # the outcomes the journal, off, never took
+    if not runs:
+        service.close()
+        return
+    with pytest.raises(ExceptionGroup):  # the running job's outcome, which the journal, off, never took
         service.close()
 
 
