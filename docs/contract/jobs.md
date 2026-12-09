@@ -42,7 +42,7 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
 - After the spawn, the start records `running` with the process identity (`jobs/service.py:323-349`). A spawn that fails records the row `failed` with the error `jobs.launch_failed: ...` and raises what `subprocess` raised. A refused path or kind leaves no row.
 - The worker writes its result to `JobSpec.result_path`. The default is `.benchhand/logs/jobs/<jobId>.output.json`, which the start doesn't create. The log, the folder and the output keep the default modes. The service writes nothing under `.benchhand/runs/`.
 - Construction opens and prunes the journal and returns a `StartReport` (`jobs/service.py:106-127,245-253`). The report holds the journal's off reason, the pruned job ids, and a leftover `.benchhand/runs/` named with the action to delete it. The service never reads or deletes that folder, and it judges no row at start.
-- Reaping records the final status, exit code and error text (`jobs/service.py:466-485,199-212`). The outcome is the job's state at once. A write the journal can't take waits in the journal's queue, or in the service when that queue is full. Each later call writes it first (`jobs/service.py:352-372`). The service doesn't read the worker's output.
+- Reaping records the final status, exit code and error text (`jobs/service.py:466-485,199-212`). The outcome is the job's state at once. A write the journal can't take waits in the journal's queue, or in the service when that queue is full. Each later call writes it first (`jobs/service.py:352-372`). Reaping also finalises the job, which reads the worker's output once (see The finaliser seam).
 - Progress is held in memory only. A row has no progress (`jobs/service.py:441-463`). `list_jobs` lists this session's jobs (`jobs/service.py:395-399`).
 - `cancel` of a job of another service judges its row's owner and supervisor, `owned`, `orphaned`, `stale` or `unverifiable`, and signals nothing. Only a `stale` row is written `cancelled` (`jobs/service.py:487-513,542-554`).
 - `result` and `read_result` serve the worker's own result file, only for a `succeeded` job of this session. The fixed 8 MiB cap (`RESULT_MAX_BYTES`, `jobs/limits.py:42-44`) is checked when the result is read, and a file over it raises `JobResultTooLarge` (`jobs/service.py:401-439`). A worker output over the cap doesn't change a successful exit to `failed`.
@@ -251,7 +251,7 @@ Spec 004 FR-052 states this rule, and spec 003 cites it in FR-022 (also spec 003
 
 ### The finaliser seam (`bhn-dpom`, `bhn-mol-zg6.3`, `bhn-zjg6`, `bhn-3rzy`)
 
-None of this exists in the code. `FinishedJob`, `ResultFinaliser`, `KeepOutput` and `CallState.job_finaliser()` are all unbuilt. The current start carries only a `JobSpec` (`jobs/service.py:58-68`), and reaping never reads the worker's output (`jobs/service.py:333-363`).
+`FinishedJob`, `ResultFinaliser` and `KeepOutput` are in `jobs/finalise.py:29-60`, and `CallState.job_finaliser()` is in `middleware/step.py:364`. `JobStart.finaliser` defaults to `KeepOutput` (`jobs/service.py:128-138`). Reaping calls it (`jobs/service.py:711-758`); `bhn-3rzy` wires spec 011's finaliser into the tools that start jobs. A `JobStart` whose spec names a `result_path` is refused with ValueError unless its kind is an `OwnToolJobKind` (`jobs/service.py:396`).
 
 Each start carries a `ResultFinaliser` with one method (spec 004 FR-057, research R10; spec 011 FR-062):
 
@@ -262,7 +262,8 @@ finalise(finished: FinishedJob) -> bytes
 `FinishedJob` holds the job id, the tool, the validated call arguments, the final status (`succeeded`, `failed` or `cancelled`) and the worker's output, or none. The returned bytes are the RFC 8785 canonical JSON of the finalised envelope, and their sha256 is `resultSha256`.
 
 - The service calls it once, when it reaps a `succeeded`, `failed` or `cancelled` job. It skips an `interrupted` job.
-- It writes the bytes to `.benchhand/logs/jobs/<jobId>.result.json` by atomic rename, records `resultSha256`, then writes the journal's finish (FR-051).
+- It writes the bytes to `.benchhand/logs/jobs/<jobId>.result.json` by atomic rename, with the default file mode, then writes the journal's finish with `resultPath` and `resultSha256` in the same row (FR-051).
+- A finaliser or a write that raises leaves the job its final status with null `resultPath` and `resultSha256`. The row's `error` names only the exception's type, after the job's own error if there is one.
 - A later read serves the kept file for any of the three final outcomes. It reads the file as a regular file inside that folder and doesn't compare its sha256 with the journal's. The journal keeps the digest as written at finalisation (`bhn-mol-zg6.4`).
 - A file that is missing, isn't a regular file or can't be read gives `jobs.result_missing` and the recovery action of FR-032.
 - A worker output over the fixed 8 MiB cap isn't read, so a job that would have succeeded ends `failed` and is finalised with no output. A finalised result over it isn't kept. `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart (`bhn-mol-zg6.6`). The code checks the cap only on a read (Part 1).

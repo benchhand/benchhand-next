@@ -6,8 +6,8 @@
 
 When a job ends, the service hands a `FinishedJob` to the `ResultFinaliser` the job started with, and the bytes it
 returns are the job's finalised result. The finaliser is built per job start by the tool that starts the job (spec 011
-builds the real one), so it can hold that call's context. Nothing calls it yet: the reap-time call, the result file
-and its digest are bhn-mol-zg6.3.
+builds the real one), so it can hold that call's context. The service calls it once when it reaps the job, and keeps
+the bytes in the job's result file with their sha256 in the journal (service.py, `JobService._finalised`).
 """
 
 from __future__ import annotations

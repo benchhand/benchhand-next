@@ -75,11 +75,11 @@ def test_a_job_that_exits_zero_succeeds_with_its_result(service: JobService, pro
     assert done.result_path == str(result)
 
 
-def test_a_result_path_can_be_chosen(service: JobService, project: Path) -> None:
+def test_a_kind_of_its_own_tool_can_choose_its_result_path(service: JobService, project: Path) -> None:
     target = project / "out" / "answer.txt"
     target.parent.mkdir()
     code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('42')"
-    handle = service.start(unkeyed(JobSpec("kernel/build", python(code), result_path=target)))
+    handle = service.start(unkeyed(JobSpec("version/seal", python(code), result_path=target), "version.seal"))
     finished(service, handle.job_id)
     assert service.result(handle.job_id) == target.resolve()
 
@@ -308,7 +308,9 @@ def _refused_start(
     root.mkdir(parents=True)
     with JobService(root, grace_seconds=0.5) as jobs:
         with pytest.raises(ContractRefusal) as refused:
-            jobs.start(unkeyed(JobSpec("kernel/build", python("pass"), result_path=result_path)))
+            jobs.start(
+                unkeyed(JobSpec("version/seal", python("pass"), result_path=result_path), "version.seal")
+            )
         assert jobs.list_jobs() == []
         journaled = jobs.start_report.journal_available
     assert spawned == []
@@ -367,7 +369,9 @@ def test_progress_after_the_command_exited_is_dropped_even_if_nobody_reaped_it(
 def test_a_directory_is_no_result(service: JobService, project: Path) -> None:
     target = project / "out"
     target.mkdir()
-    handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"), result_path=target)))
+    handle = service.start(
+        unkeyed(JobSpec("version/seal", python("pass"), result_path=target), "version.seal")
+    )
     assert finished(service, handle.job_id).result_path is None
     with pytest.raises(JobNotSucceeded):
         service.result(handle.job_id)
@@ -694,8 +698,8 @@ def test_the_row_is_committed_queued_before_the_worker_is_spawned(
 
 
 def test_the_final_row_adds_the_outcome(service: JobService, project: Path) -> None:
-    """The final row adds status, exit code, error and finish time. resultPath and resultSha256 stay null until
-    the result finaliser (B5, bhn-mol-zg6.3), while the handle still names the worker's result file."""
+    """The final row adds status, exit code, error and finish time, and the kept result's path and sha256
+    (test_job_reap_finalise.py), while the handle still names the worker's result file."""
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}'); sys.exit(0)"
     succeeded = finished(service, service.start(unkeyed(JobSpec("kernel/build", python(code)))).job_id)
     failed = finished(
@@ -706,7 +710,8 @@ def test_the_final_row_adds_the_outcome(service: JobService, project: Path) -> N
         row = journaled[handle.job_id]
         ended = (row["status"], row["exitCode"], row["error"], row["finishedAt"])
         assert ended == (handle.status.value, handle.exit_code, handle.error, handle.finished_at)
-        assert (row["resultPath"], row["resultSha256"]) == (None, None)
+        kept = project.resolve() / ".benchhand" / "logs" / "jobs" / f"{handle.job_id}.result.json"
+        assert (row["resultPath"], row["resultSha256"] is not None) == (str(kept), True)
     assert journaled[failed.job_id]["error"] == "the job exited with status 3"
     assert succeeded.result_path == str(
         project.resolve() / ".benchhand" / "logs" / "jobs" / f"{succeeded.job_id}.output.json"
