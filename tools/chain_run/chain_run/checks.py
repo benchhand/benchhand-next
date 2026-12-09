@@ -24,12 +24,19 @@ MAX_CONTENT_LINES = 200
 
 def tree_digest(root: Path) -> tuple[str, int]:
     """The sha256 over every path (relative to ``root``, sorted) and every file's bytes under ``root``, and the
-    file count. A link is hashed by its target text, never followed."""
+    file count. A link, to a file or a folder, is hashed by its target text and never followed. A folder that can't
+    be read stops the run."""
     digest = hashlib.sha256()
     files = 0
-    for folder, subfolders, names in os.walk(root):
+
+    def unreadable(error: OSError) -> None:
+        raise SystemExit(f"the record copy has a folder that can't be read: {error.__class__.__name__}")
+
+    for folder, subfolders, names in os.walk(root, onerror=unreadable):
         subfolders.sort()
-        for name in sorted(names):
+        # os.walk lists a link to a folder among the folders and never follows it; hash it as a link here.
+        links = [name for name in subfolders if Path(folder, name).is_symlink()]
+        for name in sorted([*names, *links]):
             path = Path(folder, name)
             digest.update(path.relative_to(root).as_posix().encode() + b"\0")
             if path.is_symlink():
@@ -61,14 +68,28 @@ def envelope_problems(tool: str, wire: dict[str, Any]) -> list[str]:
     return problems
 
 
-def audit_problems(lines: list[str], calls: dict[str, dict[str, Any]], forbidden: list[str]) -> list[str]:
+AUDITED = ("tool", "status", "finding_codes", "arguments_sha256")
+"""The fields of an audit entry the run knows for each call before it reads the audit."""
+
+
+def audit_problems(
+    lines: list[str],
+    calls: dict[str, dict[str, Any]],
+    forbidden: list[str],
+    expected: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
     """Each way the audit ``lines`` fall short: not one valid entry per call, an entry whose stamp differs from the
-    call's, or any ``forbidden`` text (an argument value, a line of the record) anywhere in a line. ``calls`` maps
-    each call id to its envelope's wire form."""
+    call's, an entry whose ``AUDITED`` fields differ from ``expected`` (the call's tool, status, finding codes and
+    arguments digest), or any ``forbidden`` text (an argument value, a sample of the record's lines) anywhere in a
+    line. ``calls`` maps each call id to its envelope's wire form, and ``expected`` each call id to its fields."""
     problems: list[str] = []
     entries: dict[str, dict[str, Any]] = {}
     for line in lines:
-        entry = json.loads(line)
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            problems.append("an audit line is not JSON")
+            continue
         if violations(AUDIT_SCHEMA_ID, entry):
             problems.append("an audit line fails tool/audit")
         try:
@@ -83,6 +104,13 @@ def audit_problems(lines: list[str], calls: dict[str, dict[str, Any]], forbidden
         for call_id, entry in entries.items()
         if call_id in calls and entry.get("provenance") != calls[call_id].get("provenance")
     ]
+    for call_id, fields in (expected or {}).items():
+        entry = entries.get(call_id, {})
+        problems += [
+            f"an audit entry's {name} differs from its call's"
+            for name in AUDITED
+            if entry.get(name) != fields.get(name)
+        ]
     text = "\n".join(lines)
     found = sum(item in text for item in forbidden)
     if found:
@@ -91,8 +119,9 @@ def audit_problems(lines: list[str], calls: dict[str, dict[str, Any]], forbidden
 
 
 def content_probes(data: bytes) -> list[str]:
-    """The lines of a read input the audit must not repeat, as they stand and as JSON escapes them: the long ones, at
-    most ``MAX_CONTENT_LINES``."""
+    """A sample of the lines of a read input the audit must not repeat, as they stand and as JSON escapes them: the
+    first ``MAX_CONTENT_LINES`` long ones. The field checks against ``expected`` are what prove the entries hold only
+    names, codes and digests; this scan is a second, partial look."""
     lines = (line.strip() for line in data.decode("utf-8", errors="replace").splitlines())
     long = [line for line in lines if len(line) >= MIN_CONTENT_LINE][:MAX_CONTENT_LINES]
     return [

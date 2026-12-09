@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 import pytest
-from chain_run.checks import audit_problems, tree_digest
+from chain_run.checks import AUDITED, audit_problems, content_probes, tree_digest
 from chain_run.cli import main
 from chain_run.run import run
 
@@ -41,8 +41,11 @@ def test_the_run_leaves_the_record_byte_identical_and_its_envelopes_and_audit_pa
     assert (report.envelope_count, report.audit_lines) == (11, 11)
     written = sorted((tmp_path / "out").glob("envelope-*.json"))
     assert len(written) == 11
-    statuses = {json.loads(path.read_text(encoding="utf-8"))["status"] for path in written}
-    assert statuses == {"ok", "error"}  # the one malformed call is the error
+    wires = [json.loads(path.read_text(encoding="utf-8")) for path in written]
+    # Per call: the second checked call is the malformed one, and every other call passes with no finding.
+    assert [wire["status"] for wire in wires] == ["ok", "error", *["ok"] * 9]
+    assert [finding["code"] for finding in wires[1]["findings"]] == ["chain.validation.argument_invalid"]
+    assert all(wire["findings"] == [] for index, wire in enumerate(wires) if index != 1)
 
 
 def test_a_second_run_on_the_same_copy_is_refused_before_it_calls_anything(tmp_path: Path) -> None:
@@ -63,9 +66,57 @@ def test_the_audit_check_names_a_value_repeated_from_the_arguments_or_the_record
         json.loads(line)["call_id"]: {"provenance": json.loads(line).get("provenance")} for line in lines
     }
 
-    assert audit_problems(lines, wires, ["no such text"]) == []
-    assert audit_problems(lines, wires, ["synthetic.read"]) == ["the audit holds 1 forbidden text(s)"]
+    probes = content_probes(NOTES.encode())
+    assert audit_problems(lines, wires, probes) == []
+    # A realistic leak: an entry that carries a line of the record file the read tool read.
+    leaked = json.loads(lines[0])
+    leaked["finding_codes"] = [NOTES.splitlines()[0]]
+    found = audit_problems([json.dumps(leaked), *lines[1:]], wires, probes)
+    assert any(problem.startswith("the audit holds") for problem in found)
     assert audit_problems(lines[:-1], wires, [])  # one call without its audit line
+
+
+def test_the_audit_check_names_an_entry_whose_fields_differ_from_its_call(tmp_path: Path) -> None:
+    project = make_record_copy(tmp_path)
+    run(project, tmp_path / "out", calls=1)
+    lines = (tmp_path / "out" / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    entries = [json.loads(line) for line in lines]
+    wires = {entry["call_id"]: {"provenance": entry.get("provenance")} for entry in entries}
+    expected = {entry["call_id"]: {name: entry.get(name) for name in AUDITED} for entry in entries}
+    assert audit_problems(lines, wires, [], expected) == []
+
+    expected[entries[0]["call_id"]]["arguments_sha256"] = "0" * 64
+
+    assert audit_problems(lines, wires, [], expected) == [
+        "an audit entry's arguments_sha256 differs from its call's"
+    ]
+
+
+def test_an_out_folder_inside_the_record_copy_or_holding_files_is_refused(tmp_path: Path) -> None:
+    project = make_record_copy(tmp_path)
+    with pytest.raises(SystemExit, match="inside the record copy"):
+        run(project, project / "hw" / "out", calls=1)
+    assert not (project / "hw" / "out").exists()
+    (tmp_path / "full").mkdir()
+    (tmp_path / "full" / "left.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(SystemExit, match="already holds files"):
+        run(project, tmp_path / "full", calls=1)
+
+
+def test_the_tree_digest_hashes_a_link_to_a_folder_and_stops_on_an_unreadable_folder(tmp_path: Path) -> None:
+    project = make_record_copy(tmp_path)
+    before = tree_digest(project / "hw")
+    (project / "hw" / "linked").symlink_to("parts", target_is_directory=True)
+    assert tree_digest(project / "hw") != before
+
+    locked = project / "hw" / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        with pytest.raises(SystemExit, match="can't be read"):
+            tree_digest(project / "hw")
+    finally:
+        locked.chmod(0o755)
 
 
 def test_the_tree_digest_changes_when_a_record_file_changes(tmp_path: Path) -> None:

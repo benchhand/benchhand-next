@@ -17,6 +17,8 @@ from typing import Any
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.middleware.audit import AUDIT_PATH
+from benchhand_core.middleware.digest import arguments_digest, file_sha256
+from benchhand_core.middleware.findings import VALIDATION_ARGUMENT_INVALID
 
 from .checks import audit_problems, content_probes, envelope_problems, tree_digest
 from .synthetic import READ, WRITE, Bench, arguments
@@ -90,6 +92,26 @@ def measure(
     return figures, results
 
 
+def call_problems(
+    sent: dict[str, dict[str, Any]], expected: dict[str, dict[str, Any]], input_path: str, input_digest: str
+) -> list[str]:
+    """Each call whose envelope isn't the result it should be: its status, its finding codes, and for a read that
+    passed validation the one input it read, by path and digest."""
+    problems: list[str] = []
+    for call_id, wire in sent.items():
+        want = expected[call_id]
+        codes = [finding.get("code") for finding in wire.get("findings", [])]
+        if wire.get("status") != want["status"] or codes != want["finding_codes"]:
+            problems.append(
+                f"{call_id} answered {wire.get('status')} with {len(codes)} finding(s), not as expected"
+            )
+        if want["tool"] == READ and want["status"] == EnvelopeStatus.ok.value:
+            inputs = (wire.get("provenance") or {}).get("inputs")
+            if inputs != [{"path": input_path, "sha256": input_digest}]:
+                problems.append(f"{call_id}: the stamp doesn't name the one input the read tool read")
+    return problems
+
+
 def run(record_copy: Path, out: Path, calls: int = OVERHEAD_CALLS) -> Report:
     """Run the tools on ``record_copy`` (a project folder holding ``hw/``), write the envelopes and the audit lines
     under ``out``, and check them."""
@@ -100,31 +122,49 @@ def run(record_copy: Path, out: Path, calls: int = OVERHEAD_CALLS) -> Report:
         raise SystemExit(
             f"{record_copy} already holds an audit from an earlier run; use a fresh copy of the record"
         )
+    if out.resolve().is_relative_to(record_copy.resolve()):
+        raise SystemExit("--out is inside the record copy; choose a folder outside it")
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit("--out already holds files; choose a new or empty folder")
     out.mkdir(parents=True, exist_ok=True)
     before, files = tree_digest(record)
     input_path = first_record_input(record)
+    input_digest = file_sha256(record_copy / input_path)
     marker = uuid.uuid4().hex
     bench = Bench(record_copy, input_path)
-    problems: list[str] = []
     sent: dict[str, dict[str, Any]] = {}
-    expected = [
-        (READ, json.dumps(arguments(marker)).encode(), EnvelopeStatus.ok),
-        (READ, json.dumps({"kind": "synthetic/sweep", "arguments": [marker]}).encode(), EnvelopeStatus.error),
+    expected: dict[str, dict[str, Any]] = {}
+
+    def called(tool: str, raw: bytes, call_id: str, wire: dict[str, Any], malformed: bool = False) -> None:
+        sent[call_id] = wire
+        expected[call_id] = {
+            "tool": tool,
+            "status": (EnvelopeStatus.error if malformed else EnvelopeStatus.ok).value,
+            "finding_codes": [VALIDATION_ARGUMENT_INVALID] if malformed else [],
+            "arguments_sha256": None if malformed else arguments_digest(json.loads(raw), None),
+        }
+
+    checked = [
+        (READ, json.dumps(arguments(marker)).encode(), False),
+        (READ, json.dumps({"kind": "synthetic/sweep", "arguments": [marker]}).encode(), True),
     ]
-    for tool, raw, status in expected:
+    for tool, raw, malformed in checked:
         context = bench.context()
-        result = bench.chain.call(tool, raw, context)
-        sent[context.call_id] = result.to_wire()
-        if result.status is not status:
-            problems.append(f"{tool} answered {result.status.value}, not {status.value}")
-    read_overhead, read_results = measure(bench, READ, padded(marker), calls)
+        called(tool, raw, context.call_id, bench.chain.call(tool, raw, context).to_wire(), malformed)
+    read_raw = padded(marker)
+    read_overhead, read_results = measure(bench, READ, read_raw, calls)
+    for call_id, wire in read_results:
+        called(READ, read_raw, call_id, wire)
     after_read, _ = tree_digest(record)
+    write_one = json.dumps(arguments(marker)).encode()
     context = bench.context()
-    sent[context.call_id] = bench.chain.call(WRITE, json.dumps(arguments(marker)).encode(), context).to_wire()
-    write_overhead, write_results = measure(bench, WRITE, padded(marker), calls)
+    called(WRITE, write_one, context.call_id, bench.chain.call(WRITE, write_one, context).to_wire())
+    write_raw = padded(marker)
+    write_overhead, write_results = measure(bench, WRITE, write_raw, calls)
+    for call_id, wire in write_results:
+        called(WRITE, write_raw, call_id, wire)
     after_all, _ = tree_digest(record)
-    sent.update(dict(read_results))
-    sent.update(dict(write_results))
+    problems = call_problems(sent, expected, input_path, input_digest)
     for index, (call_id, wire) in enumerate(sent.items()):
         (out / f"envelope-{index:04d}.json").write_text(json.dumps(wire, sort_keys=True), encoding="utf-8")
         problems += envelope_problems(call_id, wire)
@@ -135,7 +175,7 @@ def run(record_copy: Path, out: Path, calls: int = OVERHEAD_CALLS) -> Report:
     ]
     (out / "audit.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     forbidden = [marker, *content_probes((record_copy / input_path).read_bytes())]
-    problems += audit_problems(lines, sent, forbidden)
+    problems += audit_problems(lines, sent, forbidden, expected)
     return Report(
         files,
         before,
