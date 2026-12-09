@@ -16,9 +16,10 @@ from typing import Any
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_core.jobs import JobError, JobService, JobSpec, JobStart, JobUnverifiable, UnknownJob
+from benchhand_core.jobs.finalise import FinishedJob, KeepOutput
 from benchhand_core.jobs.identity import process_identity
 from conftest import Pids
-from job_support import journal_row, python, rows, service_child
+from job_support import journal_row, python, rows, service_child, wait_until
 
 SLEEP = python("import time; time.sleep(600)")
 KEYED_CALL = {"kind": "kernel/build", "arguments": {"mesh": "fine"}, "idempotency_key": "build-2026-01"}
@@ -183,3 +184,61 @@ def test_a_start_killed_between_its_commit_and_its_spawn_is_interrupted(project:
     assert service.start_report.interrupted == ("stale0000001",)
     assert service.status("stale0000001").status is JobStatus.interrupted
     assert service.rerun_call("stale0000001").arguments == UNKEYED_CALL
+
+
+WRITES_OUTPUT_AND_SLEEPS = python(
+    "import os, time\n"
+    "with open(os.environ['BENCHHAND_JOB_RESULT'], 'w') as output:\n"
+    "    output.write('{\"answer\": 42}')\n"
+    "time.sleep(600)"
+)
+
+
+def test_an_interrupted_job_is_never_finalised(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-057: an `interrupted` job keeps no result. Each job wrote its output before its service was killed; one
+    is judged at the next service's start, the other when a cancel asks about it after its live owner was killed.
+    Neither calls a finaliser, and neither leaves a kept result file or a digest in its row, through a reap, a
+    close and a later service."""
+    called: list[str] = []
+
+    def record(self: KeepOutput, finished: FinishedJob) -> bytes:
+        called.append(finished.job_id)
+        return b"{}"
+
+    monkeypatch.setattr(KeepOutput, "finalise", record)
+    jobs = project.resolve() / ".benchhand" / "logs" / "jobs"
+    first = service_child(
+        project, [("jobs.start", UNKEYED_CALL, "collision/sweep", WRITES_OUTPUT_AND_SLEEPS)]
+    )
+    second = service_child(
+        project, [("jobs.start", UNKEYED_CALL, "collision/sweep", WRITES_OUTPUT_AND_SLEEPS)]
+    )
+    owners = (first, second)
+    job_ids = [job_id for owner in owners for job_id in owner.job_ids]
+    pids.known += [owner.process.pid for owner in owners]
+    pids.known += [rows(project)[job_id]["process"]["pid"] for job_id in job_ids]
+    for job_id in job_ids:
+        assert wait_until(lambda job_id=job_id: (jobs / f"{job_id}.output.json").exists())
+    [at_start], [when_asked] = first.job_ids, second.job_ids
+    first.kill()
+
+    try:
+        service = JobService(project)
+        assert service.start_report.interrupted == (at_start,)
+    finally:
+        second.kill()
+    assert service.cancel(when_asked).status is JobStatus.interrupted
+    for job_id in job_ids:
+        assert service.status(job_id).status is JobStatus.interrupted
+    service.reap()
+    service.close()
+    JobService(project).close()
+
+    assert called == []
+    for job_id in job_ids:
+        row = rows(project)[job_id]
+        assert row["status"] == "interrupted"
+        assert (row.get("resultPath"), row.get("resultSha256")) == (None, None)
+        assert not (jobs / f"{job_id}.result.json").exists()
