@@ -21,7 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -71,7 +71,7 @@ from job_support import (
 )
 from pydantic import JsonValue
 
-from api.chain_jobs import NO_ARGUMENTS, start_job, start_kind_job
+from api.chain_jobs import NO_ARGUMENTS, SYNTHETIC_START, completion_entry, start_job, start_kind_job
 
 DATA_MODEL = Path(__file__).resolve().parents[4] / "specs" / "004-jobs" / "data-model.md"
 SLEEP = python("import time; time.sleep(600)")
@@ -387,7 +387,7 @@ def start_unconfirmed_then_retry(
     assert (first.status, first.code) == (EnvelopeStatus.error, "jobs.start_undetermined")
     assert first.finding.message == str(StartUndetermined())
     assert [(action.tool, action.arguments) for action in first.next_actions] == [
-        (start.tool, start.arguments)
+        (SYNTHETIC_START, start.arguments)
     ]
     return start_job(service, start)
 
@@ -410,12 +410,14 @@ def test_a_retry_whose_confirmed_start_fails_to_launch_answers_launch_failed(
     the failed job as a replay. JobService.start, unchanged, answers the failed job's handle on such a retry and
     raises the launch's error on a fresh start."""
     service = open_service(project, services)
-    start = keyed([str(tmp_path / "no-such-program")])
+    missing = [str(tmp_path / "no-such-program")]
+    start = keyed(missing)
     job_id = launch_failed_job(service, start_unconfirmed_then_retry(service, start, monkeypatch))
     assert rows(project)[job_id]["status"] == "failed"
+    as_started = replace(start, tool=SYNTHETIC_START)  # the tool start_job's calls run as
     with pytest.raises(FileNotFoundError):
-        service.start(start)  # the failed row's key starts a fresh run (FR-024), whose launch fails too
-    legacy = keyed([str(tmp_path / "no-such-program")], idempotency_key="build:LMP-0004")
+        service.start(as_started)  # the failed row's key starts a fresh run (FR-024), whose launch fails too
+    legacy = replace(keyed(missing, idempotency_key="build:LMP-0004"), tool=SYNTHETIC_START)
     with monkeypatch.context() as patch:
         patch.setattr(JobJournal, "confirm_queued", unconfirmed)
         with pytest.raises(StartUndetermined):
@@ -671,8 +673,11 @@ OWN_OUTCOMES: dict[str, type] = {"jobs.unknown_job": Unknown, "jobs.unverifiable
 NEXT_TOOLS = {
     "jobs.kind_requires_own_tool": ["version.seal"],
     "jobs.key_conflict": ["jobs.status"],
-    "jobs.journal_unavailable": ["jobs.start", "jobs.start"],
-    "jobs.start_undetermined": ["jobs.start"],
+    "jobs.journal_unavailable": [
+        SYNTHETIC_START,
+        SYNTHETIC_START,
+    ],  # start_job's calls run as the synthetic tool
+    "jobs.start_undetermined": [SYNTHETIC_START],
     "jobs.owned_elsewhere": ["jobs.status"],
     "jobs.too_many_running": ["jobs.status"],
 }
@@ -705,6 +710,38 @@ def test_each_case_of_the_finding_table_is_an_outcome_with_its_code_and_result(c
         if isinstance(outcome, Refused):
             assert outcome.status.value == result
             assert [action.tool for action in outcome.next_actions] == NEXT_TOOLS.get(code, [])
+
+
+WRITES_EMPTY_OBJECT = python("import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}')")
+
+
+def test_a_kind_job_ends_under_the_published_jobs_start_contracts_with_an_ok_completion(case: Case) -> None:
+    """The published jobs.start has NoPayload, an empty object, as its payload contract. A job whose worker
+    output is `{}` passes that contract through the chain's finaliser: it succeeds, and its completion audit entry
+    is ok under the tool name jobs.start."""
+
+    def factory(arguments: JobProgress) -> JobSpec:
+        return JobSpec("test/report", WRITES_EMPTY_OBJECT)
+
+    kinds = JobKinds()
+    kinds.register(
+        JobKind(
+            "test/report",
+            JobProgress,
+            repeatable=True,
+            factory=factory,
+            executables=frozenset({sys.executable}),
+        )
+    )
+    service = case.service()
+    request = JobStartInput(kind="test/report", arguments={"fraction": None, "message": None})
+    started = start_kind_job(service, kinds, request)
+    assert isinstance(started, Started)
+    job_id = started.handle.job_id
+    assert final(service, job_id).handle.status is JobStatus.succeeded
+    completion = completion_entry(service, job_id)
+    assert (completion["tool"], completion["status"]) == ("jobs.start", "ok")
+    assert rows(case.project)[job_id]["resultSha256"]
 
 
 def test_kind_arguments_the_kinds_model_refuses_are_an_error_that_names_the_field_and_not_its_value(

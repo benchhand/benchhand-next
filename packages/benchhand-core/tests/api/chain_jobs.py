@@ -5,9 +5,11 @@
 """Starts jobs the way a tool body does: through a real ``Chain``, with the finaliser of ``CallState.job_finaliser()``
 (spec 004 B5, bhn-3rzy; spec 011 FR-062).
 
-Phase 3 registers the real ``jobs.start`` tool. Until then a synthetic ``jobs.start`` stands in for it: its body
-starts the job with the ``JobStart`` a test gives it, but with the chain's finaliser, and its output contract takes
-any object as a payload. The chain writes the call's audit entry and stamp as it does for any call, and builds each
+Phase 3 registers the real ``jobs.start`` tool. Until then a body stands in for it: it starts the job with the
+``JobStart`` or the ``JobStartInput`` a test gives it, but with the chain's finaliser. ``start_kind_job`` runs it as
+``jobs.start`` under the published contracts, whose payload is ``NoPayload``. ``start_job`` runs it as the synthetic
+tool ``SYNTHETIC_START``, whose output contract takes any object, or the payload a test gives it, so that a job's
+result can carry one. The chain writes the call's audit entry and stamp as it does for any call, and builds each
 job's finalised result when the job ends."""
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import itertools
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from importlib.resources import files
 
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -48,6 +51,8 @@ from middleware.test_audit_step import entries_in
 from pydantic import JsonValue
 
 JOBS_START = "jobs.start"
+SYNTHETIC_START = "synthetic.jobs_start"
+"""The tool ``start_job`` calls: a ``jobs.start`` whose payload contract a test may choose."""
 JOB_START_INPUT_ID = f"{CONTRACTS}jobs/tools.schema.json#/$defs/JobStartInput"
 NO_ARGUMENTS: dict[str, JsonValue] = {"kind": "kernel/build", "arguments": {}}
 """The arguments of an unkeyed jobs.start call that passes its input contract."""
@@ -99,17 +104,34 @@ class Counted:
 def output_schema(payload: dict[str, object] | None = None) -> dict[str, object]:
     """The synthetic tool's output contract: an envelope whose payload is ``payload``, any object by default."""
     return {
-        "$id": f"{CONTRACTS}tools/{JOBS_START}.output.schema.json",
+        "$id": f"{CONTRACTS}tools/{SYNTHETIC_START}.output.schema.json",
         "properties": {"payload": payload if payload is not None else {"type": "object"}},
     }
 
 
-def _schemas(payload: dict[str, object] | None) -> ToolSchemas:
+def _synthetic_schemas(payload: dict[str, object] | None) -> ToolSchemas:
     return ToolSchemas(
         input=ContractReference.model_validate({"id": JOB_START_INPUT_ID, "version": "0.1.0"}),
         payload=ContractReference.model_validate({"id": NO_PAYLOAD_ID, "version": "0.1.0"}),
         input_schema=schema_at(JOB_START_INPUT_ID),
         output_schema=output_schema(payload),
+    )
+
+
+def published_schemas() -> ToolSchemas:
+    """The contracts of ``jobs.start`` as the tool registry publishes them: the bundled input and output schemas,
+    whose payload is ``NoPayload``."""
+    folder = files("benchhand_contracts") / "tools"
+    [entry] = [
+        tool
+        for tool in json.loads((folder / "registry.json").read_text())["tools"]
+        if tool["descriptor"]["name"] == JOBS_START
+    ]
+    return ToolSchemas(
+        input=ContractReference.model_validate(entry["input"]),
+        payload=ContractReference.model_validate(entry["payload"]),
+        input_schema=json.loads((folder / entry["input_schema"]).read_text()),
+        output_schema=json.loads((folder / entry["output_schema"]).read_text()),
     )
 
 
@@ -120,27 +142,31 @@ def start_job(
     wrap: Callable[[ResultFinaliser], ResultFinaliser] | None = None,
     payload: dict[str, object] | None = None,
 ) -> StartOutcome:
-    """``start_job`` on ``service`` for the call of ``JOBS_START`` with ``start``'s arguments, whose job takes the
-    chain's finaliser in place of ``start``'s own, wrapped by ``wrap`` if given, and whose payload contract is
+    """``start_job`` on ``service`` for the call of ``SYNTHETIC_START`` with ``start``'s arguments, whose job is of
+    that tool in place of ``start``'s own (the finaliser refuses a job of another tool) and takes the chain's
+    finaliser in place of ``start``'s own, wrapped by ``wrap`` if given, and whose payload contract is
     ``payload``. The outcome is the one the operation answered; an error it raised is raised here."""
     return _called(
         service,
         start.arguments,
-        lambda finaliser: start_job_with_its_finaliser(service, replace(start, finaliser=finaliser)),
+        lambda finaliser: start_job_with_its_finaliser(
+            service, replace(start, tool=SYNTHETIC_START, finaliser=finaliser)
+        ),
         wrap,
-        payload,
+        (SYNTHETIC_START, _synthetic_schemas(payload)),
     )
 
 
 def start_kind_job(service: JobService, kinds: JobKinds, request: JobStartInput) -> StartOutcome:
-    """``start_kind_job`` for the jobs.start call ``request``, whose job takes the chain's finaliser."""
+    """``start_kind_job`` for the ``jobs.start`` call ``request``, under the published contracts, whose job takes
+    the chain's finaliser."""
     arguments = request.model_dump(mode="json", exclude_none=True)
     return _called(
         service,
         arguments,
         lambda finaliser: start_kind_job_with_its_finaliser(service, kinds, request, finaliser),
         None,
-        None,
+        (JOBS_START, published_schemas()),
     )
 
 
@@ -149,8 +175,9 @@ def _called(
     arguments: Mapping[str, JsonValue],
     run: Callable[[ResultFinaliser], StartOutcome],
     wrap: Callable[[ResultFinaliser], ResultFinaliser] | None,
-    payload: dict[str, object] | None,
+    tool: tuple[str, ToolSchemas],
 ) -> StartOutcome:
+    name, schemas = tool
     seen: list[StartOutcome] = []
     raised: list[Exception] = []
 
@@ -163,10 +190,10 @@ def _called(
             raise
         return _envelope_of(seen[0])
 
-    descriptor = tool_descriptor(JOBS_START).model_copy(
+    descriptor = tool_descriptor(name).model_copy(
         update={"execution_mode": ExecutionMode.sync_or_job, "idempotency_key": IDEMPOTENCY_KEY_FIELD}
     )
-    chain = Chain({JOBS_START: BoundTool(descriptor, body)}, schemas={JOBS_START: _schemas(payload)})
+    chain = Chain({name: BoundTool(descriptor, body)}, schemas={name: schemas})
     context = CallContext(
         project_root=service.project_root,
         session_id="session",
@@ -174,10 +201,10 @@ def _called(
         benchhand_version="0.0.0",
         surface=Surface.mcp,
     )
-    chain.call(JOBS_START, json.dumps(arguments).encode(), context)
+    chain.call(name, json.dumps(arguments).encode(), context)
     if raised:
         raise raised[0]
-    assert seen, "the call didn't reach the body of the synthetic jobs.start"
+    assert seen, "the call didn't reach the body of the starting tool"
     return seen[0]
 
 
@@ -199,11 +226,29 @@ def audit_entries(service: JobService) -> list[dict[str, object]]:
     return entries_in(folder) if folder.exists() else []
 
 
-def completion_entries(service: JobService, job_id: str) -> list[dict[str, object]]:
-    """The audit entries that finalising the job ``job_id`` wrote: the entries with its job id, less the pending one
-    that its start wrote."""
-    return [
-        entry
-        for entry in audit_entries(service)
-        if entry.get("job_id") == job_id and entry["status"] != EnvelopeStatus.pending.value
-    ]
+@dataclass(frozen=True)
+class CallAudit:
+    """The audit entries of the call that started a job: the pending entry its start wrote, and the entries that
+    finalising the job wrote after it."""
+
+    pending: dict[str, object]
+    completions: list[dict[str, object]]
+
+
+def call_audit(service: JobService, job_id: str) -> CallAudit:
+    """The audit entries of the call whose pending entry has the job id ``job_id``, matched by that call's id, so
+    that an entry of the call with another job id is counted, not skipped. Exactly one entry of the call is
+    pending."""
+    entries = audit_entries(service)
+    pending = EnvelopeStatus.pending.value
+    [started] = [entry for entry in entries if entry.get("job_id") == job_id and entry["status"] == pending]
+    of_call = [entry for entry in entries if entry["call_id"] == started["call_id"]]
+    assert [entry for entry in of_call if entry["status"] == pending] == [started]
+    return CallAudit(started, [entry for entry in of_call if entry["status"] != pending])
+
+
+def completion_entry(service: JobService, job_id: str) -> dict[str, object]:
+    """The one completion entry of the call that started the job ``job_id``, whose job id is the job's."""
+    [completion] = call_audit(service, job_id).completions
+    assert completion["job_id"] == job_id
+    return completion

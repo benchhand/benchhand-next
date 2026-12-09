@@ -18,6 +18,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import weakref
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
@@ -43,14 +44,24 @@ from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.finalise import ResultFinaliser
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.middleware.digest import canonical_json
-from job_support import EMPTY_RESULT, STARTUP_SECONDS, journal_row, python, rows, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    STARTUP_SECONDS,
+    ServiceChild,
+    journal_row,
+    python,
+    rows,
+    wait_until,
+)
 from pydantic import JsonValue
 
 from api.chain_jobs import (
     NO_ARGUMENTS,
+    SYNTHETIC_START,
     Counted,
     audit_entries,
-    completion_entries,
+    call_audit,
+    completion_entry,
     start_job,
 )
 
@@ -212,7 +223,7 @@ ANSWER_PAYLOAD = {
     "required": ["answer"],
     "properties": {"answer": {"type": "integer"}},
 }
-"""The payload contract of the synthetic jobs.start in the tests that check a job's result against it."""
+"""The payload contract of the synthetic start tool in the tests that check a job's result against it."""
 
 
 def kept_envelope(counted: Counted, job_id: str) -> dict[str, Any]:
@@ -245,10 +256,9 @@ def test_each_finished_job_is_finalised_once_under_the_starting_tools_descriptor
     expected = {succeeded: "ok", failed: "error", cancelled: "error"}
     for job_id, status in expected.items():
         wire = kept_envelope(counted, job_id)
-        assert (wire["status"], wire["provenance"]["tool"]) == (status, "jobs.start")
-        [entry] = completion_entries(service, job_id)
-        assert (entry["status"], entry["tool"]) == (status, "jobs.start")
-        assert entry["job_id"] == job_id == next(f.job_id for f in counted.handed if f.job_id == job_id)
+        assert (wire["status"], wire["provenance"]["tool"]) == (status, SYNTHETIC_START)
+        entry = completion_entry(service, job_id)
+        assert (entry["status"], entry["tool"]) == (status, SYNTHETIC_START)
         assert rows(project)[job_id]["resultSha256"] == hashlib.sha256(counted.returned[job_id]).hexdigest()
     assert wire_codes(counted, failed) == ["chain.job.output_invalid"]
     assert wire_codes(counted, cancelled) == ["chain.job.output_invalid"]
@@ -281,15 +291,73 @@ def test_a_job_result_is_validated_against_the_starting_tools_payload_contract(
     assert [finding["code"] for finding in refused_wire["findings"]] == ["chain.validation.result_invalid"]
 
 
-def test_an_interrupted_job_is_not_finalised_and_writes_no_completion_entry(
+CHAIN_SERVICE_CHILD = """
+import json, sys, time
+from api.chain_jobs import start_job
+from benchhand_core.jobs import JobService, JobSpec, JobStart
+from job_support import EMPTY_RESULT
+service = JobService(sys.argv[1])
+arguments, argv = json.loads(sys.argv[2]), json.loads(sys.argv[3])
+start = JobStart("jobs.start", arguments, JobSpec("kernel/build", argv), finaliser=EMPTY_RESULT)
+print(start_job(service, start).handle.job_id, flush=True)
+time.sleep(600)
+"""
+"""A job service in a child process that starts one job through the chain, as ``start_job`` does, with the chain's
+finaliser, prints its job id, and keeps running until it is killed."""
+WRITES_OUTPUT_AND_SLEEPS = python(
+    "import os, time\n"
+    "with open(os.environ['BENCHHAND_JOB_RESULT'], 'w') as output:\n"
+    "    output.write('{\"answer\": 42}')\n"
+    "time.sleep(600)"
+)
+
+
+def chain_service_child(project: Path, arguments: dict[str, JsonValue], argv: list[str]) -> ServiceChild:
+    """Run ``CHAIN_SERVICE_CHILD`` for `project`, which starts the job `argv` of a jobs.start call with `arguments`.
+    Returns once the child reported the job id; the caller kills it."""
+    tests = str(Path(__file__).resolve().parents[1])
+    process = subprocess.Popen(
+        python(CHAIN_SERVICE_CHILD, str(project), json.dumps(arguments), json.dumps(argv)),
+        stdout=subprocess.PIPE,
+        text=True,
+        env=os.environ | {"PYTHONPATH": os.pathsep.join(filter(None, [tests, os.environ.get("PYTHONPATH")]))},
+    )
+    assert process.stdout is not None
+    child = ServiceChild(process, [])
+    try:
+        child.job_ids = [process.stdout.readline().strip()]
+        assert child.job_ids[0], "the service child did not report its job"
+    except BaseException:
+        child.kill()
+        raise
+    return child
+
+
+def test_a_job_started_through_the_chain_and_interrupted_is_not_finalised_and_writes_no_completion_entry(
     project: Path, pids: Pids, services: ExitStack
 ) -> None:
-    """Spec 011 FR-062: a job a restart interrupted has no result, so no completion audit entry is written for it."""
-    row = journal_row(project, pids, arguments=dict(CALL))
+    """Spec 011 FR-062, spec 004 FR-057: a job started through the chain, with its pending audit entry written and
+    its worker's output on disk, whose owner is then killed, is judged interrupted by the next service. It has no
+    result, so the finaliser never ran and no completion audit entry is written."""
+    jobs = project.resolve() / ".benchhand" / "logs" / "jobs"
+    owner = chain_service_child(project, dict(CALL), WRITES_OUTPUT_AND_SLEEPS)
+    [job_id] = owner.job_ids
+    try:
+        pids.known += [owner.process.pid, rows(project)[job_id]["process"]["pid"]]
+        assert wait_until(lambda: (jobs / f"{job_id}.output.json").exists(), STARTUP_SECONDS)
+    finally:
+        owner.kill()
+
     service = open_service(project, services)
-    refused(job_result(service, row["jobId"]), "jobs.not_finalised")
-    assert rows(project)[row["jobId"]]["status"] == "interrupted"
-    assert audit_entries(service) == []
+    refused(job_result(service, job_id), "jobs.not_finalised")
+    row = rows(project)[job_id]
+    assert row["status"] == "interrupted"
+    assert (row.get("resultPath"), row.get("resultSha256")) == (None, None)
+    assert not kept(project, job_id).exists()
+    audit = call_audit(service, job_id)
+    assert (audit.pending["status"], audit.pending["tool"]) == ("pending", SYNTHETIC_START)
+    assert audit.completions == []
+    assert len(audit_entries(service)) == 1
 
 
 def test_lookups_after_the_job_ended_finalise_nothing_more_and_add_no_audit_entry(project: Path) -> None:
@@ -315,8 +383,8 @@ def test_a_keyed_starts_inputs_digest_is_the_arguments_digest_of_its_audit_entry
     the one digest, the call's arguments without its idempotency key."""
     service = open_service(project, services)
     job_id = run_to_end(service, start_of(python(WRITES_OUTPUT), arguments=dict(CALL)))
-    [pending, completion] = [entry for entry in audit_entries(service) if entry["job_id"] == job_id]
-    assert pending["status"] == "pending"
+    audit = call_audit(service, job_id)
+    pending, [completion] = audit.pending, audit.completions
     assert (
         rows(project)[job_id]["inputsDigest"] == pending["arguments_sha256"] == completion["arguments_sha256"]
     )
@@ -336,6 +404,25 @@ def test_the_service_releases_a_finaliser_once_its_result_is_kept(project: Path,
     gc.collect()
     assert [ref() for ref in held] == [None]
     assert delivered(job_result(service, job_id))
+
+
+def test_the_service_releases_the_finaliser_of_a_job_whose_launch_failed(
+    project: Path, services: ExitStack, tmp_path: Path
+) -> None:
+    """A job that failed to launch is never reaped, so the service must release its finaliser when it fails the
+    launch: the call's report and chain stay alive otherwise, for as long as the service does."""
+    service = open_service(project, services)
+    held: list[weakref.ref[ResultFinaliser]] = []
+
+    def watch(inner: ResultFinaliser) -> ResultFinaliser:
+        held.append(weakref.ref(inner))
+        return inner
+
+    outcome = start_job(service, start_of([str(tmp_path / "no-such-program")]), wrap=watch)  # type: ignore[arg-type]
+    assert isinstance(outcome, Refused)
+    assert outcome.code == "jobs.launch_failed"
+    gc.collect()
+    assert [ref() for ref in held] == [None]
 
 
 # -- no result to serve --------------------------------------------------------------------------------------------
@@ -448,7 +535,7 @@ def test_a_missing_result_of_a_repeatable_kind_reruns_the_original_call_under_a_
     lookups = [refused(job_result(service, job_id), "jobs.result_missing") for _ in range(2)]
     assert lookups[0].next_actions == lookups[1].next_actions
     (action,) = lookups[0].next_actions
-    assert action.tool == "jobs.start"
+    assert action.tool == SYNTHETIC_START
     arguments = dict(action.arguments or {})
     key = arguments.pop("idempotency_key")
     assert key != KEY
@@ -532,7 +619,7 @@ def test_a_failed_jobs_kept_result_outlives_a_fresh_run_of_its_key_that_fails_to
     old = run_to_end(service, start_of(FAILS, arguments=dict(CALL)), counted)
     relaunch = start_job(service, start_of([str(tmp_path / "no-such-program")], arguments=dict(CALL)))
     assert isinstance(relaunch, Refused) and relaunch.code == "jobs.launch_failed"
-    assert relaunch.finding.subject == "jobs.start"
+    assert relaunch.finding.subject == SYNTHETIC_START
     returned = counted.returned[old]
     assert delivered(job_result(service, old)) == returned
     assert rows(project)[old]["resultSha256"] == hashlib.sha256(returned).hexdigest()
