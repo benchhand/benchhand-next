@@ -60,6 +60,7 @@ pythonpath = [
   "tools/specs",
   "tools/replay",
   "tools/release",
+  "tools/chain_run",
 ]
 addopts = "-q -m 'not wheel'"
 markers = [
@@ -77,8 +78,8 @@ exclude = [
   "tools/probe",
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
-# tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/catalogue, tools/specs, tools/replay and
-# tools/release are imported by their tests through pytest's pythonpath, not installed.
+# tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/catalogue, tools/specs, tools/replay,
+# tools/release and tools/chain_run are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -89,6 +90,7 @@ extraPaths = [
   "tools/specs",
   "tools/replay",
   "tools/release",
+  "tools/chain_run",
 ]
 
 [tool.vulture]
