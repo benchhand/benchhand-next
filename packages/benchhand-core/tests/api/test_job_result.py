@@ -12,18 +12,23 @@ code and the table's result, and none raises.
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import io
 import json
 import os
 import re
+import weakref
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Envelope as CheckedEnvelope
+from benchhand_contracts import ProvenanceStamp, violations
 from benchhand_contracts.models.jobs.job_schema import JobStatus, ReRunCall
+from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 from benchhand_core.jobs import (
     Delivered,
     JobService,
@@ -35,6 +40,7 @@ from benchhand_core.jobs import (
     job_result,
 )
 from benchhand_core.jobs import service as service_module
+from benchhand_core.jobs.finalise import ResultFinaliser
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.middleware.digest import canonical_json
 from job_support import EMPTY_RESULT, STARTUP_SECONDS, journal_row, python, rows, wait_until
@@ -43,6 +49,8 @@ from pydantic import JsonValue
 from api.chain_jobs import (
     NO_ARGUMENTS,
     Counted,
+    audit_entries,
+    completion_entries,
     start_job,
 )
 
@@ -192,6 +200,142 @@ def test_a_kept_result_whose_bytes_changed_is_served_as_it_now_reads(
     kept(project, job_id).write_bytes(edited)
     assert delivered(job_result(service, job_id)) == edited
     assert rows(project)[job_id]["resultSha256"] == digest
+
+
+# -- the chain's finaliser ------------------------------------------------------------------------------------------
+
+WRITES_BAD_PAYLOAD = (
+    "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"answer\": \"forty-two\"}')"
+)
+ANSWER_PAYLOAD = {
+    "type": "object",
+    "required": ["answer"],
+    "properties": {"answer": {"type": "integer"}},
+}
+"""The payload contract of the synthetic jobs.start in the tests that check a job's result against it."""
+
+
+def kept_envelope(counted: Counted, job_id: str) -> dict[str, Any]:
+    """The envelope a job was finalised to, checked against the envelope contract and its stamp against the
+    provenance contract."""
+    wire = json.loads(counted.returned[job_id])
+    CheckedEnvelope.model_validate(wire)
+    assert violations(PROVENANCE_SCHEMA_ID, wire["provenance"]) == []
+    ProvenanceStamp.model_validate(wire["provenance"])
+    return wire
+
+
+def test_each_finished_job_is_finalised_once_under_the_starting_tools_descriptor_and_audited_once(
+    project: Path, services: ExitStack
+) -> None:
+    """Spec 011 FR-062, FR-023: a succeeded, a cancelled and a failed job with no output are each handed to the
+    chain's finaliser once. Each result is an envelope that names the starting tool, carries its provenance stamp
+    and validates against the tool's payload contract; each writes exactly one completion audit entry, whose job
+    id is the job's; and the row's resultSha256 is the sha256 of the bytes the finaliser returned."""
+    service = open_service(project, services)
+    counted = Counted()
+    succeeded = run_to_end(service, start_of(python(WRITES_OUTPUT), arguments=dict(CALL)), counted)
+    failed = run_to_end(service, start_of(FAILS), counted)
+    started = start_job(service, start_of(SLEEP), wrap=counted)
+    assert isinstance(started, Started)
+    cancelled = started.handle.job_id
+    cancel_job(service, cancelled)
+
+    assert sorted(finished.job_id for finished in counted.handed) == sorted([succeeded, failed, cancelled])
+    expected = {succeeded: "ok", failed: "error", cancelled: "error"}
+    for job_id, status in expected.items():
+        wire = kept_envelope(counted, job_id)
+        assert (wire["status"], wire["provenance"]["tool"]) == (status, "jobs.start")
+        [entry] = completion_entries(service, job_id)
+        assert (entry["status"], entry["tool"]) == (status, "jobs.start")
+        assert entry["job_id"] == job_id == next(f.job_id for f in counted.handed if f.job_id == job_id)
+        assert rows(project)[job_id]["resultSha256"] == hashlib.sha256(counted.returned[job_id]).hexdigest()
+    assert wire_codes(counted, failed) == ["chain.job.output_invalid"]
+    assert wire_codes(counted, cancelled) == ["chain.job.output_invalid"]
+    assert json.loads(counted.returned[succeeded])["payload"] == {"answer": 42}
+
+
+def wire_codes(counted: Counted, job_id: str) -> list[str]:
+    return [finding["code"] for finding in json.loads(counted.returned[job_id])["findings"]]
+
+
+def test_a_job_result_is_validated_against_the_starting_tools_payload_contract(
+    project: Path, services: ExitStack
+) -> None:
+    """Spec 011 FR-023: the finaliser runs the tool's outbound validation, so output the payload contract refuses
+    ends as an error whose finding says so, and output it accepts ends ok."""
+    service = open_service(project, services)
+    counted = Counted()
+    good = start_job(service, start_of(python(WRITES_OUTPUT)), wrap=counted, payload=ANSWER_PAYLOAD)
+    bad = start_job(service, start_of(python(WRITES_BAD_PAYLOAD)), wrap=counted, payload=ANSWER_PAYLOAD)
+    assert isinstance(good, Started) and isinstance(bad, Started)
+    for started in (good, bad):
+        job_id = started.handle.job_id
+        assert wait_until(
+            lambda job_id=job_id: service.status(job_id).status not in (JobStatus.queued, JobStatus.running),
+            STARTUP_SECONDS,
+        )
+    assert kept_envelope(counted, good.handle.job_id)["status"] == "ok"
+    refused_wire = kept_envelope(counted, bad.handle.job_id)
+    assert refused_wire["status"] == "error"
+    assert [finding["code"] for finding in refused_wire["findings"]] == ["chain.validation.result_invalid"]
+
+
+def test_an_interrupted_job_is_not_finalised_and_writes_no_completion_entry(
+    project: Path, pids: Pids, services: ExitStack
+) -> None:
+    """Spec 011 FR-062: a job a restart interrupted has no result, so no completion audit entry is written for it."""
+    row = journal_row(project, pids, arguments=dict(CALL))
+    service = open_service(project, services)
+    refused(job_result(service, row["jobId"]), "jobs.not_finalised")
+    assert rows(project)[row["jobId"]]["status"] == "interrupted"
+    assert audit_entries(service) == []
+
+
+def test_lookups_after_the_job_ended_finalise_nothing_more_and_add_no_audit_entry(project: Path) -> None:
+    """FR-059, spec 011 FR-062: two lookups, and one more from a fresh service, read the kept file. The finaliser
+    isn't called again, and no completion entry is added."""
+    counted = Counted()
+    with JobService(project, grace_seconds=0.5) as first:
+        job_id = run_to_end(first, start_of(python(WRITES_OUTPUT), arguments=dict(CALL)), counted)
+        entries = audit_entries(first)
+        assert len(counted.handed) == 1
+        kept_bytes = [delivered(job_result(first, job_id)) for _ in range(2)]
+    with JobService(project, grace_seconds=0.5) as fresh:
+        kept_bytes.append(delivered(job_result(fresh, job_id)))
+        assert audit_entries(fresh) == entries
+    assert kept_bytes == [counted.returned[job_id]] * 3
+    assert len(counted.handed) == 1
+
+
+def test_a_keyed_starts_inputs_digest_is_the_arguments_digest_of_its_audit_entry(
+    project: Path, services: ExitStack
+) -> None:
+    """Spec 011 FR-020, spec 004 S6: the journal row's inputsDigest and the call's audit entry arguments_sha256 are
+    the one digest, the call's arguments without its idempotency key."""
+    service = open_service(project, services)
+    job_id = run_to_end(service, start_of(python(WRITES_OUTPUT), arguments=dict(CALL)))
+    [pending, completion] = [entry for entry in audit_entries(service) if entry["job_id"] == job_id]
+    assert pending["status"] == "pending"
+    assert (
+        rows(project)[job_id]["inputsDigest"] == pending["arguments_sha256"] == completion["arguments_sha256"]
+    )
+
+
+def test_the_service_releases_a_finaliser_once_its_result_is_kept(project: Path, services: ExitStack) -> None:
+    """The finaliser keeps the bytes of its job, so neither the service nor the job's start may keep the finaliser
+    once the result is on disk."""
+    service = open_service(project, services)
+    held: list[weakref.ref[ResultFinaliser]] = []
+
+    def watch(inner: ResultFinaliser) -> ResultFinaliser:
+        held.append(weakref.ref(inner))
+        return inner
+
+    job_id = run_to_end(service, start_of(python(WRITES_OUTPUT), arguments=dict(CALL)), watch)  # type: ignore[arg-type]
+    gc.collect()
+    assert [ref() for ref in held] == [None]
+    assert delivered(job_result(service, job_id))
 
 
 # -- no result to serve --------------------------------------------------------------------------------------------
