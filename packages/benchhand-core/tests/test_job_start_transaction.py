@@ -23,6 +23,7 @@ from typing import Any, cast
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobSettings, JobStatus, ReRunCall
 from benchhand_core.jobs import JobService, JobSpec, JobStart
+from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.identity import process_runs
 from benchhand_core.jobs.journal import (
@@ -161,13 +162,13 @@ class Spawns:
         return worker
 
     def alive(self) -> int:
-        return sum(process_runs(worker.pid, worker.identity) for worker in self.workers)
+        return sum(process_runs(worker.identity.pid, worker.identity.identity) for worker in self.workers)
 
 
 @pytest.fixture
 def spawns(project: Path, monkeypatch: pytest.MonkeyPatch) -> Spawns:
     recorder = Spawns(project)
-    monkeypatch.setattr(service_module, "SupervisedProcess", recorder.spawn)
+    monkeypatch.setattr(process_module, "SupervisedProcess", recorder.spawn)
     return recorder
 
 

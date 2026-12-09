@@ -17,11 +17,12 @@ R9). Nothing is written under `.benchhand/runs/`, the old per-job folder: when i
 with the action to delete it, and it is never read or deleted (FR-002, research R17).
 
 The service has no threads. `status`, `list_jobs`, `cancel`, `report_progress` and `reap` notice jobs that ended,
-reap the supervisor and write the final status. The host calls `reap` periodically so ended jobs do not wait for the
+reap the work and write the final status. The host calls `reap` periodically so ended jobs do not wait for the
 next question about them.
 
-This service signals only the supervisors it started and still holds unreaped; no process id read from a row is
-ever signalled, since the id may have been reused. A job another service started is answered from its row, and it
+The service runs each job's work through the `JobWork` protocol (work.py) and names no process type. This service
+signals only the work it started and still holds; no process id read from a row is ever signalled, since the id
+may have been reused, and jobs that share one identity are judged each by its own row. A job another service started is answered from its row, and it
 is cancelled only once its owner and its supervisor are both gone.
 """
 
@@ -71,7 +72,8 @@ from benchhand_core.jobs.journal import (
     same_request,
 )
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
-from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, BoundedLog, SupervisedProcess
+from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, CommandLauncher
+from benchhand_core.jobs.work import BoundedLog, JobWork, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -85,6 +87,7 @@ JOB_HANDLE_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobHandle"
 JOB_FILE_PATH_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobFilePath"
 IDEMPOTENCY_KEY_FIELD = "idempotency_key"  # the jobs.start descriptor's key field (contracts/jobs/tools.tsp)
 LAUNCH_FAILED = "jobs.launch_failed: the job's program could not be started"  # FR-050
+ERROR_MAX_CHARS = 500  # the contract's bound on a row's `error`
 LEGACY_RUN_FOLDER_ACTION = (
     "delete .benchhand/runs/ by hand once no server runs for the project; nothing reads it"
 )
@@ -104,15 +107,26 @@ class JobSpec:
 
 
 @dataclass(frozen=True)
+class WorkSpec:
+    """Work that is not a command: `launcher` builds the job's `JobWork` once the row is committed (FR-050). It
+    has the other fields of a `JobSpec`, and the launcher gets the cwd, result file and log through `WorkLaunch`."""
+
+    kind: str
+    launcher: WorkLauncher
+    cwd: Path | None = None
+    result_path: Path | None = None
+
+
+@dataclass(frozen=True)
 class JobStart:
     """One start (data-model.md): the tool whose call starts the job, that call's arguments with the idempotency key
-    included, what to run, and the call to name when the kept result is gone, None for a re-run of the original call
+    included, what to run (a `JobSpec` command, or a `WorkSpec`), and the call to name when the kept result is gone, None for a re-run of the original call
     under a fresh key (FR-032). The key is the arguments' `idempotency_key`, and the row's `inputsDigest` is the
     arguments digest without it, as spec 011's audit computes it (FR-020, middleware.digest)."""
 
     tool: str
     arguments: Mapping[str, JsonValue]
-    spec: JobSpec
+    spec: JobSpec | WorkSpec
     recovery_action: ReRunCall | None = None
     finaliser: ResultFinaliser = field(default_factory=KeepOutput)
 
@@ -144,13 +158,13 @@ class StartReport:
 @dataclass
 class _Job:
     """One job of this session. `entry` is its state, which every answer comes from; it is journaled when
-    `journaled`. `output` is the file its worker writes its result to. `process` is the supervisor until reaped."""
+    `journaled`. `output` is the file its worker writes its result to. `work` is the job's work until reaped."""
 
     entry: JobJournalEntry
     output: Path
     journaled: bool
     progress: JobProgress = field(default_factory=lambda: JobProgress(fraction=None, message=None))
-    process: SupervisedProcess | None = None
+    work: JobWork | None = None
 
 
 _StartCall = tuple[str, str]  # a start's tool and its full arguments digest (`_call_of`)
@@ -163,9 +177,13 @@ class _UnconfirmedStart:
     confirms the row."""
 
     call: _StartCall
-    spec: JobSpec
+    launcher: WorkLauncher
     job: _Job
     cwd: Path
+
+
+def _launcher_of(spec: JobSpec | WorkSpec) -> WorkLauncher:
+    return spec.launcher if isinstance(spec, WorkSpec) else CommandLauncher(spec.argv, spec.env)
 
 
 def _call_of(start: JobStart) -> _StartCall:
@@ -254,6 +272,15 @@ def _describe_exit(code: int) -> str:
     return f"the job was killed by signal {-code}" if code < 0 else f"the job exited with status {code}"
 
 
+def _status_unread(entry: JobJournalEntry, error: Exception) -> JobJournalEntry:
+    """`entry` failed: its work is over, but `terminate`, which gives the exit status, raised `error`. The error
+    names the exception's type only, never its text, which may carry an adapter's credentials (FR-053)."""
+    described = (
+        f"the job ended, but its exit status could not be read: terminate raised {type(error).__name__}"
+    )
+    return _revised(entry, status=JobStatus.failed, error=described[:ERROR_MAX_CHARS], finished_at=_now())
+
+
 class JobService:
     def __init__(
         self,
@@ -333,7 +360,7 @@ class JobService:
         it, raises StartUndetermined again while the row still can't be read, and starts fresh once the start was
         dropped."""
         spec = start.spec
-        if not spec.argv:
+        if isinstance(spec, JobSpec) and not spec.argv:
             raise ValueError("a job needs a command")
         cwd = Path(spec.cwd) if spec.cwd is not None else self.project_root
         with self._lock:
@@ -346,7 +373,7 @@ class JobService:
             if replayed is not None:
                 return replayed
             self._jobs[job.entry.job_id] = job
-            self._spawn(job, spec, cwd)
+            self._spawn(job, _launcher_of(spec), cwd)
             return _handle_of(job)
 
     def _unconfirmed_start_of(self, start: JobStart) -> str | None:
@@ -428,7 +455,9 @@ class JobService:
                 raise
             return None
         except StartUndetermined as undetermined:
-            self._unconfirmed[entry.job_id] = _UnconfirmedStart(_call_of(start), start.spec, job, cwd)
+            self._unconfirmed[entry.job_id] = _UnconfirmedStart(
+                _call_of(start), _launcher_of(start.spec), job, cwd
+            )
             raise StartUndetermined(_retry_call(start)) from undetermined
         if replayed is not None:
             return replayed
@@ -457,32 +486,33 @@ class JobService:
         transaction.insert_queued(entry, move_claim_from=holder.job_id)
         return None
 
-    def _spawn(self, job: _Job, spec: JobSpec, cwd: Path) -> None:
+    def _spawn(self, job: _Job, launcher: WorkLauncher, cwd: Path) -> None:
+        """Launch the job's work. The service owns the work once the launcher returns it, so an error after that,
+        closing the log or reading the identity, stops the work before the job is failed as a launch failure."""
         entry = job.entry
-        env = {
-            **os.environ,
-            **spec.env,
-            "BENCHHAND_JOB_ID": entry.job_id,
-            "BENCHHAND_JOB_RESULT": str(job.output),
-        }
         try:
             self._layout.job_logs.mkdir(parents=True, exist_ok=True)
             with open(entry.log_path, "ab") as log:
-                process = SupervisedProcess(
-                    spec.argv,
-                    cwd=cwd,
-                    env=env,
-                    output=BoundedLog(log, self._log_max_bytes),
-                    grace_seconds=self.grace_seconds,
+                job.work = launcher(
+                    WorkLaunch(
+                        job_id=entry.job_id,
+                        cwd=cwd,
+                        output=job.output,
+                        log=BoundedLog(log, self._log_max_bytes),
+                        grace_seconds=self.grace_seconds,
+                    )
                 )
+            identity = job.work.identity
         except BaseException:
+            if job.work is not None:
+                with suppress(Exception):  # the launch error is the one raised
+                    job.work.terminate(self.grace_seconds)
+                job.work = None
             self._record(
                 job, _revised(entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now())
             )
             raise
-        job.process = process
-        running = ProcessIdentity(pid=process.pid, identity=process.identity)
-        self._record(job, _revised(entry, status=JobStatus.running, process=running, started_at=_now()))
+        self._record(job, _revised(entry, status=JobStatus.running, process=identity, started_at=_now()))
 
     # -- the journal ---------------------------------------------------------------------------
 
@@ -539,7 +569,7 @@ class JobService:
         job.journaled = True
         self._jobs[job.entry.job_id] = job
         with suppress(Exception):  # _spawn recorded the launch failure
-            self._spawn(job, unconfirmed.spec, unconfirmed.cwd)
+            self._spawn(job, unconfirmed.launcher, unconfirmed.cwd)
 
     def _row(self, job_id: str) -> JobJournalEntry:
         """The journal row of a job this session doesn't hold."""
@@ -641,16 +671,26 @@ class JobService:
 
     def _reap_job(self, job_id: str) -> JobHandle | None:
         job = self._jobs.get(job_id)
-        if job is None or job.process is None or not job.process.exited():
+        if job is None or job.work is None or not job.work.exited():
             return None
         return self._finish(job, cancelled=False)
 
     def _finish(self, job: _Job, *, cancelled: bool) -> JobHandle:
-        """Stop the job if it still runs, reap its supervisor and record the final status. The outcome is the job's
-        state from here on, whatever becomes of its journal write (FR-008)."""
-        assert job.process is not None
-        code = job.process.terminate()
-        job.process = None
+        """Stop the job if it still runs, reap its work and record the final status. The outcome is the job's
+        state from here on, whatever becomes of its journal write (FR-008). A `terminate` that raises on work that
+        still runs raises, and the job stays tracked for the next reap. On work that is over it can't hold the job
+        back: the job is failed with an error that names the terminate failure."""
+        assert job.work is not None
+        exited = job.work.exited()
+        try:
+            code = job.work.terminate(self.grace_seconds)
+        except Exception as error:
+            if not (exited or job.work.exited()):  # the terminate may have stopped the work before it raised
+                raise
+            job.work = None
+            self._record(job, _status_unread(job.entry, error))
+            return _handle_of(job)
+        job.work = None
         self._record(job, _ended(job.entry, code, cancelled=cancelled))
         return _handle_of(job)
 
@@ -665,9 +705,9 @@ class JobService:
             job = self._jobs.get(job_id)
             if job is None:
                 return self._cancel_unowned(self._row(job_id))
-            if job.process is None:
+            if job.work is None:
                 return _handle_of(job)
-            return self._finish(job, cancelled=not job.process.exited())
+            return self._finish(job, cancelled=not job.work.exited())
 
     def _cancel_unowned(self, entry: JobJournalEntry) -> JobHandle:
         if entry.status in TERMINAL:
@@ -704,10 +744,10 @@ class JobService:
             self._unconfirmed.clear()  # never spawned; the close spawns nothing
             self._confirmed_late.clear()
             for job in list(self._jobs.values()):
-                if job.process is None:
+                if job.work is None:
                     continue
                 try:
-                    self._finish(job, cancelled=not job.process.exited())
+                    self._finish(job, cancelled=not job.work.exited())
                 except Exception as error:  # noqa: BLE001 - every job gets its turn
                     errors.append(error)
             self._catch_up()

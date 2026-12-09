@@ -19,27 +19,22 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+
+from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
-from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES
 from benchhand_core.jobs.supervisor import SUPERVISOR_SCRIPT
+from benchhand_core.jobs.work import BoundedLog, WorkLaunch
 
 DEFAULT_GRACE_SECONDS = 2.0  # TERM to KILL
 _STOP_MARGIN_SECONDS = 5.0  # beyond the grace, for a stuck supervisor to end before it is killed
 
 
-@dataclass(frozen=True)
-class BoundedLog:
-    """Where a command's stdout and stderr go: `file`, which receives at most `max_bytes` bytes of it, then
-    the truncation line (FR-055). The command runs on past the bound."""
-
-    file: IO[bytes]
-    max_bytes: int = DEFAULT_LOG_MAX_BYTES
-
-
 class SupervisedProcess:
-    """`pid` is the supervisor's and `identity` its start identity."""
+    """A `JobWork` (work.py) that is a command under a supervisor. `identity` is the supervisor's pid and start
+    identity, and `provider_id` is None: no provider runs it."""
+
+    provider_id: None = None
 
     def __init__(
         self,
@@ -87,10 +82,10 @@ class SupervisedProcess:
             os.close(write_fd)
         try:
             self._await_start(read_fd)
-            identity = process_identity(self.pid)  # the unreaped supervisor still has it
-            if identity is None:
+            start_identity = process_identity(self.pid)  # the unreaped supervisor still has it
+            if start_identity is None:
                 raise Unsupported(f"the supervisor {self.pid} ended before it could be identified")
-            self.identity = identity
+            self.identity = ProcessIdentity(pid=self.pid, identity=start_identity)
         except BaseException:
             self.terminate()
             raise
@@ -115,14 +110,40 @@ class SupervisedProcess:
         """Whether the command is over and its group gone: the supervisor ended. Reaps it."""
         return self._popen.poll() is not None
 
-    def terminate(self) -> int:
-        """Ask the supervisor to stop the command: TERM to its group, KILL after the grace period.
-        Returns the command's exit status (a negative status is the signal that ended it).
+    def terminate(self, grace_seconds: float | None = None) -> int:
+        """Ask the supervisor to stop the command: TERM to its group, then KILL. The supervisor kills after the
+        grace period it was started with, so pass that one; `grace_seconds` (default: that one) only sets how long
+        this waits for it. Returns the command's exit status (a negative status is the signal that ended it).
         Idempotent."""
+        grace = self.grace_seconds if grace_seconds is None else grace_seconds
         if self._popen.returncode is None:
             try:
                 self._popen.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
-                return self._popen.wait(timeout=self.grace_seconds + _STOP_MARGIN_SECONDS)
+                return self._popen.wait(timeout=grace + _STOP_MARGIN_SECONDS)
             except subprocess.TimeoutExpired:
                 self._popen.kill()  # the supervisor's anchor then kills the group
         return self._popen.wait()
+
+
+@dataclass(frozen=True)
+class CommandLauncher:
+    """The `WorkLauncher` of a `JobSpec`: starts `argv` under a supervisor. `env` is added to the service's
+    environment, and the job finds its id in BENCHHAND_JOB_ID and its result file in BENCHHAND_JOB_RESULT."""
+
+    argv: Sequence[str]
+    env: Mapping[str, str]
+
+    def __call__(self, launch: WorkLaunch) -> SupervisedProcess:
+        env = {
+            **os.environ,
+            **self.env,
+            "BENCHHAND_JOB_ID": launch.job_id,
+            "BENCHHAND_JOB_RESULT": str(launch.output),
+        }
+        return SupervisedProcess(
+            self.argv,
+            cwd=launch.cwd,
+            env=env,
+            output=launch.log,
+            grace_seconds=launch.grace_seconds,
+        )

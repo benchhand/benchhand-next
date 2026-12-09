@@ -31,6 +31,7 @@ from benchhand_core.jobs import (
     UnknownJob,
 )
 from benchhand_core.jobs import journal as journal_module
+from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.errors import JobResultTooLarge
 from benchhand_core.jobs.identity import process_identity
@@ -303,7 +304,7 @@ def _refused_start(
     """Start a job in a service of `root` and return the refusal, checking that no worker was spawned and
     no row was committed."""
     spawned: list[object] = []
-    monkeypatch.setattr(service_module, "SupervisedProcess", lambda *args, **kwargs: spawned.append(args))
+    monkeypatch.setattr(process_module, "SupervisedProcess", lambda *args, **kwargs: spawned.append(args))
     root.mkdir(parents=True)
     with JobService(root, grace_seconds=0.5) as jobs:
         with pytest.raises(ContractRefusal) as refused:
@@ -673,14 +674,14 @@ def test_the_row_is_committed_queued_before_the_worker_is_spawned(
 ) -> None:
     """FR-050: the spawn sees the committed `queued` row, read by another connection."""
     seen: list[dict[str, Any]] = []
-    real = service_module.SupervisedProcess
+    real = process_module.SupervisedProcess
 
     def spawn_after_reading(*args: Any, **kwargs: Any) -> SupervisedProcess:
         [row] = rows(project).values()
         seen.append(row)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(service_module, "SupervisedProcess", spawn_after_reading)
+    monkeypatch.setattr(process_module, "SupervisedProcess", spawn_after_reading)
     handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
     [row] = seen
     assert (row["jobId"], row["status"], row["process"], row["startedAt"]) == (
