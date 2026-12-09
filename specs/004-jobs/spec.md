@@ -293,7 +293,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
     an error naming the limit, and every such job is finalised with no output. A finalised result over the
     cap isn't kept, and `jobs.result` names it durably (FR-049).
   - `writer_hold_ms` bounds the start transaction of FR-050 step 1, which holds no spawn. A transaction that
-    hasn't committed within it rolls back, nothing is spawned, and the start answers `jobs.journal_busy`.
+    hasn't committed within it rolls back, and a keyed start spawns nothing and answers `jobs.journal_busy`; an unkeyed start runs from memory (FR-007).
 
   The 8 MiB result cap is a constant (ADR-0026, cut 8). `jobs.writer_wait_ms` and
   `jobs.writer_hold_ms` stay settings, because they bound waits (ADR-0024; security review S5).

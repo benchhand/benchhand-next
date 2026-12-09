@@ -83,7 +83,6 @@ CALL: dict[str, JsonValue] = {
 }
 # The codes of the finding table that these three operations never answer, and why.
 NOT_THESE_OPERATIONS = {
-    "jobs.too_many_running": "the running-job limit is bhn-bfou's",
     "jobs.not_finalised": "jobs.result's (bhn-mol-zg6.4)",
     "jobs.result_missing": "jobs.result's (bhn-mol-zg6.4)",
     "jobs.result_too_large": "jobs.result's (bhn-mol-zg6.4)",
@@ -616,6 +615,13 @@ def journal_busy(case: Case) -> list[Outcome]:
     return [outcome]
 
 
+def too_many_running(case: Case) -> list[Outcome]:
+    service = JobService(case.project, grace_seconds=0.5, max_running_jobs=1)
+    case.services.enter_context(service)
+    assert isinstance(start_job(service, command(SLEEP)), Started)
+    return [start_job(service, command(SLEEP))]
+
+
 def start_undetermined(case: Case) -> list[Outcome]:
     case.monkeypatch.setattr(JobJournal, "confirm_queued", unconfirmed)
     return [start_job(case.service(), keyed())]
@@ -647,6 +653,7 @@ CASES: dict[str, Callable[[Case], list[Outcome]]] = {
     "jobs.key_conflict": key_conflict,
     "jobs.journal_unavailable": journal_unavailable,
     "jobs.journal_busy": journal_busy,
+    "jobs.too_many_running": too_many_running,
     "jobs.start_undetermined": start_undetermined,
     "jobs.launch_failed": launch_failed,
     "jobs.owned_elsewhere": owned_elsewhere,
@@ -661,6 +668,7 @@ NEXT_TOOLS = {
     "jobs.journal_unavailable": ["jobs.start", "jobs.start"],
     "jobs.start_undetermined": ["jobs.start"],
     "jobs.owned_elsewhere": ["jobs.status"],
+    "jobs.too_many_running": ["jobs.status"],
 }
 
 

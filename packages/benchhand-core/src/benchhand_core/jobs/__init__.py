@@ -23,6 +23,7 @@ from benchhand_core.jobs.errors import (
     OwnedElsewhere,
     ProviderNotApproved,
     RecordError,
+    TooManyRunning,
     UnknownJob,
     UnknownKind,
 )
@@ -91,6 +92,7 @@ __all__ = [
     "StartOutcome",
     "StartReport",
     "Started",
+    "TooManyRunning",
     "UnjudgedStaging",
     "Unknown",
     "UnknownJob",
