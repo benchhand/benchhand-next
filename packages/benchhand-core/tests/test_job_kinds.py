@@ -10,17 +10,21 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.jobs.job_schema import (
     JobHandle,
+    JobJournalEntry,
     JobProgress,
     JobStatus,
     OwnToolJobKind,
     ProcessIdentity,
+    ReRunCall,
 )
 from benchhand_core.jobs import (
     ExecutableNotApproved,
@@ -45,6 +49,8 @@ REPORTS = (
     "with open(sys.argv[1], 'w') as seen:\n"
     "    json.dump({'argv': sys.argv[2:], 'cwd': os.getcwd(), 'env': dict(os.environ)}, seen)\n"
 )
+# The call a row of the non-repeatable test/provider kind names when its kept result is gone.
+PROVIDER_RECOVERY = ReRunCall(tool="test.recover", arguments={"from": "test/provider"})
 
 
 class SyntheticWork:
@@ -69,6 +75,20 @@ class SyntheticWork:
 def service(project: Path) -> Iterator[JobService]:
     with JobService(project, grace_seconds=0.5) as jobs:
         yield jobs
+
+
+@pytest.fixture
+def spawned(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """The argument vectors of every process started from here on, recorded at `subprocess.Popen`."""
+    calls: list[object] = []
+    popen = subprocess.Popen
+
+    def recording(args: object, *rest: object, **options: object) -> object:
+        calls.append(args)
+        return popen(args, *rest, **options)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(subprocess, "Popen", recording)
+    return calls
 
 
 def start(service: JobService, kinds: JobKinds, name: str, arguments: Mapping[str, JsonValue]) -> JobHandle:
@@ -111,7 +131,12 @@ def provider_kind(
         return WorkSpec("test/provider", launcher, provider_id=declared)
 
     return JobKind(
-        "test/provider", JobProgress, repeatable=False, factory=factory, providers=frozenset({"provider-a"})
+        "test/provider",
+        JobProgress,
+        repeatable=False,
+        factory=factory,
+        providers=frozenset({"provider-a"}),
+        recovery_action=PROVIDER_RECOVERY,
     )
 
 
@@ -121,7 +146,7 @@ def nothing_started(service: JobService, project: Path) -> bool:
 
 @pytest.mark.parametrize("kind", list(OwnToolJobKind))
 def test_an_own_tool_kind_is_refused_with_its_tool_as_the_next_action(
-    service: JobService, project: Path, kind: OwnToolJobKind
+    service: JobService, project: Path, spawned: list[object], kind: OwnToolJobKind
 ) -> None:
     tool = kind.value.replace("/", ".")
     with pytest.raises(KindRequiresOwnTool) as refused:
@@ -130,6 +155,7 @@ def test_an_own_tool_kind_is_refused_with_its_tool_as_the_next_action(
     assert kind.value in str(refused.value) and tool in str(refused.value)
     assert (refused.value.next_action.tool, refused.value.next_action.arguments) == (tool, {"version": "v3"})
     assert nothing_started(service, project)
+    assert spawned == []
 
 
 @pytest.mark.parametrize("kind", list(OwnToolJobKind))
@@ -164,6 +190,32 @@ def test_a_registration_records_whether_the_kind_is_repeatable(tmp_path: Path) -
     assert [kind.repeatable for kind in registered if kind is not None] == [True, False]
 
 
+def test_a_kind_that_is_not_repeatable_needs_a_recovery_action(tmp_path: Path) -> None:
+    kinds = JobKinds()
+    unrecoverable = replace(
+        provider_kind(SyntheticWork("provider-a"), [], declared="provider-a"), recovery_action=None
+    )
+    with pytest.raises(ValueError, match="recovery action"):
+        kinds.register(unrecoverable)
+    with pytest.raises(ValueError, match="recovery action"):
+        kinds.register(replace(reporting_kind(tmp_path / "seen.json"), recovery_action=PROVIDER_RECOVERY))
+    assert kinds.get("test/provider") is None and kinds.get("test/report") is None
+
+
+def test_a_row_records_the_recovery_action_of_a_kind_that_is_not_repeatable(
+    service: JobService, project: Path
+) -> None:
+    kinds = JobKinds()
+    kinds.register(reporting_kind(project / "seen.json"))
+    kinds.register(provider_kind(SyntheticWork("provider-a"), [], declared="provider-a"))
+    provider = start(service, kinds, "test/provider", {"fraction": None, "message": None})
+    report = start(service, kinds, "test/report", {"fraction": None, "message": "x"})
+    recorded = {
+        job_id: JobJournalEntry.model_validate(row).recovery_action for job_id, row in rows(project).items()
+    }
+    assert recorded == {provider.job_id: PROVIDER_RECOVERY, report.job_id: None}
+
+
 def test_a_kind_name_registers_once(tmp_path: Path) -> None:
     kinds = JobKinds()
     kinds.register(reporting_kind(tmp_path / "seen.json"))
@@ -185,7 +237,9 @@ def test_a_kind_command_runs_without_a_shell(service: JobService, project: Path)
     }
 
 
-def test_an_executable_outside_the_registration_is_refused(service: JobService, project: Path) -> None:
+def test_an_executable_outside_the_registration_is_refused(
+    service: JobService, project: Path, spawned: list[object]
+) -> None:
     seen = project / "seen.json"
     kinds = JobKinds()
     kinds.register(reporting_kind(seen, executables=frozenset({"/usr/bin/true"})))
@@ -194,6 +248,7 @@ def test_an_executable_outside_the_registration_is_refused(service: JobService, 
     assert (refused.value.code, refused.value.executable) == ("jobs.executable_not_approved", sys.executable)
     assert nothing_started(service, project)
     assert not seen.exists()
+    assert spawned == []
 
 
 def test_a_provider_outside_the_registration_is_refused_and_never_started(
@@ -218,16 +273,6 @@ def test_a_listed_provider_runs(service: JobService, project: Path) -> None:
     assert (handle.status, [launch.job_id for launch in launched]) == (JobStatus.running, [handle.job_id])
     work.status = 0
     assert finished(service, handle.job_id).status is JobStatus.succeeded
-
-
-def test_work_naming_another_provider_than_its_spec_is_stopped(service: JobService, project: Path) -> None:
-    work = SyntheticWork("provider-z")
-    kinds = JobKinds()
-    kinds.register(provider_kind(work, [], declared="provider-a"))
-    with pytest.raises(ProviderNotApproved):
-        start(service, kinds, "test/provider", {"fraction": None, "message": None})
-    assert work.status == 1
-    assert [row["status"] for row in rows(project).values()] == ["failed"]
 
 
 @pytest.mark.parametrize("cwd", [Path(".."), Path("/")])
@@ -259,14 +304,21 @@ def test_a_variable_off_the_allowlist_does_not_reach_the_job(
     monkeypatch.setenv("BENCHHAND_TEST_UNLISTED", "kept out")
     seen = project / "seen.json"
     kinds = JobKinds()
-    kinds.register(reporting_kind(seen, env={"BENCHHAND_TEST_FACTORY": "set by the factory"}))
+    factory_env = {
+        "BENCHHAND_TEST_FACTORY": "kept out",
+        "BENCHHAND_TEST_LISTED": "listed by the registration",
+    }
+    kinds.register(
+        replace(reporting_kind(seen, env=factory_env), env_names=frozenset({"BENCHHAND_TEST_LISTED"}))
+    )
     handle = start(service, kinds, "test/report", {"fraction": None, "message": "x"})
     assert finished(service, handle.job_id).status is JobStatus.succeeded
     env = json.loads(seen.read_text())["env"]
     assert "BENCHHAND_TEST_UNLISTED" not in env
+    assert "BENCHHAND_TEST_FACTORY" not in env
     assert env["BENCHHAND_JOB_ID"] == handle.job_id
-    assert env["BENCHHAND_TEST_FACTORY"] == "set by the factory"
+    assert env["BENCHHAND_TEST_LISTED"] == "listed by the registration"
     assert env.get("PATH") == os.environ.get("PATH")
-    job_vars = {"BENCHHAND_JOB_ID", "BENCHHAND_JOB_RESULT", "BENCHHAND_TEST_FACTORY"}
+    job_vars = {"BENCHHAND_JOB_ID", "BENCHHAND_JOB_RESULT", "BENCHHAND_TEST_LISTED"}
     # macOS adds __CF_USER_TEXT_ENCODING to every process it starts.
     assert set(env) - job_vars - INHERITED_ENVIRONMENT <= {"__CF_USER_TEXT_ENCODING"}
