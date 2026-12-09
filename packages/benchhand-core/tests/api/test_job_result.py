@@ -1,0 +1,332 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The jobs.result operation, job_result (spec 004 FR-032, FR-049, FR-051, FR-055, FR-059; critique C3, C4;
+spec 011 A5): the kept result of a finished job, served from its file by a fresh service after a restart, over real
+processes and the project's real state database, run in process.
+
+Every case of the finding table that jobs.result reaches is answered with an outcome whose finding carries that
+code and the table's result, and none raises.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts.models.jobs.job_schema import JobStatus, ReRunCall
+from benchhand_core.jobs import (
+    Delivered,
+    JobService,
+    JobSpec,
+    JobStart,
+    Refused,
+    Started,
+    cancel_job,
+    job_result,
+    start_job,
+)
+from benchhand_core.jobs import service as service_module
+from benchhand_core.jobs.finalise import FinishedJob, KeepOutput
+from benchhand_core.jobs.limits import RESULT_MAX_BYTES
+from benchhand_core.middleware.digest import canonical_json
+from job_support import STARTUP_SECONDS, journal_row, python, rows, wait_until
+from pydantic import JsonValue
+
+Pids = Any  # tests/conftest.py's Pids fixture, which tests/api can't import by name
+DATA_MODEL = Path(__file__).resolve().parents[4] / "specs" / "004-jobs" / "data-model.md"
+SLEEP = python("import time; time.sleep(600)")
+WRITES_OUTPUT = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"answer\": 42}')"
+FAILS = python("raise SystemExit(3)")
+KEY = "build:LMP-0003"
+CALL: dict[str, JsonValue] = {
+    "kind": "kernel/build",
+    "arguments": {"version": "LMP-0003"},
+    "idempotency_key": KEY,
+}
+SEAL_RECOVERY = ReRunCall(tool="version.seal", arguments={"version": "LMP-0003"})
+MARKER = "content-of-the-linked-file"
+
+
+class RecordingFinaliser:
+    """Spec 004's stub finaliser, KeepOutput, that remembers the bytes it returned."""
+
+    def __init__(self) -> None:
+        self.returned: list[bytes] = []
+
+    def finalise(self, finished: FinishedJob) -> bytes:
+        result = KeepOutput().finalise(finished)
+        self.returned.append(result)
+        return result
+
+
+@pytest.fixture
+def services() -> Iterator[ExitStack]:
+    with ExitStack() as stack:
+        yield stack
+
+
+def open_service(project: Path, services: ExitStack) -> JobService:
+    return services.enter_context(JobService(project, grace_seconds=0.5))
+
+
+def start_of(
+    argv: list[str],
+    finaliser: RecordingFinaliser | None = None,
+    *,
+    arguments: dict[str, JsonValue] | None = None,
+    recovery: ReRunCall | None = None,
+) -> JobStart:
+    """A jobs.start of the command `argv`, with `arguments` (none by default) and the job's finaliser."""
+    return JobStart(
+        "jobs.start",
+        arguments or {},
+        JobSpec("kernel/build", argv),
+        recovery,
+        finaliser or RecordingFinaliser(),
+    )
+
+
+def run_to_end(service: JobService, start: JobStart) -> str:
+    started = start_job(service, start)
+    assert isinstance(started, Started), started
+    job_id = started.handle.job_id
+    assert wait_until(
+        lambda: service.status(job_id).status not in (JobStatus.queued, JobStatus.running), STARTUP_SECONDS
+    )
+    return job_id
+
+
+def kept(project: Path, job_id: str) -> Path:
+    return project / ".benchhand" / "logs" / "jobs" / f"{job_id}.result.json"
+
+
+def delivered(outcome: object) -> bytes:
+    """The RFC 8785 bytes of a delivered result."""
+    assert isinstance(outcome, Delivered), outcome
+    return canonical_json(outcome.payload.result)
+
+
+def refused(outcome: object, code: str) -> Refused:
+    """`outcome` as a refusal with `code`, whose result is the finding table's."""
+    assert isinstance(outcome, Refused), outcome
+    assert (outcome.code, outcome.status.value) == (code, finding_table()[code])
+    assert outcome.finding.subject == "jobs.result"
+    return outcome
+
+
+def finding_table() -> dict[str, str]:
+    """Each code of data-model.md's finding table, with its result: `error`, `refused` or `none`."""
+    section = DATA_MODEL.read_text().split("## Finding codes", 1)[1].split("\n## ", 1)[0]
+    return dict(re.findall(r"^\| `(jobs\.[a-z_]+)` \| [^|]+ \| `?(error|refused|none)", section, re.M))
+
+
+def test_the_finding_table_refuses_each_code_that_jobs_result_answers() -> None:
+    table = finding_table()
+    assert {
+        code: table[code] for code in ("jobs.not_finalised", "jobs.result_missing", "jobs.result_too_large")
+    } == {
+        "jobs.not_finalised": "refused",
+        "jobs.result_missing": "refused",
+        "jobs.result_too_large": "refused",
+    }
+    assert table["jobs.result_changed"] == "none"  # superseded: a read doesn't compare the digest
+
+
+# -- the kept result -----------------------------------------------------------------------------------------------
+
+
+def test_a_fresh_service_serves_each_finished_jobs_kept_result_unchanged_on_every_lookup(
+    project: Path,
+) -> None:
+    """FR-049, FR-059, spec 011 A5: a succeeded, a failed (no worker output) and a cancelled job each have a kept
+    result. After the service that ran them is closed, a fresh one returns the bytes the finaliser returned beside
+    the job's handle, and two further lookups return the same bytes."""
+    finaliser = RecordingFinaliser()
+    with JobService(project, grace_seconds=0.5) as first:
+        succeeded = run_to_end(first, start_of(python(WRITES_OUTPUT), finaliser))
+        failed = run_to_end(first, start_of(FAILS, finaliser))
+        started = start_job(first, start_of(SLEEP, finaliser))
+        assert isinstance(started, Started)
+        cancel_job(first, started.handle.job_id)
+        cancelled = started.handle.job_id
+    jobs = {succeeded: JobStatus.succeeded, failed: JobStatus.failed, cancelled: JobStatus.cancelled}
+    returned = dict(zip(jobs, finaliser.returned, strict=True))
+    assert returned[failed] == canonical_json({"status": "failed", "output": None})
+    with JobService(project, grace_seconds=0.5) as fresh:
+        for job_id, status in jobs.items():
+            lookups = [job_result(fresh, job_id) for _ in range(3)]
+            assert [delivered(outcome) for outcome in lookups] == [returned[job_id]] * 3
+            payload = lookups[0].payload  # type: ignore[union-attr]
+            assert (payload.job.job_id, payload.job.status) == (job_id, status)
+            assert hashlib.sha256(returned[job_id]).hexdigest() == rows(project)[job_id]["resultSha256"]
+
+
+def test_a_kept_result_whose_bytes_changed_is_served_as_it_now_reads(
+    project: Path, services: ExitStack
+) -> None:
+    """FR-032, FR-051: a read doesn't compare the file's sha256 with the row's, so an edited file is served as it
+    reads, and the row keeps the digest written at finalisation."""
+    service = open_service(project, services)
+    job_id = run_to_end(service, start_of(python(WRITES_OUTPUT)))
+    digest = rows(project)[job_id]["resultSha256"]
+    edited = canonical_json({"status": "succeeded", "output": {"answer": 43}})
+    kept(project, job_id).write_bytes(edited)
+    assert delivered(job_result(service, job_id)) == edited
+    assert rows(project)[job_id]["resultSha256"] == digest
+
+
+# -- no result to serve --------------------------------------------------------------------------------------------
+
+
+def test_a_running_job_is_not_finalised_with_a_status_next_action(project: Path, services: ExitStack) -> None:
+    """FR-049, critique C4."""
+    service = open_service(project, services)
+    started = start_job(service, start_of(SLEEP))
+    assert isinstance(started, Started)
+    outcome = refused(job_result(service, started.handle.job_id), "jobs.not_finalised")
+    assert [(action.tool, action.arguments) for action in outcome.next_actions] == [
+        ("jobs.status", {"job_id": started.handle.job_id})
+    ]
+
+
+def test_an_interrupted_job_is_not_finalised_with_the_call_that_started_it(
+    project: Path, pids: Pids, services: ExitStack
+) -> None:
+    """FR-012, FR-049: a row whose owner is gone is judged interrupted by a fresh service, which has no result for
+    it and names the call that started it."""
+    row = journal_row(project, pids, arguments={"version": "LMP-0003"})
+    outcome = refused(job_result(open_service(project, services), row["jobId"]), "jobs.not_finalised")
+    assert rows(project)[row["jobId"]]["status"] == "interrupted"
+    assert [(action.tool, action.arguments) for action in outcome.next_actions] == [
+        (row["tool"], {"version": "LMP-0003"})
+    ]
+
+
+def link_to_a_file(path: Path) -> None:
+    linked = path.with_name("elsewhere.json")
+    linked.write_text(f'{{"{MARKER}": true}}')
+    path.unlink()
+    path.symlink_to(linked)
+
+
+def a_directory(path: Path) -> None:
+    path.unlink()
+    path.mkdir()
+    (path / "inner.json").write_text(MARKER)
+
+
+def a_fifo(path: Path) -> None:
+    path.unlink()
+    os.mkfifo(path)
+
+
+def not_json(path: Path) -> None:
+    path.write_bytes(b"\xff" + MARKER.encode())
+
+
+@pytest.mark.parametrize(
+    "replace",
+    [Path.unlink, link_to_a_file, a_directory, a_fifo, not_json],
+    ids=["gone", "link", "directory", "fifo", "not-json"],
+)
+def test_a_kept_result_that_is_gone_or_not_a_regular_file_is_missing_and_its_content_not_served(
+    project: Path, services: ExitStack, replace: Callable[[Path], None]
+) -> None:
+    """FR-051: the file is opened without following a link and read only as a regular file. Anything else is
+    jobs.result_missing, whose outcome holds nothing of what is there; a FIFO isn't waited on."""
+    service = open_service(project, services)
+    job_id = run_to_end(service, start_of(python(WRITES_OUTPUT), arguments=dict(CALL)))
+    replace(kept(project, job_id))
+    outcome = refused(job_result(service, job_id), "jobs.result_missing")
+    assert MARKER not in repr(outcome)
+    assert len(outcome.next_actions) == 1
+
+
+def test_a_missing_result_of_a_repeatable_kind_reruns_the_original_call_under_a_fresh_key(
+    project: Path, services: ExitStack
+) -> None:
+    """FR-032, critique C3: a null recoveryAction names the original call under another key, so following it
+    starts a fresh run rather than replaying the job that lost its result. Each lookup names the same call."""
+    with JobService(project, grace_seconds=0.5) as first:
+        job_id = run_to_end(first, start_of(python(WRITES_OUTPUT), arguments=dict(CALL)))
+    kept(project, job_id).unlink()
+    service = open_service(project, services)
+    lookups = [refused(job_result(service, job_id), "jobs.result_missing") for _ in range(2)]
+    assert lookups[0].next_actions == lookups[1].next_actions
+    (action,) = lookups[0].next_actions
+    assert action.tool == "jobs.start"
+    arguments = dict(action.arguments or {})
+    key = arguments.pop("idempotency_key")
+    assert key != KEY
+    assert arguments == {"kind": "kernel/build", "arguments": {"version": "LMP-0003"}}
+    rerun = start_of(python(WRITES_OUTPUT), arguments=arguments | {"idempotency_key": key})
+    assert isinstance(start_job(service, rerun), Started)
+
+
+def test_a_missing_result_of_a_kind_that_isnt_repeatable_names_the_recovery_action_recorded_at_start(
+    project: Path, services: ExitStack
+) -> None:
+    """FR-032, critique C3: the starting service is closed, so no JobStart is in memory. A fresh service answers
+    the next action from the row's recoveryAction alone."""
+    with JobService(project, grace_seconds=0.5) as first:
+        job_id = run_to_end(first, start_of(FAILS, arguments=dict(CALL), recovery=SEAL_RECOVERY))
+    kept(project, job_id).unlink()
+    outcome = refused(job_result(open_service(project, services), job_id), "jobs.result_missing")
+    assert [(action.tool, action.arguments) for action in outcome.next_actions] == [
+        ("version.seal", {"version": "LMP-0003"})
+    ]
+
+
+# -- the result cap ------------------------------------------------------------------------------------------------
+
+
+def test_a_kept_file_over_the_cap_is_too_large_and_not_read(project: Path, services: ExitStack) -> None:
+    """FR-055: the fixed 8 MiB cap is checked before the read."""
+    service = open_service(project, services)
+    job_id = run_to_end(service, start_of(python(WRITES_OUTPUT)))
+    kept(project, job_id).write_bytes(b"{" + b" " * RESULT_MAX_BYTES + b"}")
+    outcome = refused(job_result(service, job_id), "jobs.result_too_large")
+    assert outcome.next_actions == ()
+
+
+def test_a_result_over_the_cap_when_finalised_is_too_large_before_and_after_a_restart(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-049, FR-055: a finalised result over the cap isn't kept; its row has resultSha256 and no resultPath, and
+    jobs.result answers jobs.result_too_large for it, never jobs.result_missing, in the session and after it."""
+    monkeypatch.setattr(service_module, "RESULT_MAX_BYTES", 8)
+    with JobService(project, grace_seconds=0.5) as first:
+        job_id = run_to_end(first, start_of(FAILS, arguments=dict(CALL)))
+        row = rows(project)[job_id]
+        assert row["resultPath"] is None and row["resultSha256"] is not None
+        refused(job_result(first, job_id), "jobs.result_too_large")
+    monkeypatch.undo()
+    with JobService(project, grace_seconds=0.5) as fresh:
+        refused(job_result(fresh, job_id), "jobs.result_too_large")
+
+
+# -- a fresh run under the key -------------------------------------------------------------------------------------
+
+
+def test_a_failed_jobs_kept_result_outlives_a_fresh_run_of_its_key_that_fails_to_launch(
+    project: Path, services: ExitStack, tmp_path: Path
+) -> None:
+    """FR-024, FR-050: the key of a failed job starts a fresh run. That run's launch fails, and the old job still
+    serves its kept result with its original sha256."""
+    service = open_service(project, services)
+    finaliser = RecordingFinaliser()
+    old = run_to_end(service, start_of(FAILS, finaliser, arguments=dict(CALL)))
+    relaunch = start_job(service, start_of([str(tmp_path / "no-such-program")], arguments=dict(CALL)))
+    assert isinstance(relaunch, Refused) and relaunch.code == "jobs.launch_failed"
+    assert relaunch.finding.subject == "jobs.start"
+    (returned,) = finaliser.returned
+    assert delivered(job_result(service, old)) == returned
+    assert rows(project)[old]["resultSha256"] == hashlib.sha256(returned).hexdigest()

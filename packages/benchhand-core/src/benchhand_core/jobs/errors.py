@@ -9,7 +9,8 @@ from __future__ import annotations
 import copy
 from collections.abc import Mapping
 
-from benchhand_contracts.models.jobs.job_schema import JobHandle, ReRunCall
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
+from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, ReRunCall
 from pydantic import JsonValue
 
 
@@ -37,9 +38,47 @@ class JobUnverifiable(JobError):
 
 
 class JobResultTooLarge(JobError):
-    """A result file over the fixed result cap (``RESULT_MAX_BYTES``), refused before it is read."""
+    """A refusal: a result over the fixed result cap (``RESULT_MAX_BYTES``), refused before it is read, or a
+    finalised result that was over it and so wasn't kept (FR-049, FR-055)."""
 
     code = "jobs.result_too_large"
+
+
+class NotFinalised(JobError):
+    """A refusal: a jobs.result of a `queued`, `running` or `interrupted` job, which has no kept result (FR-049,
+    critique C4). The next action is jobs.status of the job, or for an `interrupted` one the call that started it
+    (FR-012)."""
+
+    code = "jobs.not_finalised"
+
+    def __init__(self, job_id: str, status: JobStatus, rerun: ReRunCall | None) -> None:
+        super().__init__(f"job {job_id} is {status.value}, so it has no finalised result")
+        if rerun is None:
+            call = ReRunCall(tool="jobs.status", arguments={"job_id": job_id})
+            reason = f"see job {job_id}, which has a result once it has finished"
+        else:
+            call = rerun
+            reason = f"make the call that started job {job_id} again: it was interrupted and has no result"
+        self.next_actions = (_next_action(call, reason),)
+
+
+class ResultMissing(JobError):
+    """A refusal: a jobs.result of a finished job whose kept result is gone, isn't a regular file or can't be read
+    (FR-032, FR-051). `recovery` is the call that makes the result again: the row's `recoveryAction`, or the
+    original call under a fresh key when that is null (critique C3)."""
+
+    code = "jobs.result_missing"
+
+    def __init__(self, job_id: str, cause: str, recovery: ReRunCall) -> None:
+        super().__init__(f"job {job_id}'s kept result {cause}")
+        reason = f"make job {job_id}'s result again, since its kept result can't be served"
+        self.next_actions = (_next_action(recovery, reason),)
+
+
+def _next_action(call: ReRunCall, reason: str) -> EnvelopeNextAction:
+    return EnvelopeNextAction(
+        tool=call.tool, arguments=copy.deepcopy(dict(call.arguments)), reason=reason, needs_user=False
+    )
 
 
 class OwnedElsewhere(JobError):
