@@ -54,16 +54,17 @@ def refreshes(call: CallState) -> bool:
         return False
 
 
-def cut(call: CallState, *, refresh: bool) -> None:
+def cut(call: CallState, *, refresh: bool, send: bool = True) -> None:
     """Refresh the order and guidance of the call's envelope when ``refresh`` holds, the answer of ``refreshes``
-    (spec 008 FR-036), then cut it when the call came through the MCP surface. Findings the steps add after this
-    point are appended, so they change neither."""
+    (spec 008 FR-036), then cut it when ``send`` holds and the call came through the MCP surface. A job's final
+    result is kept, not sent, so its finalise pass gives ``send`` false (spec 011 FR-062). Findings the steps add
+    after this point are appended, so they change neither."""
     before = call.envelope
     if before is None:
         return
     rebuilt = _rebuilt(before) if refresh else None
     after = before if rebuilt is None else _refreshed(rebuilt)
-    if cuts(call.context):
+    if send and cuts(call.context):
         after = bound(after, call.context)
     if after is not before:
         origin = before if rebuilt is None else rebuilt
