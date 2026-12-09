@@ -127,6 +127,26 @@ def test_a_stale_job_whose_interruption_the_journal_only_queued_is_not_cancelled
     assert rows(project)["stale0000001"]["status"] == "interrupted"
 
 
+def test_the_start_report_leaves_out_an_interruption_the_journal_only_queued(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-008: a writer that holds the database through the start leaves the judgement queued, so the report lists
+    no interruption the row doesn't hold. The job answers `interrupted` from the queued write, and a later call
+    writes it."""
+    monkeypatch.setattr(
+        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
+    )
+    journal_row(project, pids)
+    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        service = JobService(project)
+        assert service.start_report.interrupted == ()
+        assert rows(project)["stale0000001"]["status"] == "running"
+        writer.execute("COMMIT")
+    assert service.status("stale0000001").status is JobStatus.interrupted
+    assert rows(project)["stale0000001"]["status"] == "interrupted"
+
+
 def test_a_job_whose_owner_runs_is_left_alone(project: Path, pids: Pids) -> None:
     holder = pids.sleeper()
     journal_row(project, pids, owner={"pid": holder.pid, "identity": process_identity(holder.pid)})

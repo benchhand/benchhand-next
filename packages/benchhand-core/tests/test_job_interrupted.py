@@ -10,14 +10,18 @@ from __future__ import annotations
 import os
 import sqlite3
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts.models.jobs.job_schema import JobStatus
+from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobStatus
 from benchhand_core.jobs import JobError, JobService, JobSpec, JobStart, JobUnverifiable, UnknownJob
+from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.finalise import FinishedJob, KeepOutput
 from benchhand_core.jobs.identity import process_identity
+from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+from benchhand_core.jobs.recovery import OwnerState, judge_owner
 from conftest import Pids
 from job_support import journal_row, python, rows, service_child, wait_until
 
@@ -33,6 +37,18 @@ def raw_row(project: Path, job_id: str) -> tuple[Any, ...]:
             "SELECT job_id, claim_key, status, finished_at, CAST(entry AS BLOB) FROM jobs WHERE job_id = ?",
             (job_id,),
         ).fetchone()
+
+
+def end_row(project: Path, entry: JobJournalEntry, status: JobStatus, finished_at: str) -> None:
+    """Commit `entry` with a final status through a journal of its own, as another service or its owner would."""
+    ended = JobJournalEntry.model_validate(
+        entry.model_dump() | {"status": status, "finished_at": finished_at, "error": None}
+    )
+    journal = JobJournal(JobsStateDatabase(project))
+    try:
+        journal.write(ended)
+    finally:
+        journal.close()
 
 
 def test_a_killed_services_running_jobs_answer_interrupted_with_the_call_that_started_them(
@@ -133,15 +149,19 @@ def test_judging_rows_sends_no_signal(project: Path, pids: Pids, monkeypatch: py
     assert (supervisor.poll(), live_owner.poll()) == (None, None)
 
 
+@pytest.mark.parametrize("final", [None, JobStatus.interrupted, JobStatus.succeeded])
 def test_an_entry_of_another_host_answers_unverifiable_and_its_row_stays_as_written(
-    project: Path, pids: Pids
+    project: Path, pids: Pids, final: JobStatus | None
 ) -> None:
-    """FR-016: the row is reported at the start, every answer about it is unverifiable, and its row is
-    byte-identical afterwards."""
-    journal_row(project, pids, "elsewhere0001", host="another-host")
+    """FR-016: the row, unfinished or final, gets an unverifiable answer to every question, so an interrupted one
+    offers no re-run, and its row is byte-identical afterwards. The start reports it while it is unfinished."""
+    entry = JobJournalEntry.model_validate(journal_row(project, pids, "elsewhere0001", host="another-host"))
+    if final is not None:
+        end_row(project, entry, final, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))  # not pruned at the start
     written = raw_row(project, "elsewhere0001")
     service = JobService(project)
-    assert (service.start_report.interrupted, service.start_report.unverifiable) == ((), ("elsewhere0001",))
+    reported = () if final is not None else ("elsewhere0001",)
+    assert (service.start_report.interrupted, service.start_report.unverifiable) == ((), reported)
     for ask in (service.status, service.cancel, service.rerun_call):
         with pytest.raises(JobUnverifiable, match="cannot be checked from this host") as raised:
             ask("elsewhere0001")
@@ -149,6 +169,27 @@ def test_an_entry_of_another_host_answers_unverifiable_and_its_row_stays_as_writ
     service.close()
     JobService(project).close()
     assert raw_row(project, "elsewhere0001") == written
+
+
+@pytest.mark.parametrize("committed", [JobStatus.interrupted, JobStatus.succeeded])
+def test_a_row_that_turns_final_while_it_is_judged_answers_the_committed_row(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch, committed: JobStatus
+) -> None:
+    """FR-018: between this service's read of the row and its write of `interrupted`, another service commits its
+    own `interrupted`, or the owner commits `succeeded` and exits. The write is refused, and the answer is the
+    committed row, its `finishedAt` included."""
+    service = JobService(project)
+    entry = JobJournalEntry.model_validate(journal_row(project, pids))
+
+    def judged_after_another_write(judged: JobJournalEntry) -> OwnerState:
+        end_row(project, judged, committed, "2026-01-01T00:00:00Z")
+        return judge_owner(judged)
+
+    monkeypatch.setattr(service_module, "judge_owner", judged_after_another_write)
+    handle = service.status(entry.job_id)
+    assert (handle.status, handle.finished_at) == (committed, "2026-01-01T00:00:00Z")
+    assert rows(project)[entry.job_id]["finishedAt"] == "2026-01-01T00:00:00Z"
+    assert rows(project)[entry.job_id]["status"] == committed.value
 
 
 def test_an_unknown_id_gives_the_unknown_job_answer(project: Path) -> None:

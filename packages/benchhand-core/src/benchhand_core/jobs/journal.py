@@ -430,10 +430,13 @@ def _changeable(connection: sqlite3.Connection, job_id: str) -> tuple[str | None
 
 
 def _legal(old_key: str | None, old_status: str, new: _Columns) -> None:
-    """Refuse a write that would change the entry's request key, or move a final status to another."""
+    """Refuse a write that would change the entry's request key, move a final status to another, or write over an
+    `interrupted` row, so the first judgement and its `finishedAt` stay (FR-018)."""
     if old_key != new.idempotency_key:
         raise RowRefused(RowRule.request_key_fixed)
     if old_status in _FINAL_VALUES and old_status != new.status:
+        raise RowRefused(RowRule.final_stays_final)
+    if old_status == JobStatus.interrupted.value:
         raise RowRefused(RowRule.final_stays_final)
 
 

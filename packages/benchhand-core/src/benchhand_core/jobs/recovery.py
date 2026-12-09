@@ -37,10 +37,15 @@ class OwnerState(StrEnum):
 INTERRUPTS = frozenset({OwnerState.orphaned, OwnerState.gone})
 
 
+def of_another_host(entry: JobJournalEntry) -> bool:
+    """Whether `entry` was written on another host, whose processes can't be seen from here (FR-016)."""
+    return entry.host != socket.gethostname()
+
+
 def judge_owner(entry: JobJournalEntry) -> OwnerState:
     """The state of `entry`'s owner. A row of another host is `unverifiable`: its processes can't be seen from here
     (FR-016)."""
-    if entry.host != socket.gethostname():
+    if of_another_host(entry):
         return OwnerState.unverifiable
     try:
         if process_runs(entry.owner.pid, entry.owner.identity):
