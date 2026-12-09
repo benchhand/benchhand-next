@@ -30,5 +30,10 @@ def order_findings[F: BenchhandFinding](findings: Iterable[F]) -> list[F]:
 def first_actionable_finding[F: BenchhandFinding](findings: Iterable[F]) -> F | None:
     """A copy of the finding that comes first after ``order_findings``: the first error, else the first warning,
     else the first information finding. None when there is no finding."""
-    ordered = order_findings(findings)
-    return ordered[0] if ordered else None
+    first: F | None = None
+    for (
+        finding
+    ) in findings:  # copy each new best as it is yielded, as order_findings does: at most three copies
+        if first is None or _RANK[finding.severity] < _RANK[first.severity]:
+            first = finding.model_copy(deep=True)
+    return first
