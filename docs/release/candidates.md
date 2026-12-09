@@ -35,7 +35,7 @@ Each candidate is one review gate. The phase summary is the file that the gate n
 | rc.1 | Phases 0 and 1, approved on 2026-11-27, as built by this pipeline | `docs/phases/phase-0-1.md` | `rc1`: the installed wheels report their version, migrate the reference lamp-arm record and validate it, and `benchhand record migrate` exits 1 with `feature.disabled` while its flag is off |
 | rc.2 | Phase 2a: the record core of specs 003, 005, 006 and 007, with the security cut so far | `docs/phases/phase-2a.md` | `rc2`: the installed wheels validate a `design/` copy of the reference lamp-arm record with no finding, assess its evidence, commit and roll back a record transaction, and take the project lock and create the state database |
 
-`release-gate.toml` lists rc.1 to rc.8, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-0lyy`, rc.5 `bhn-nc2h`, rc.6 `bhn-vbr7`, rc.7 `bhn-fq6s`, rc.8 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.3 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
+`release-gate.toml` lists rc.1 to rc.9, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-bn3w.2`, rc.5 `bhn-0lyy`, rc.6 `bhn-nc2h`, rc.7 `bhn-vbr7`, rc.8 `bhn-fq6s`, rc.9 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.3 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
 
 ## Prerequisites
 
@@ -147,7 +147,7 @@ Run `release-candidate.yml` from the Actions tab (`workflow_dispatch`). Pick the
 
 ## Stable releases
 
-No workflow publishes a stable release yet. A `vX.Y.Z` tag starts `release-candidate.yml`, whose `validate` job fails with an error that names `bhn-bn3w.1`. No release is created, published or unpublished, and no later job runs. Stable publication is tracked in the bead `bhn-bn3w.1`. It is needed only after rc.8, and it ships before 0.3.0 final. release-please cuts candidates only. Its stable mode and the promotion steps come with that bead ([ADR-0027](../adr/0027-release-please.md)).
+No workflow publishes a stable release yet. A `vX.Y.Z` tag starts `release-candidate.yml`, whose `validate` job fails with an error that names `bhn-bn3w.1`. No release is created, published or unpublished, and no later job runs. Stable publication is tracked in the bead `bhn-bn3w.1`. It is needed only after rc.9, and it ships before 0.3.0 final. release-please cuts candidates only. Its stable mode and the promotion steps come with that bead ([ADR-0027](../adr/0027-release-please.md)).
 
 What already exists for it:
 
