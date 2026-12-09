@@ -14,18 +14,20 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_core.jobs import JobService, JobSpec, StagingState, UnjudgedStaging, staging_state
+from benchhand_core.jobs import identity as identity_module
 from benchhand_core.jobs import staging as staging_module
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
-from benchhand_core.jobs.staging import STAGING_ACTION, UnjudgedReason
+from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOffReason
+from benchhand_core.jobs.staging import STAGING_ACTION, UnjudgedReason, judge_staging
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
@@ -46,12 +48,12 @@ def build(project: Path, name: str, *, complete: bool = False) -> Path:
     return folder
 
 
-def ended_row(project: Path, pids: Pids, job_id: str) -> None:
-    """A row whose job ended `failed`, its owner gone."""
+def ended_row(project: Path, pids: Pids, job_id: str, *, days_ago: int = 0) -> None:
+    """A row whose job ended `failed` `days_ago` days ago, its owner gone."""
     entry = JobJournalEntry.model_validate(journal_row(project, pids, job_id))
     done = entry.model_dump(by_alias=True) | {
         "status": "failed",
-        "finishedAt": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "finishedAt": (datetime.now(UTC) - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "exitCode": 1,
     }
     with the_journal(project) as journal:
@@ -115,6 +117,31 @@ def test_a_folder_of_a_running_owner_stays_unreported(project: Path, pids: Pids)
     assert service.start_report.unjudged_staging == ()
 
 
+def test_a_folder_of_a_queued_row_with_no_recorded_supervisor_stays_and_is_reported(
+    project: Path, pids: Pids
+) -> None:
+    """The owner died after it committed the row and before it recorded the supervisor, which may still run the
+    job: the start can't tell that no worker writes into the folder."""
+    journal_row(project, pids, GONE, status="queued")
+    folder = build(project, GONE)
+    service = JobService(project)
+    assert (folder / "results" / "part.txt").is_file()
+    assert service.start_report.unjudged_staging == (
+        UnjudgedStaging(GONE, UnjudgedReason.supervisor_unrecorded, STAGING_ACTION),
+    )
+
+
+def test_a_folder_whose_row_expired_with_its_owner_gone_is_removed_at_the_start(
+    project: Path, pids: Pids
+) -> None:
+    ended_row(project, pids, GONE, days_ago=400)
+    folder = build(project, GONE)
+    service = JobService(project)
+    assert service.start_report.pruned == (GONE,)
+    assert not folder.exists()
+    assert service.start_report.unjudged_staging == ()
+
+
 def test_a_folder_of_an_orphaned_job_stays(project: Path, pids: Pids) -> None:
     journal_row(project, pids, LIVE, process=live_owner(pids))
     folder = build(project, LIVE)
@@ -153,6 +180,42 @@ def test_with_the_journal_off_a_folder_stays_and_is_reported(project: Path, pids
     assert service.start_report.unjudged_staging == (
         UnjudgedStaging(GONE, UnjudgedReason.journal_unavailable, STAGING_ACTION),
     )
+
+
+def test_the_report_names_a_journal_that_the_staging_reads_turned_off(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal_row(project, pids, GONE)
+    build(project, GONE)
+    real_read = JobJournal.read
+
+    def read_then_fail(self: JobJournal, job_id: str) -> object:
+        entry = real_read(self, job_id)
+        self._turn_off(JournalOffReason.cannot_open)
+        return entry
+
+    monkeypatch.setattr(JobJournal, "read", read_then_fail)
+    service = JobService(project)
+    assert service.start_report.journal_off_reason is JournalOffReason.cannot_open
+
+
+def test_a_ps_that_does_not_answer_makes_the_owner_unverifiable(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal_row(project, pids, GONE)
+    build(project, GONE)
+
+    def hang(command: list[str], **kwargs: object) -> object:
+        assert kwargs["timeout"] == identity_module.PS_TIMEOUT_SECONDS == 5
+        raise subprocess.TimeoutExpired(command, 5)
+
+    monkeypatch.setattr(identity_module, "_snapshot", identity_module._ps_snapshot)
+    monkeypatch.setattr(identity_module.subprocess, "run", hang)
+    layout = ProjectLayout(project)
+    with the_journal(project) as journal:
+        judgement = judge_staging(layout, GONE, journal)
+    assert judgement.state is StagingState.unverifiable
+    assert judgement.reason is UnjudgedReason.owner_unverifiable
 
 
 def test_a_folder_a_service_holds_in_memory_stays(project: Path, pids: Pids) -> None:

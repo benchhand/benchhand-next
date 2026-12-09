@@ -11,7 +11,8 @@ A folder is judged in the order of research R8, and the first rule that fits dec
 2. its job is in this service's memory: `running`, kept;
 3. its journal entry's owner is `gone`: `stale`, removed;
 4. the owner is `owned` or `orphaned`: `running`, kept;
-5. a name that isn't a `JobId`, no entry, an unavailable journal or an unverifiable owner: `unverifiable`, kept and
+5. a name that isn't a `JobId`, no entry, an unavailable journal, an unverifiable owner or a `queued` row whose gone
+   owner never recorded its supervisor (the supervisor may still run the job): `unverifiable`, kept and
    named in the start report with its reason and the operator's action (FR-035).
 
 The removal takes the project lock (spec 003 FR-069), checks that `build.json` is still missing, and calls
@@ -28,6 +29,8 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+
+from benchhand_contracts.models.jobs.job_schema import JobStatus
 
 from benchhand_core.jobs.journal import JobJournal, JournalError, UnverifiableEntry
 from benchhand_core.jobs.recovery import OwnerState, judge_owner
@@ -51,7 +54,7 @@ class StagingState(StrEnum):
 
 
 class UnjudgedReason(StrEnum):
-    """Why the start kept a folder that it couldn't remove: the four reasons a folder can't be judged, and the
+    """Why the start kept a folder that it couldn't remove: the five reasons a folder can't be judged, and the
     three that stopped the removal of a stale one. `storage.busy` is the finding code of a project lock held by
     another step."""
 
@@ -59,6 +62,7 @@ class UnjudgedReason(StrEnum):
     no_journal_entry = "staging.no_journal_entry"
     journal_unavailable = "staging.journal_unavailable"
     owner_unverifiable = "staging.owner_unverifiable"
+    supervisor_unrecorded = "staging.supervisor_unrecorded"
     storage_busy = BUSY
     lock_unavailable = "staging.lock_unavailable"
     remove_failed = "staging.remove_failed"
@@ -102,6 +106,9 @@ def judge_staging(
     if isinstance(entry, UnverifiableEntry):
         return StagingJudgement(StagingState.unverifiable, UnjudgedReason.owner_unverifiable)
     match judge_owner(entry):
+        case OwnerState.gone if entry.status is JobStatus.queued and entry.process is None:
+            # The owner died before it recorded the supervisor, which may still run the job (FR-033).
+            return StagingJudgement(StagingState.unverifiable, UnjudgedReason.supervisor_unrecorded)
         case OwnerState.gone:
             return StagingJudgement(StagingState.stale)
         case OwnerState.unverifiable:
@@ -149,6 +156,8 @@ def remove_stale_staging(
 def _remove_under_lock(layout: ProjectLayout, names: list[str]) -> list[UnjudgedStaging]:
     try:
         with ProjectLock.hold(layout.root):
+            if layout.staging.is_symlink():  # swapped while the lock was awaited
+                return []
             return [kept for name in names if (kept := _remove(layout.staging / name)) is not None]
     except StorageBusyError:
         return [UnjudgedStaging(name, UnjudgedReason.storage_busy) for name in names]

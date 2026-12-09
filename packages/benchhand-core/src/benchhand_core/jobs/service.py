@@ -374,16 +374,17 @@ class JobService:
         self.start_report = self._open()
 
     def _open(self) -> StartReport:
+        # Staging is judged before the pruning, which deletes the rows of old final jobs: a folder whose row is
+        # pruned would otherwise be kept as having no entry, though its owner is gone (FR-033).
+        unjudged_staging = remove_stale_staging(self._layout, self._journal, self._jobs)
         with self._lock:
             pruning = self._journal.open()
             judged_interrupted, unverifiable = self._judge_unfinished()
-            off_reason = self._journal.off_reason
         for job_id in pruning.pruned:
             self._delete_job_files(job_id)
-        unjudged_staging = remove_stale_staging(self._layout, self._journal, self._jobs)
         runs = self._layout.machine / "runs"
         return StartReport(
-            journal_off_reason=off_reason,
+            journal_off_reason=self._journal.off_reason,
             pruned=pruning.pruned,
             interrupted=judged_interrupted,
             unverifiable=unverifiable,
