@@ -193,7 +193,7 @@ def start_kind_job(
 def job_status(service: JobService, job_id: str) -> JobOutcome:
     """The handle of `job_id`, from this session's memory or the job's judged row (FR-011, FR-030, FR-032)."""
     try:
-        return _answered(service, service.status(job_id))
+        return _answered(*service.status_answer(job_id))
     except _ANSWERED as error:
         return _not_answered(service, error, JOBS_STATUS_TOOL)
 
@@ -203,7 +203,7 @@ def cancel_job(service: JobService, job_id: str) -> JobOutcome:
     ended keeps its status, so a second cancel answers the first's. A job another live server owns is refused with
     `jobs.owned_elsewhere` (FR-047)."""
     try:
-        return _answered(service, service.cancel(job_id))
+        return _answered(*service.cancel_answer(job_id))
     except _ANSWERED as error:
         return _not_answered(service, error, JOBS_CANCEL_TOOL)
 
@@ -218,10 +218,8 @@ def job_result(service: JobService, job_id: str) -> ResultOutcome:
         return _not_answered(service, error, JOBS_RESULT_TOOL)
 
 
-def _answered(service: JobService, handle: JobHandle) -> Answered:
-    if handle.status is not JobStatus.interrupted:
-        return Answered(handle)
-    return Answered(handle, service.rerun_call(handle.job_id))  # final, so the second look agrees
+def _answered(handle: JobHandle, rerun: ReRunCall | None) -> Answered:
+    return Answered(handle) if rerun is None else Answered(handle, rerun)
 
 
 def _not_answered(service: JobService, error: BaseException, tool: str) -> Unknown | Unverifiable | Refused:

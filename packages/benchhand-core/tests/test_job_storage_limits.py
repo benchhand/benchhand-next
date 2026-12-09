@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobSettings, JobStatus
 from benchhand_core.jobs import (
+    Answered,
     Delivered,
     JobService,
     JobSpec,
@@ -27,7 +28,9 @@ from benchhand_core.jobs import (
     JobWork,
     WorkLaunch,
     WorkSpec,
+    cancel_job,
     job_result,
+    job_status,
 )
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
@@ -283,6 +286,25 @@ def test_a_judging_ask_on_an_idle_service_prunes_in_the_same_operation(
         kept = rows(project)
         assert set(kept) == {"stale0000001"}
         assert kept["stale0000001"]["status"] == "interrupted"
+
+
+@pytest.mark.parametrize("operation", [job_status, cancel_job])
+def test_the_public_reply_of_a_row_the_prune_evicts_keeps_its_interrupted_answer(
+    project: Path, monkeypatch: pytest.MonkeyPatch, pids: Pids, operation: Any
+) -> None:
+    """#308 r3 delta 2: the handle and the rerun action come from one judged entry, so a prune that evicts the row
+    right after judging it (here a clock that went back, so the row sorts oldest) can't turn the reply unknown."""
+    capped(monkeypatch, journal_max_rows=1)
+    with JobService(project, grace_seconds=0.5) as service:
+        monkeypatch.setattr(service_module, "datetime", clock(offset=timedelta(hours=1)))
+        run_to_end(service, WRITES_OUTPUT)
+        monkeypatch.setattr(service_module, "datetime", datetime)
+        journal_row(project, pids)
+        outcome = operation(service, "stale0000001")
+        assert "stale0000001" not in rows(project)  # the prune did evict it
+        assert isinstance(outcome, Answered), outcome
+        assert outcome.handle.status is JobStatus.interrupted
+        assert outcome.rerun_call is not None
 
 
 def test_a_claim_takeover_that_writes_the_old_holder_interrupted_prunes_to_the_row_cap(

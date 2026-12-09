@@ -302,6 +302,14 @@ def _handle(
     )
 
 
+def _answer(job: _Job | None, entry: JobJournalEntry) -> tuple[JobHandle, ReRunCall | None]:
+    """A handle and, for an interrupted job, its next action, both from one entry (FR-012)."""
+    handle = _handle_of(job) if job is not None else _handle(entry)
+    if job is not None:
+        entry = job.entry
+    return handle, (rerun_call(entry) if entry.status is JobStatus.interrupted else None)
+
+
 def _handle_of(job: _Job) -> JobHandle:
     return _handle(job.entry, job.progress, job.output)
 
@@ -985,6 +993,13 @@ class JobService:
             job, entry = self._asked(job_id)
             return _handle_of(job) if job is not None else _handle(entry)
 
+    def status_answer(self, job_id: str) -> tuple[JobHandle, ReRunCall | None]:
+        """`status`, with the next action of an interrupted job (FR-012) built from the same judged entry, so a prune
+        of that row after the judging can't turn the answer into an unknown job (#308 r3)."""
+        with self._lock:
+            job, entry = self._asked(job_id)
+            return _answer(job, entry)
+
     def rerun_call(self, job_id: str) -> ReRunCall:
         """The next action of an interrupted job (FR-012): the call that started it, its tool with the arguments
         it recorded, the kind and the idempotency key included. Raises JobError for a job that isn't interrupted,
@@ -1206,16 +1221,21 @@ class JobService:
         service is cancelled by its row alone, so a journal that went off before that write took it raises
         JournalUnavailable, and a write the journal only queued raises JournalBusy; the job stays as its row holds
         it, and the queued write is written at a later call (FR-008)."""
+        return self.cancel_answer(job_id)[0]
+
+    def cancel_answer(self, job_id: str) -> tuple[JobHandle, ReRunCall | None]:
+        """`cancel`, with the next action of a job that answers `interrupted` built from the same entry (FR-012)."""
         with self._lock:
             self._catch_up()
             job = self._jobs.get(job_id)
             if job is None:
-                return self._cancel_unowned(self._row(job_id))
-            if job.work is None:
-                return _handle_of(job)
-            return self._finish(job, cancelled=not job.work.exited())
+                handle, entry = self._cancel_unowned(self._row(job_id))
+                return handle, (rerun_call(entry) if entry.status is JobStatus.interrupted else None)
+            if job.work is not None:
+                self._finish(job, cancelled=not job.work.exited())
+            return _answer(job, job.entry)
 
-    def _cancel_unowned(self, entry: JobJournalEntry) -> JobHandle:
+    def _cancel_unowned(self, entry: JobJournalEntry) -> tuple[JobHandle, JobJournalEntry]:
         """Cancel a job of another service, judged first: one whose owner is gone already ended with it, so it
         answers `interrupted` and is never signalled (research R6, FR-015). A row of another host, finished or not,
         is unverifiable (FR-016)."""
@@ -1226,7 +1246,7 @@ class JobService:
             if self._journal.has_queued(entry.job_id):
                 raise JournalBusy()  # the outcome is a queued write, not yet the row's; the next call prunes
             self._prune_after_final()  # after the queued check, so a flush can't drop the write it answers
-            return _handle(entry)
+            return _handle(entry), entry
         raise OwnedElsewhere(entry.job_id, entry.owner.pid)
 
     def close(self) -> None:
