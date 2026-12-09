@@ -52,14 +52,9 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.digest import arguments_digest, canonical_json
+from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from job_support import STARTUP_SECONDS, python, rows, wait_until
-from middleware.conftest import (
-    CONTRACTS,
-    NO_PAYLOAD_ID,
-    assert_findings_match_contract,
-    encoded,
-    open_output_schema,
-)
+from middleware.conftest import CONTRACTS, assert_findings_match_contract, encoded
 from middleware.test_audit_step import entries_in
 from middleware.test_policy_step import STAND_IN_CODE, ShippedFlowStandIn
 from pydantic import JsonValue
@@ -70,8 +65,27 @@ START_INPUT_ID = f"{CONTRACTS}jobs/tools.schema.json#/$defs/JobStartInput"
 arguments near 10 KB that validate."""
 INPUT = "notes.txt"
 INPUT_BYTES = b"the lamp's sweep notes\n"
-PAYLOAD: JsonObject = {"pairs": 30}
-"""What the job's worker writes as its output."""
+OUTPUT_BUNDLE = json.loads((REGISTRY_FOLDER / "jobs.status.output.schema.json").read_text(encoding="utf-8"))
+"""Every synthetic tool's output contract: the generated bundle of ``jobs.status``, the envelope whose payload is
+a ``JobHandle``. No synthetic tool is registered, so the bundle stands in for the one a registry entry would name."""
+PAYLOAD: JsonObject = {
+    "jobId": "job-0001",
+    "kind": "synthetic/sweep",
+    "idempotencyKey": None,
+    "inputsDigest": arguments_digest({}, None),
+    "status": "succeeded",
+    "progress": {"fraction": 1.0, "message": "pair 30 of 30"},
+    "resultPath": "/home/user/lamp/.benchhand/jobs/job-0001.json",
+    "logPath": "/home/user/lamp/.benchhand/logs/jobs/job-0001.log",
+    "exitCode": 0,
+    "error": None,
+    "createdAt": "2026-11-25T05:08:13Z",
+    "startedAt": "2026-11-25T05:08:14Z",
+    "finishedAt": "2026-11-25T05:09:14Z",
+}
+"""A payload the output contract accepts: the job handle that the tools return and the job's worker writes."""
+INVALID_PAYLOAD: JsonObject = {"pairs": 30}
+"""A payload the output contract refuses: it is no job handle."""
 WORKER = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write({json.dumps(PAYLOAD)!r})"
 OVERHEAD_GOAL_MS = 5.0
 """The plan's goal for the chain's overhead per call (plan.md, Performance Goals), an estimate the test reports."""
@@ -102,12 +116,12 @@ def descriptor(
     )
 
 
-def schemas(name: str) -> ToolSchemas:
+def schemas() -> ToolSchemas:
     return ToolSchemas(
         input=ContractReference.model_validate({"id": START_INPUT_ID, "version": "0.1.0"}),
-        payload=ContractReference.model_validate({"id": NO_PAYLOAD_ID, "version": "0.1.0"}),
+        payload=ContractReference.model_validate(OUTPUT_BUNDLE["x-payload"]),
         input_schema=schema_at(START_INPUT_ID),
-        output_schema=open_output_schema(name),
+        output_schema=OUTPUT_BUNDLE,
     )
 
 
@@ -199,7 +213,8 @@ def checked_stamp(result: Envelope, entry: dict[str, Any]) -> dict[str, Any]:
 def _body(bench_of: Callable[[], Bench], name: str) -> Callable[[CallState], Envelope]:
     """The body of each synthetic tool. The read tool reads one input. A sync-or-job tool asked ``as_job`` starts
     its work as a job of the real service with the chain's finaliser and answers ``pending``; else every tool
-    answers ``ok`` at once."""
+    answers ``ok`` at once, with a payload its output contract accepts, or ``INVALID_PAYLOAD`` when asked
+    ``invalid_result``."""
 
     def body(call: CallState) -> Envelope:
         started = time.perf_counter()
@@ -216,7 +231,8 @@ def _body(bench_of: Callable[[], Bench], name: str) -> Callable[[CallState], Env
             start = JobStart(name, call.arguments, spec, finaliser=call.job_finaliser())
             envelope = build(ResultParts(status=EnvelopeStatus.pending, job=bench.service.start(start)))
         else:
-            envelope = build(ResultParts(status=EnvelopeStatus.ok, payload={"tool": name}))
+            payload = INVALID_PAYLOAD if given.get("invalid_result") else PAYLOAD
+            envelope = build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
         bench.body_seconds.append(time.perf_counter() - started)
         return envelope
 
@@ -237,7 +253,7 @@ def bench(project: Path, service: JobService) -> Bench:
     telemetry = StandInTelemetry()
     # At layout a seal may run and a release may not (spec 001, FR-046, FR-057).
     slots = ChainSlots(stage_check=ShippedFlowStandIn(Stage.layout), cache=KeyedCache(), telemetry=telemetry)
-    chain = Chain(tools, slots, schemas={name: schemas(name) for name in declared})
+    chain = Chain(tools, slots, schemas={name: schemas() for name in declared})
     holder.append(Bench(project, service, chain, telemetry))
     return holder[0]
 
@@ -301,31 +317,57 @@ def test_identical_write_calls_carry_equal_stamps(bench: Bench) -> None:
 
 
 MALFORMED = [
-    pytest.param({"arguments": {}}, id="no kind"),
-    pytest.param({**arguments(), "extra": 1}, id="unknown field"),
-    pytest.param({"kind": "synthetic/sweep", "arguments": []}, id="arguments not an object"),
-    pytest.param({"kind": 7, "arguments": {}}, id="kind not a string"),
+    pytest.param({"arguments": {}}, ("", "required"), id="no kind"),
+    pytest.param({**arguments(), "extra": 1}, ("", "additionalProperties"), id="unknown field"),
+    pytest.param(
+        {"kind": "synthetic/sweep", "arguments": []}, ("/arguments", "type"), id="arguments not an object"
+    ),
+    pytest.param({"kind": 7, "arguments": {}}, ("/kind", "type"), id="kind not a string"),
 ]
+"""Each malformed call with the one violation it holds: the JSON pointer of the offending argument and the last
+segment of the schema path, which names the rule it breaks (FR-035)."""
 
 
 @pytest.mark.parametrize("tool", [READ, WRITE, JOB, RELEASE])
-@pytest.mark.parametrize("given", MALFORMED)
+@pytest.mark.parametrize(("given", "violation"), MALFORMED)
 def test_a_malformed_call_gives_error_with_named_findings_and_still_its_entry_and_stamp(
-    bench: Bench, tool: str, given: JsonObject
+    bench: Bench, tool: str, given: JsonObject, violation: tuple[str, str]
 ) -> None:
     result, entry = bench.call(tool, encoded(given))
 
     assert result.status is EnvelopeStatus.error
-    assert result.findings
     assert {finding.code for finding in result.findings} == {findings.VALIDATION_ARGUMENT_INVALID}
-    for finding in result.findings:  # each names the tool and the argument and contract rule it breaks
+    for finding in result.findings:
         assert finding.subject == tool
         assert finding.argument is not None
         assert finding.argument.schema_path.startswith(f"{CONTRACTS}jobs/")
+    assert [
+        (finding.argument.pointer, finding.argument.schema_path.rpartition("/")[2])
+        for finding in result.findings
+        if finding.argument is not None
+    ] == [violation]
     assert_findings_match_contract(result.findings)
     assert bench.runs == []
     assert "arguments_sha256" not in checked_stamp(result, entry)
     assert entry["finding_codes"] == [finding.code for finding in result.findings]
+
+
+@pytest.mark.parametrize("tool", [READ, WRITE, JOB])
+def test_a_result_that_breaks_the_output_contract_gives_error_and_still_its_entry_and_stamp(
+    bench: Bench, tool: str
+) -> None:
+    result, entry = bench.call(tool, encoded(arguments(invalid_result=True)))
+
+    assert bench.runs == [tool]  # the body ran, and its result was refused
+    assert result.status is EnvelopeStatus.error
+    assert findings.VALIDATION_RESULT_INVALID in {finding.code for finding in result.findings}
+    assert_findings_match_contract(result.findings)
+    assert result.payload != INVALID_PAYLOAD
+    assert (entry["tool"], entry["status"]) == (tool, "error")
+    assert findings.VALIDATION_RESULT_INVALID in entry["finding_codes"]
+    assert checked_stamp(result, entry)["tool"] == tool
+    [seen] = bench.telemetry.records
+    assert (seen.tool, seen.status) == (tool, EnvelopeStatus.error)
 
 
 @pytest.mark.parametrize("tool", [READ, JOB])
@@ -402,12 +444,13 @@ def test_the_chains_overhead_per_call_is_reported(bench: Bench, capsys: pytest.C
     bench.call(WRITE, raw)  # the first call creates and prunes the audit folder
     bench.body_seconds.clear()
     totals: list[float] = []
+    timed: list[tuple[str, Envelope]] = []  # each call's id and result, checked after the timing
     for _ in range(OVERHEAD_CALLS):
         calling = bench.context()
         started = time.perf_counter()
         result = bench.chain.call(WRITE, raw, calling)
         totals.append(time.perf_counter() - started)
-        assert result.status is EnvelopeStatus.ok
+        timed.append((calling.call_id, result))
     overheads = sorted((total - body) * 1000 for total, body in zip(totals, bench.body_seconds, strict=True))
     median = statistics.median(overheads)
     p95 = overheads[int(len(overheads) * 0.95) - 1]
@@ -416,4 +459,9 @@ def test_the_chains_overhead_per_call_is_reported(bench: Bench, capsys: pytest.C
             f"\nchain overhead per call, {len(raw)}-byte arguments, {OVERHEAD_CALLS} calls: "
             f"median {median:.2f} ms, p95 {p95:.2f} ms (goal under {OVERHEAD_GOAL_MS} ms, an estimate)"
         )
-    assert len(bench.audit()) == OVERHEAD_CALLS + 1
+    entries = bench.audit()
+    assert len(entries) == OVERHEAD_CALLS + 1
+    for call_id, result in timed:
+        assert result.status is EnvelopeStatus.ok, result.findings
+        [entry] = [entry for entry in entries if entry["call_id"] == call_id]  # exactly one entry per call
+        checked_stamp(result, entry)
