@@ -573,7 +573,7 @@ seal the same label, merge them, and validate.
   their file mean a move cut short: the next open, under the open gate held exclusively, moves each one after
   the newest kept copy that lacks it, or to a fresh kept name, before it connects. Completing a kept copy reports
   `state.reset` and `jobs.journal_reset` for it, as below; `connect_project_database` adds them to the
-  `findings` list its caller passes, which the job journal doesn't pass until bhn-3hdo. Two double faults are
+  `findings` list its caller passes. The job journal no longer opens through it: since bhn-3hdo it opens through the registry, and doesn't report the registry's findings. Two double faults are
   accepted gaps that keep every file: a crash after the last rename reports nothing on the next open, and a
   clock set back between two resets can file the orphaned sidecars under an older kept copy. When the
   fresh open after a finished move-aside fails too, its findings are not reported. The kept copies sit

@@ -886,7 +886,8 @@ def _prepared(
 def _confirm_damage(location: _Location, folder: Path, limits: StateLimits, *, gate_held: bool) -> None:
     """A failed `quick_check` is damage only if it fails again on a fresh connection and the whole file
     reads back. SQLite reports some read failures as diagnostic rows, so a row alone could turn an I/O error
-    into a reset; such a file is unavailable instead.
+    into a reset; such a file is unavailable instead. A second check past its deadline is `check_timeout`, and
+    the file stays in place.
     """
     shown = location.shown(location.name)
     try:
@@ -902,6 +903,8 @@ def _confirm_damage(location: _Location, folder: Path, limits: StateLimits, *, g
         raise outcome from None
     finally:
         _close_as_found(connection)
+    if rows == _TIMED_OUT:
+        raise _unavailable(location, StateUnavailableReason.check_timeout, shown)
     if rows is None or rows == [("ok",)]:
         raise _unavailable(location, StateUnavailableReason.io_error, shown)
     _read_whole(location, folder / location.name)

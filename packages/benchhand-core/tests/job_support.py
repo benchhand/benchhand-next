@@ -20,7 +20,7 @@ from typing import Any
 
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_core.jobs import JobSpec, JobStart
-from benchhand_core.jobs.journal import JobJournal, LocalStateDatabase
+from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
 
 CONTRACT = files("benchhand_contracts") / "schemas" / "jobs" / "job.schema.json"
 
@@ -132,7 +132,7 @@ def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overri
         "logPath": str(project / ".benchhand" / "logs" / "jobs" / f"{job_id}.log"),
     }
     queued = JobJournalEntry.model_validate(fields | {k: v for k, v in overrides.items() if k != "process"})
-    journal = JobJournal(LocalStateDatabase(project))
+    journal = JobJournal(JobsStateDatabase(project))
     try:
         with journal.start() as transaction:
             transaction.insert_queued(queued)

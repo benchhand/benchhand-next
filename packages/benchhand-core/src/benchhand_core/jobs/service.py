@@ -57,12 +57,12 @@ from benchhand_core.jobs.finalise import KeepOutput, ResultFinaliser
 from benchhand_core.jobs.identity import Unsupported, process_identity, process_runs, require_posix
 from benchhand_core.jobs.journal import (
     JobJournal,
+    JobsStateDatabase,
     JournalBusy,
     JournalError,
     JournalOffReason,
     JournalUnavailable,
     JournalWrite,
-    LocalStateDatabase,
     OutcomesUnwritten,
     StartTransaction,
     StartUndetermined,
@@ -284,7 +284,7 @@ class JobService:
         if identity is None:
             raise Unsupported("this process has no identity")
         self._owner = ProcessIdentity(pid=os.getpid(), identity=identity)
-        self._journal = JobJournal(LocalStateDatabase(self.project_root))
+        self._journal = JobJournal(JobsStateDatabase(self.project_root))
         self.start_report = self._open()
 
     def _open(self) -> StartReport:

@@ -13,6 +13,7 @@ import os
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from pathlib import Path
 
 import platformdirs
@@ -1583,6 +1584,35 @@ def test_a_link_put_in_place_before_the_confirmations_read_is_never_followed(
     assert _codes(opening) == [("state.unavailable", "info")]
     assert opening.findings[0].path == ".benchhand/state.sqlite"
     assert len(calls) == 2 and path.is_symlink() and _kept_copies(path.parent) == set()
+
+
+@pytest.mark.parametrize("timed_out_call", [2, 4], ids=["first_confirmation", "under_the_gate"])
+def test_a_confirmation_past_its_deadline_is_check_timeout_and_the_file_and_its_rows_stay(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], timed_out_call: int
+) -> None:
+    """FR-041: a damage confirmation whose `quick_check` ends past its deadline confirms nothing, whether it is the
+    first confirmation or the one repeated under the exclusive gate; the live file keeps its name and its rows."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _bad_freelist(path)
+    before = path.stat().st_ino
+    real_rows = state._check_rows
+    calls: list[int] = []
+
+    def timing_out_at_that_call(
+        connection: sqlite3.Connection, limits: state.StateLimits
+    ) -> list[tuple[str]] | None:
+        calls.append(1)
+        return state._TIMED_OUT if len(calls) == timed_out_call else real_rows(connection, limits)
+
+    monkeypatch.setattr(state, "_check_rows", timing_out_at_that_call)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.check_timeout)
+    assert len(calls) == timed_out_call
+    assert path.stat().st_ino == before and _kept_copies(path.parent) == set()
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT count(*) FROM filler").fetchone() == (400,)
 
 
 # The user folders (FR-042; ledger 003-M11, 010-M5).
