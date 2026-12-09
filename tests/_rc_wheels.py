@@ -46,6 +46,11 @@ def ok(cwd: Path, *command: str | Path) -> str:
     return done.stdout
 
 
+def start(cwd: Path, *command: str | Path) -> subprocess.Popen[str]:
+    """Start ``command`` as ``run`` would, with its stdout on a pipe, for a process the caller ends itself."""
+    return subprocess.Popen(command, cwd=cwd, env=_env(), stdout=subprocess.PIPE, text=True)
+
+
 def install_wheels(root: Path) -> Path:
     """A fresh venv under `root` that holds every workspace wheel: the release's, or ones built from this checkout."""
     assert UV is not None
