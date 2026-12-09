@@ -487,6 +487,9 @@ class JobService:
         self._off_outcomes: set[str] = set()  # jobs whose write the journal, turned off, never took (FR-007)
         self._unconfirmed: dict[str, _UnconfirmedStart] = {}  # starts the journal couldn't confirm (FR-050)
         self._confirmed_late: dict[str, _StartCall] = {}  # calls a later reread spawned, until retried
+        self._prune_due = (
+            False  # a final write was committed or queued since the last prune that ran (FR-055)
+        )
         self._lock = threading.RLock()
         identity = process_identity(os.getpid())
         if identity is None:
@@ -503,6 +506,8 @@ class JobService:
         with self._lock:
             judged_interrupted, unverifiable = self._judge_unfinished()
             pruning = self._journal.open()
+            if not pruning.skipped:
+                self._prune_due = False
         for job_id in pruning.pruned:
             self._delete_job_files(job_id)
         runs = self._layout.machine / "runs"
@@ -567,7 +572,7 @@ class JobService:
             return entry, state
         judged = interrupted(entry, _now())
         try:
-            written = self._journal.write(judged)
+            written = self._write(judged)
         except RowRefused as refused:
             if refused.rule is not RowRule.final_stays_final:
                 raise
@@ -657,6 +662,7 @@ class JobService:
             if job.entry.idempotency_key is None:
                 self._check_capacity()  # a keyed start is checked in its transaction, once its key resolves
             replayed = self._commit_queued(job, start, cwd)
+            self._prune_after_final()  # a claim takeover may have written its old holder `interrupted`
             if replayed is not None:
                 return replayed, True
             self._jobs[job.entry.job_id] = job
@@ -840,6 +846,7 @@ class JobService:
         if holder is not None and takes_over:
             holder = interrupted(holder, _now())
             transaction.write(holder)
+            self._prune_due = True  # pruned once the transaction commits, never inside it
         transaction.insert_queued(entry, move_claim_from=None if holder is None else holder.job_id)
         return None
 
@@ -896,28 +903,35 @@ class JobService:
             return
         self._unwritten.pop(entry.job_id, None)
         try:
-            written = self._journal.write(entry)
+            written = self._write(entry)
         except JournalBusy:
             self._unwritten[entry.job_id] = entry
             return
         if written is JournalWrite.unavailable:
             self._off_outcomes.add(entry.job_id)
 
+    def _write(self, entry: JobJournalEntry) -> JournalWrite:
+        """`JobJournal.write`, every write of a row outside a start transaction. A final row that the journal wrote
+        or queued makes a prune due (FR-055)."""
+        written = self._journal.write(entry)
+        if entry.status in TERMINAL and written is not JournalWrite.unavailable:
+            self._prune_due = True
+        return written
+
     def _catch_up(self) -> None:
-        """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order, and prune
-        after them, as after any final write (FR-055). Then resolve the unconfirmed starts."""
-        deferred = bool(self._journal.queued_writes or self._unwritten)
+        """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order. Then prune
+        when a final write made it due, so a final write that a busy journal deferred, or whose prune was busy, is
+        pruned after at the next call (FR-055). Then resolve the unconfirmed starts."""
         self._journal.flush()
         for job_id, entry in list(self._unwritten.items()):
             try:
-                written = self._journal.write(entry)
+                written = self._write(entry)
             except JournalBusy:
                 break
             if written is JournalWrite.unavailable:
                 self._off_outcomes.add(job_id)
             del self._unwritten[job_id]
-        if deferred:
-            self._prune_after_final()
+        self._prune_after_final()
         self._resolve_unconfirmed()
 
     def _resolve_unconfirmed(self) -> None:
@@ -988,6 +1002,7 @@ class JobService:
         if job is not None:
             return job, job.entry
         entry, state = self._judged(self._row(job_id))
+        self._prune_after_final()  # the judging may have written the row `interrupted`
         if state is OwnerState.unverifiable:
             raise JobUnverifiable(f"job {job_id} cannot be checked from this host")
         return None, entry
@@ -1128,13 +1143,17 @@ class JobService:
         return _handle_of(job)
 
     def _prune_after_final(self) -> None:
-        """Prune the journal by `journal_retention_days` and `journal_max_rows` after a final write has committed,
-        outside any write transaction, so a long session stays bounded (FR-055), and delete the pruned rows' files.
-        A journal that is busy or off prunes nothing here; the next final write or start tries again."""
+        """Prune the journal by `journal_retention_days` and `journal_max_rows` when a final write made it due, after
+        that write and outside any write transaction, so a long session stays bounded (FR-055), and delete the
+        pruned rows' files. A journal that is busy or off prunes nothing here and the prune stays due, so the next
+        call tries again; only a prune that ran clears it."""
+        if not self._prune_due:
+            return
         try:
             pruning = self._journal.prune()
         except JournalError:
             return
+        self._prune_due = False
         for job_id in pruning.pruned:
             self._delete_job_files(job_id)
 
@@ -1196,6 +1215,7 @@ class JobService:
         answers `interrupted` and is never signalled (research R6, FR-015). A row of another host, finished or not,
         is unverifiable (FR-016)."""
         entry, state = self._judged(entry)
+        self._prune_after_final()  # the judging may have written the row `interrupted`
         if state is OwnerState.unverifiable:
             raise JobUnverifiable(f"job {entry.job_id} cannot be checked from this host")
         if entry.status in TERMINAL:

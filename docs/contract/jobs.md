@@ -154,7 +154,12 @@ Spec 24 turns these answers into envelopes. The service returns the replayed han
 - `JobJournal.flush()` writes the queued writes, first in first out, and returns False when contention stopped it (`jobs/journal.py:648-656`). The service calls it at the start of each call.
 - A queued write that a row rule refuses when it is written is reported in `refused_writes` (`jobs/journal.py:185-190,804-816`).
 - `JobJournal.open()` and `JobJournal.prune()` delete the final rows whose `finishedAt` is older than `journal_retention_days`. Then, while more than `journal_max_rows` final rows are left, they delete the oldest final rows by `finishedAt` as a time. The cap counts final rows only, so a queued or running row takes no place under it and is never pruned. Rows that finished in the same second go in the order they turned final: a write that makes a row final moves it to the end of the rowid order, and the prune keeps the row that finished last. A prune that passes neither limit stops after one count, before it takes the writer or sorts a row. The prune reads each candidate's entry only when it deletes or reports that row. They return the deleted job ids. A final row that fails a read rule is kept and reported (`jobs/journal.py:463-530,724-730,851-861`).
-- The service prunes at its start, after it writes the abandoned rows `interrupted`. It prunes again after each final write that commits: a reaped job's, a launch failure's, and a deferred write that a later call's catch-up writes (`jobs/service.py`, `_open`, `_finish`, `_spawn`, `_catch_up` and `_prune_after_final`). A journal that is busy or off prunes nothing then, and the next final write tries again.
+- The service prunes at its start, after it writes the abandoned rows `interrupted`. Each final write it commits or queues makes a prune due:
+  - a reaped job's final row, or a launch failure's;
+  - a row that a status ask or a cancel writes `interrupted`;
+  - an old claim holder that a start writes `interrupted`.
+
+  The service prunes after that write, outside any start transaction, and at the start of each later call while the prune is due (`jobs/service.py`, `_open`, `_write`, `_claim`, `_finish`, `_spawn`, `_asked`, `_cancel_unowned`, `start_or_replay`, `_catch_up` and `_prune_after_final`). A journal that is busy or off prunes nothing then, and the prune stays due until one runs.
 - The service deletes each pruned row's files by job id under `.benchhand/logs/jobs/`: `<jobId>.log`, `<jobId>.output.json` and `<jobId>.result.json`, each with a plain unlink. A link there is skipped. A failed delete leaves its file, and the prune goes on. A result path that the caller chose isn't touched (`jobs/service.py`, `_delete_job_files`).
 
 ### The state database

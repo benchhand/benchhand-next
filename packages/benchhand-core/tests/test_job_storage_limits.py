@@ -30,9 +30,10 @@ from benchhand_core.jobs import (
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.finalise import FinishedJob, KeepOutput
-from benchhand_core.jobs.journal import JobJournal
+from benchhand_core.jobs.journal import JobJournal, JournalBusy, Pruning
+from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
-from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.middleware.digest import arguments_digest, canonical_json
 from conftest import Pids
 from job_support import STARTUP_SECONDS, journal_row, python, rows, wait_until
 
@@ -247,6 +248,64 @@ def test_startup_prunes_after_it_writes_the_abandoned_rows_interrupted(
         assert service.start_report.interrupted == ("stale0000001",)
         assert service.start_report.pruned == (finished,)
     assert set(rows(project)) == {"stale0000001"}
+
+
+def test_a_status_ask_that_writes_a_row_interrupted_prunes_to_the_row_cap(
+    project: Path, monkeypatch: pytest.MonkeyPatch, pids: Pids
+) -> None:
+    capped(monkeypatch, journal_max_rows=1)
+    with JobService(project, grace_seconds=0.5) as service:
+        run_to_end(service, WRITES_OUTPUT)
+        journal_row(project, pids)  # another service's job, its owner ended after this service started
+        assert service.status("stale0000001").status is JobStatus.interrupted
+        assert set(rows(project)) == {"stale0000001"}
+
+
+def test_a_claim_takeover_that_writes_the_old_holder_interrupted_prunes_to_the_row_cap(
+    project: Path, monkeypatch: pytest.MonkeyPatch, pids: Pids
+) -> None:
+    capped(monkeypatch, journal_max_rows=1)
+    arguments: dict[str, Any] = {IDEMPOTENCY_KEY_FIELD: "build:1"}
+    keyed = JobStart("jobs.start", arguments, JobSpec("kernel/build", python("import time; time.sleep(600)")))
+    with JobService(project, grace_seconds=0.5) as service:
+        finished = run_to_end(service, WRITES_OUTPUT)
+        journal_row(
+            project,
+            pids,
+            tool="jobs.start",
+            arguments=arguments,
+            idempotencyKey="build:1",
+            inputsDigest=arguments_digest(arguments, IDEMPOTENCY_KEY_FIELD),
+        )
+        fresh = service.start(keyed).job_id
+        kept = rows(project)
+        assert set(kept) == {"stale0000001", fresh}
+        assert kept["stale0000001"]["status"] == "interrupted"
+        assert not any(path.exists() for path in job_files(project, finished))
+
+
+def test_a_prune_that_finds_the_writer_busy_stays_due_and_the_next_call_prunes(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capped(monkeypatch, journal_max_rows=1)
+    monkeypatch.setattr(service_module, "datetime", clock(tick=timedelta(seconds=1)))
+    prune = JobJournal.prune
+    busy: list[bool] = []
+
+    def busy_once(journal: JobJournal) -> Pruning:
+        if not busy:
+            busy.append(True)
+            raise JournalBusy()
+        return prune(journal)
+
+    with JobService(project, grace_seconds=0.5) as service:
+        first = run_to_end(service, WRITES_OUTPUT)
+        monkeypatch.setattr(JobJournal, "prune", busy_once)
+        second = run_to_end(service, WRITES_OUTPUT)  # its final write's prune finds the writer busy
+        assert busy and set(rows(project)) == {first, second}
+        service.status(second)
+        assert set(rows(project)) == {second}
+        assert not any(path.exists() for path in job_files(project, first))
 
 
 # -- the bounded read of a worker output ---------------------------------------------------------------------------
