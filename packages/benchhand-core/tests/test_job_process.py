@@ -294,21 +294,24 @@ def test_pipes_mode_lets_go_of_the_owner_pipes_before_it_reports_started(
         assert wait_until(paused.exists, STARTUP_SECONDS), "the supervisor never reached its release of stdio"
         launcher.join(NOT_STARTED_WINDOW_SECONDS)
         assert launcher.is_alive(), 'the owner read "started" before the supervisor let go of its pipes'
-    finally:
         resume.write_text("go")
         launcher.join(STARTUP_SECONDS)
-    assert not failures and len(launched) == 1
-    process = launched[0]
-    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
-    try:
+        assert not failures and len(launched) == 1
+        process = launched[0]
+        assert process.stdin is not None and process.stdout is not None and process.stderr is not None
         assert readable(process.stdout)
         assert process.stdout.read() == b""
     finally:
-        process.terminate()
-        for pipe in (process.stdout, process.stderr):
-            pipe.close()
-        with suppress(BrokenPipeError):
-            process.stdin.close()
+        resume.write_text("go")
+        launcher.join(STARTUP_SECONDS)
+        for started in launched:
+            started.terminate()
+            for pipe in (started.stdout, started.stderr):
+                if pipe is not None:
+                    pipe.close()
+            if started.stdin is not None:
+                with suppress(BrokenPipeError):
+                    started.stdin.close()
 
 
 def test_the_default_mode_has_no_pipes(tmp_path: Path) -> None:
