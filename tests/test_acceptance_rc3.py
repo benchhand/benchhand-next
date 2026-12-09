@@ -21,13 +21,12 @@ The wheels come from tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the releas
 from __future__ import annotations
 
 import json
-import select
 import shutil
 import signal
 from pathlib import Path
 
 import pytest
-from _rc_wheels import ROOT, UV, install_wheels, ok, start
+from _rc_wheels import ROOT, UV, first_line, install_wheels, ok, start
 
 LAMP_ARM_HW = ROOT / "reference" / "examples" / "lamp-arm" / "hw"
 REPORT_SECONDS = 120.0
@@ -261,8 +260,7 @@ def recovered(venv: Path, tmp_path_factory: pytest.TempPathFactory) -> dict:
     owner = start(project, python, "-c", OWNER, ROOT, project)
     assert owner.stdout is not None
     try:
-        ready, _, _ = select.select([owner.stdout], [], [], REPORT_SECONDS)
-        line = owner.stdout.readline() if ready else ""
+        line = first_line(owner.stdout, REPORT_SECONDS)  # the whole line, bounded, a partial one included
     finally:
         owner.kill()
         owner.wait(timeout=REPORT_SECONDS)
@@ -270,14 +268,19 @@ def recovered(venv: Path, tmp_path_factory: pytest.TempPathFactory) -> dict:
     assert line, "the job service process reported no jobs; its stderr is in the captured output"
     assert owner.returncode == -signal.SIGKILL
     ids = json.loads(line)
-    answers = json.loads(ok(project, python, "-c", RECOVER, ROOT, project, ids["short"], ids["long"]))
+    answers = json.loads(
+        ok(project, python, "-c", RECOVER, ROOT, project, ids["short"], ids["long"], timeout=REPORT_SECONDS)
+    )
     return {"ids": ids, **answers}
 
 
 def test_a_tool_call_through_the_chain_returns_a_valid_envelope_and_one_audit_line(
     venv: Path, project: Path
 ) -> None:
-    assert ok(project, venv / "bin" / "python", "-c", TOOL_CALL, ROOT, project).strip() == "ok"
+    assert (
+        ok(project, venv / "bin" / "python", "-c", TOOL_CALL, ROOT, project, timeout=REPORT_SECONDS).strip()
+        == "ok"
+    )
 
 
 def test_a_job_whose_service_was_killed_is_interrupted_with_its_rerun_call(recovered: dict) -> None:
