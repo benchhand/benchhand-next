@@ -13,8 +13,19 @@ from benchhand_core.jobs.checkpoints import (
     CheckpointStore,
     MemoryCheckpointStore,
 )
-from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobUnverifiable, RecordError, UnknownJob
+from benchhand_core.jobs.errors import (
+    ExecutableNotApproved,
+    JobError,
+    JobNotSucceeded,
+    JobUnverifiable,
+    KindRequiresOwnTool,
+    ProviderNotApproved,
+    RecordError,
+    UnknownJob,
+    UnknownKind,
+)
 from benchhand_core.jobs.identity import Unsupported, process_identity
+from benchhand_core.jobs.kinds import JobKind, JobKinds
 from benchhand_core.jobs.service import (
     JobService,
     JobSpec,
@@ -29,19 +40,25 @@ __all__ = [
     "CheckpointScope",
     "CheckpointStore",
     "Checkpoints",
+    "ExecutableNotApproved",
     "JobError",
     "JobHandle",
+    "JobKind",
+    "JobKinds",
     "JobNotSucceeded",
     "JobService",
     "JobSpec",
     "JobStart",
     "JobUnverifiable",
     "JobWork",
+    "KindRequiresOwnTool",
     "LegacyRunFolder",
     "MemoryCheckpointStore",
+    "ProviderNotApproved",
     "RecordError",
     "StartReport",
     "UnknownJob",
+    "UnknownKind",
     "Unsupported",
     "WorkLaunch",
     "WorkLauncher",
