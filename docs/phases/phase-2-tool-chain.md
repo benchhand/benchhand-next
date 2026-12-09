@@ -1,13 +1,14 @@
 # Phase 2: the tool chain run on a copy of a real record
 
-Status: run for the owner's review gate (bead `bhn-kjc7`, spec 011, `specs/011-tool-contract-middleware/quickstart.md` scenarios 11 to 14). Written 2026-12-09 against `main` at `02532f9b5`. The run used a copy of the test project's `hw/` record. The original was only read. This page gives counts, digests, times and bead ids, and no file name, value or line from the record (constitution X).
+Status: run for the owner's review gate (bead `bhn-kjc7`, spec 011, `specs/011-tool-contract-middleware/quickstart.md` scenarios 11 to 14). Written 2026-12-09 against `main` at `02532f9b5`; the final run used code commit `5b302f849`. The run used a copy of the test project's `hw/` record. The original was only read. This page gives counts, digests, times and bead ids, and no file name, value or line from the record (constitution X).
 
 ## Verdict
 
 - **The built chain works on a real record copy.** `chain_run` ran a synthetic read tool and a synthetic write tool through the real six-step chain from the installed packages. All 405 envelopes validate against the envelope and provenance contracts. All 405 audit lines validate against `tool/audit` and its generated model.
-- **The audit holds no argument value and no record content.** A random marker sat in every call's arguments. Neither the marker nor any long line of the file the read tool read appears in an audit line.
+- **The audit holds names, codes and digests only.** Each entry's tool, status, finding codes and arguments digest match what the run knows of its call. A random marker sat in every call's arguments and appears in no audit line, and neither does a sample of the long lines of the file the read tool read.
 - **The read tool leaves the record byte-identical.** So does the write tool. The tree digest of the copy's `hw/` is the same before the run, after the read calls and after the write calls.
-- **The chain misses the plan's overhead estimate.** The median is about 17 to 19 milliseconds per call, against an estimate of under 5 milliseconds. The plan calls the goal an estimate, and the run doesn't fail on it. The follow-up is `bhn-gs4g4`.
+- **Each call gives the result it should.** The malformed call is an `error` with the finding `chain.validation.argument_invalid`. Every other call is `ok` with no finding, and every read's stamp names the one input it read, by path and digest.
+- **The chain misses the plan's overhead estimate.** The median is about 16 to 19 milliseconds per call, against an estimate of under 5 milliseconds. The plan calls the goal an estimate, and the run doesn't fail on it. The follow-up is `bhn-gs4g4`.
 - **`just check` exits 0.**
 
 ## Commands and exit codes
@@ -16,11 +17,11 @@ Status: run for the owner's review gate (bead `bhn-kjc7`, spec 011, `specs/011-t
 |---|---|---|
 | 1 | `cp -R <test project>/hw <temp folder>/record/hw` | 0 |
 | 2 | `PYTHONPATH=tools/chain_run uv run python -m chain_run --record-copy <temp folder>/record --out <temp folder>/out` | 0 |
-| 3 | `uv run pytest tests/test_chain_run.py` | 0 (5 passed) |
+| 3 | `uv run pytest tests/test_chain_run.py` | 0 (8 passed) |
 | 4 | `just check` (nohup, load average over 5 minutes under 60) | 0 |
 | 5 | `uvx slopvac lint docs/phases/phase-2-tool-chain.md` | 0, 0 errors |
 
-`just check` ran on commit `ecbf83759`: test 273 s, test-wheel 110 s, contracts-check 70 s, typecheck 39 s, reuse 17 s, lint 5 s, spell 4 s, lint-toml 4 s, lint-workflows 5 s, dead-code 7 s. A later commit made one change to `tools/chain_run` and its test, which refuses a second run on a copy that already holds an audit. Ruff, pyright, vulture and `tests/test_chain_run.py` passed on it. `just check` didn't run again.
+Commands 2 to 4 ran on code commit `5b302f849`, after merging `main`. Only this page changed after it.
 
 The tool needs `PYTHONPATH=tools/chain_run`, as the other `tools/` packages need theirs. It isn't installed or packaged.
 
@@ -33,6 +34,8 @@ The copy held 8,294 files. Its tree sha256 was `875c84b3dabefbdad78b167cb8cdb9d3
 - **Calls:** one valid read, one malformed read (an `arguments` value that isn't an object, which gives an `error` envelope with a named finding), one write, and 201 read and 201 write calls with arguments of 9,975 bytes. That is 405 calls, 405 envelopes and 405 audit lines.
 - **Where the output went:** envelopes and a copy of the audit lines went to a temp folder. The chain wrote its own audit under `.benchhand/logs/audit/` in the record copy, outside `hw/`.
 - **A copy that already holds an audit is refused.** A second run on the same copy would mix lines from two runs.
+- **An `--out` folder inside the record copy, or one that already holds files, is refused.** The output must not change the tree the run hashes.
+- **The tree digest** hashes every file, and every link to a file or a folder by its target text, without following it. A folder it can't read stops the run.
 
 ## Checks and results
 
@@ -42,21 +45,24 @@ The copy held 8,294 files. Its tree sha256 was `875c84b3dabefbdad78b167cb8cdb9d3
 | Every audit line validates against `tool/audit` and its generated model | 405 of 405 pass |
 | One audit line per call, with the call's own stamp | pass |
 | No argument value in the audit: a random marker sent in every call's arguments | not found in any line |
-| No record content in the audit: the long lines of the file the read tool read, as they stand and as JSON escapes them | none found |
+| Each entry's tool, status, finding codes and arguments digest equal its call's | 405 of 405 pass |
+| No record content in the audit, a sample: the first 200 long lines of the file the read tool read, as they stand and as JSON escapes them | none found |
+| Each call's status and finding codes, and each read's stamped input by path and digest | 405 of 405 as expected |
 | The record's tree digest, after the read calls and after the write calls | equal to the digest before |
-| The malformed call | `error` with a named finding, and its own audit line |
+| The malformed call | `error` with `chain.validation.argument_invalid`, and its own audit line |
 
 Audit lines hold digests, codes, the tool name, the status and the duration. The stamp of a read call also names its input by a relative path and a digest. That is the contract, and this page doesn't repeat the path.
 
 ## Overhead per call
 
-The overhead of a call is its time less the tool body's time. It includes the audit append. Each tool ran 200 timed calls with 9,975-byte arguments, after one untimed call that creates the audit folder. The host ran other lanes, with a load average of 20 to 30.
+The overhead of a call is its time less the tool body's time. It includes the audit append. Each tool ran 200 timed calls with 9,975-byte arguments, after one untimed call that creates the audit folder. Runs 1 to 3 ran with other lanes on the host, at a load average of 20 to 30; run 4 ran at about 12 to 24.
 
 | Run | Read median (milliseconds) | Read p95 | Write median | Write p95 |
 |---|---|---|---|---|
 | 1 | 19.29 | 28.96 | 18.66 | 24.13 |
 | 2 (on a copy that held an earlier audit, so its envelope checks didn't count) | 16.93 | 19.37 | 19.23 | 25.44 |
-| 3 (the run that exits 0) | 19.43 | 25.64 | 19.00 | 25.48 |
+| 3 | 19.43 | 25.64 | 19.00 | 25.48 |
+| 4 (the final code, the run that exits 0) | 16.27 | 17.36 | 15.86 | 16.77 |
 
 Budgets checked:
 
