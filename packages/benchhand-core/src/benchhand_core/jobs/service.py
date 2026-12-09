@@ -497,8 +497,8 @@ class JobService:
         neither leaves a row (keys.py). A keyed start whose journal is off raises JournalUnavailableRefusal
         (`jobs.journal_unavailable`, FR-025), and one whose journal is busy raises JournalBusy; neither spawns
         anything. An unkeyed one runs from memory (FR-007). A start while `max_running_jobs` jobs run raises
-        TooManyRunning (`jobs.too_many_running`) before any row exists, keyed or not, and leaves the journal as it
-        was, so a keyed replay of a running job is refused too while the service is at the limit.
+        TooManyRunning (`jobs.too_many_running`) before any row exists, and leaves the journal as it was, once the
+        call would create a job. A keyed replay of a job that runs still answers its handle at the limit.
 
         A program that cannot be executed from the job's cwd raises FileNotFoundError or PermissionError, as
         subprocess does, and its row ends `failed` with `jobs.launch_failed`. An invalid kind or tool raises
@@ -548,8 +548,10 @@ class JobService:
                 if retried.status is JobStatus.failed and retried.error == LAUNCH_FAILED:
                     raise LaunchFailed(retried, None)
                 return retried, True
-            self._admit()
+            self._reap_if_full()
             job = self._queue(start)
+            if job.entry.idempotency_key is None:
+                self._check_capacity()  # a keyed start is checked in its transaction, once its key resolves
             replayed = self._commit_queued(job, start, cwd)
             if replayed is not None:
                 return replayed, True
@@ -558,12 +560,15 @@ class JobService:
             self._spawn(job, launcher, cwd)
             return _handle_of(job), False
 
-    def _admit(self) -> None:
-        """Refuse a start while `max_running_jobs` jobs of this service run (FR-055), before any row exists. It
-        looks at memory only, so it holds with the journal off or busy and never touches the journal. Jobs that
-        ended but weren't reaped yet are reaped first, so they don't count. Raises TooManyRunning."""
+    def _reap_if_full(self) -> None:
+        """At the running-job limit, reap the jobs that ended but weren't reaped yet, so they don't count. It runs
+        before the start transaction, which a reap's own journal write must not overlap."""
         if len(self._running()) >= self._max_running_jobs:
             self.reap()
+
+    def _check_capacity(self) -> None:
+        """Refuse a start that would create a job while `max_running_jobs` jobs of this service run (FR-055). It
+        looks at memory only, so it holds with the journal off or busy, and it writes nothing. Raises TooManyRunning."""
         running = self._running()
         if len(running) >= self._max_running_jobs:
             raise TooManyRunning(self._max_running_jobs, running[-1])
@@ -711,7 +716,8 @@ class JobService:
         anything is written. A holder judged `gone` before the transaction, and still unchanged, is written
         `interrupted`. Insert `entry` with the claim, moving it off an old row of the same request that ended
         without success, or return the handle of the row of the same request that holds it while queued, running
-        or succeeded, inserting nothing."""
+        or succeeded, inserting nothing. A start that creates a job is refused at `max_running_jobs` before it
+        writes anything (TooManyRunning); a replay is not."""
         key = entry.idempotency_key
         holder = None if key is None else transaction.claim_holder(key)
         if isinstance(holder, UnverifiableEntry):
@@ -720,14 +726,18 @@ class JobService:
             )
         if holder is not None and key_outcome(holder, entry) is KeyOutcome.conflict:
             raise KeyConflict(holder)
-        if holder is not None and gone is not None and _unchanged(holder, gone):
+        takes_over = holder is not None and gone is not None and _unchanged(holder, gone)
+        if holder is not None and not takes_over and key_outcome(holder, entry) is not KeyOutcome.fresh_run:
+            job = self._jobs.get(holder.job_id)
+            return (
+                _handle_of(job) if job is not None else _handle(holder)
+            )  # a replay creates no job: no limit
+        self._check_capacity()  # the call creates a job: before the claim changes or a row is inserted
+        if holder is not None and takes_over:
             holder = interrupted(holder, _now())
             transaction.write(holder)
-        if holder is None or key_outcome(holder, entry) is KeyOutcome.fresh_run:
-            transaction.insert_queued(entry, move_claim_from=None if holder is None else holder.job_id)
-            return None
-        job = self._jobs.get(holder.job_id)
-        return _handle_of(job) if job is not None else _handle(holder)
+        transaction.insert_queued(entry, move_claim_from=None if holder is None else holder.job_id)
+        return None
 
     def _spawn(self, job: _Job, launcher: WorkLauncher, cwd: Path) -> None:
         """Launch the job's work and journal it running. The service owns the work once the launcher returns it, so an
