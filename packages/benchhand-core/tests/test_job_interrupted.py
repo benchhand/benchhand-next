@@ -157,7 +157,9 @@ def test_an_entry_of_another_host_answers_unverifiable_and_its_row_stays_as_writ
     offers no re-run, and its row is byte-identical afterwards. The start reports it while it is unfinished."""
     entry = JobJournalEntry.model_validate(journal_row(project, pids, "elsewhere0001", host="another-host"))
     if final is not None:
-        end_row(project, entry, final, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))  # not pruned at the start
+        end_row(
+            project, entry, final, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )  # not pruned at the start
     written = raw_row(project, "elsewhere0001")
     service = JobService(project)
     reported = () if final is not None else ("elsewhere0001",)
