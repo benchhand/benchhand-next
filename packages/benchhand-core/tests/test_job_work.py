@@ -19,7 +19,7 @@ from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.process import BoundedLog, SupervisedProcess
 from conftest import Pids
-from job_support import journal_row, rows
+from job_support import EMPTY_RESULT, journal_row, rows
 
 GRACE = 0.5
 IN_PROCESS = ProcessIdentity(pid=os.getpid(), identity="an in-process work")
@@ -50,7 +50,9 @@ class SyntheticWork:
 
 
 def start_of(work: JobWork, kind: str = "provider/request") -> JobStart:
-    return JobStart(tool="jobs.start", arguments={}, spec=WorkSpec(kind, lambda launch: work))
+    return JobStart(
+        tool="jobs.start", arguments={}, spec=WorkSpec(kind, lambda launch: work), finaliser=EMPTY_RESULT
+    )
 
 
 @pytest.fixture
@@ -120,7 +122,7 @@ def test_the_work_is_built_after_the_queued_row_is_committed(jobs: JobService, p
         raise FileNotFoundError("no provider")
 
     with pytest.raises(FileNotFoundError):
-        jobs.start(JobStart("jobs.start", {}, WorkSpec("provider/request", launch)))
+        jobs.start(JobStart("jobs.start", {}, WorkSpec("provider/request", launch), finaliser=EMPTY_RESULT))
     [row] = seen
     assert (row["status"], row["process"]) == ("queued", None)
     [failed] = rows(project).values()
@@ -258,7 +260,7 @@ def test_work_whose_log_fails_to_close_after_the_launch_is_stopped(jobs: JobServ
         return work
 
     with pytest.raises(OSError):
-        jobs.start(JobStart("jobs.start", {}, WorkSpec("provider/request", launch)))
+        jobs.start(JobStart("jobs.start", {}, WorkSpec("provider/request", launch), finaliser=EMPTY_RESULT))
     assert work.terminated_with == [GRACE]
     [row] = rows(project).values()
     assert (row["status"], row["error"]) == ("failed", service_module.LAUNCH_FAILED)

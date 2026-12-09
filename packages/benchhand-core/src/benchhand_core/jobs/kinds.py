@@ -39,6 +39,7 @@ from benchhand_core.jobs.errors import (
     ProviderNotApproved,
     UnknownKind,
 )
+from benchhand_core.jobs.finalise import ResultFinaliser
 from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD
 from benchhand_core.jobs.process import CommandLauncher
 from benchhand_core.jobs.service import OWN_TOOL_KINDS, JobSpec, JobStart, WorkSpec
@@ -95,11 +96,12 @@ class JobKinds:
         arguments: Mapping[str, JsonValue],
         *,
         project_root: Path,
+        finaliser: ResultFinaliser,
         idempotency_key: str | None = None,
     ) -> JobStart:
         """The `JobStart` of a jobs.start call of kind `name` with the kind's `arguments`, checked before anything
         is journaled or spawned. Its arguments are the call's: the kind, the kind's arguments and the key. Its
-        recovery action is the registration's.
+        recovery action is the registration's, and its `finaliser` is the one the starting call passes.
 
         Raises KindRequiresOwnTool for a kind of `OwnToolJobKind` and UnknownKind for an unregistered one. Arguments
         the kind's model refuses raise pydantic's ValidationError (a ValueError). A factory's command whose
@@ -122,6 +124,7 @@ class JobKinds:
             arguments=call,
             spec=_approved(kind, spec, project_root),
             recovery_action=kind.recovery_action,
+            finaliser=finaliser,
         )
 
 

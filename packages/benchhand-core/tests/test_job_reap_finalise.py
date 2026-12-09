@@ -23,17 +23,18 @@ from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
 from benchhand_core.jobs import JobService, JobSpec, JobStart, WorkSpec
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.finalise import FinishedJob, KeepOutput
+from benchhand_core.jobs.finalise import FinishedJob
+from benchhand_core.middleware.digest import canonical_json
 from conftest import Pids
-from job_support import STARTUP_SECONDS, python, rows, running, wait_until
+from job_support import EMPTY_RESULT, STARTUP_SECONDS, python, rows, running, wait_until
 
 WRITES_OUTPUT = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"answer\": 42}')"
 ARGUMENTS = {"kind": "kernel/build", "idempotency_key": "build-1", "nested": {"depth": [1, 2]}}
 
 
 class CountingFinaliser:
-    """Spec 004's stub finaliser, KeepOutput, that remembers every finished job it was handed and what it
-    returned."""
+    """A finaliser that remembers every finished job it was handed and returns the RFC 8785 JSON of its status and
+    output."""
 
     def __init__(self) -> None:
         self.finished: list[FinishedJob] = []
@@ -41,7 +42,8 @@ class CountingFinaliser:
 
     def finalise(self, finished: FinishedJob) -> bytes:
         self.finished.append(finished)
-        self.returned.append(KeepOutput().finalise(finished))
+        output = None if finished.output is None else json.loads(finished.output)
+        self.returned.append(canonical_json({"status": finished.status.value, "output": output}))
         return self.returned[-1]
 
 
@@ -216,7 +218,7 @@ def test_output_and_a_result_over_the_cap_are_not_kept_but_the_digest_is(
     finaliser = CountingFinaliser()
     handle = finished(service, service.start(start_of(WRITES_OUTPUT, finaliser)).job_id)
     [job] = finaliser.finished
-    assert job.output is None  # the worker's 14 bytes are over the cap, and so is what KeepOutput returns
+    assert job.output is None  # the worker's 14 bytes are over the cap, and so is what the finaliser returns
     row = rows(project)[handle.job_id]
     assert (row["resultPath"], row["resultSha256"]) == (
         None,
@@ -239,7 +241,7 @@ def test_a_jobs_start_kind_that_names_a_result_path_is_refused(
     spawned: list[object] = []
     monkeypatch.setattr(process_module, "SupervisedProcess", lambda *args, **kwargs: spawned.append(args))
     with pytest.raises(ValueError, match=f"{spec.kind} job can't choose its result path"):
-        service.start(JobStart("jobs.start", {}, spec))
+        service.start(JobStart("jobs.start", {}, spec, finaliser=EMPTY_RESULT))
     assert (spawned, service.list_jobs(), rows(project)) == ([], [], {})
 
 

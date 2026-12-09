@@ -39,7 +39,7 @@ from benchhand_core.jobs import (
     WorkSpec,
 )
 from benchhand_core.jobs.kinds import INHERITED_ENVIRONMENT
-from job_support import rows, wait_until
+from job_support import EMPTY_RESULT, rows, wait_until
 from pydantic import JsonValue, ValidationError
 
 STARTUP_SECONDS = 120.0
@@ -92,7 +92,9 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> list[object]:
 
 
 def start(service: JobService, kinds: JobKinds, name: str, arguments: Mapping[str, JsonValue]) -> JobHandle:
-    return service.start(kinds.start_of(name, arguments, project_root=service.project_root))
+    return service.start(
+        kinds.start_of(name, arguments, project_root=service.project_root, finaliser=EMPTY_RESULT)
+    )
 
 
 def finished(service: JobService, job_id: str) -> JobHandle:

@@ -72,7 +72,7 @@ from benchhand_core.jobs.errors import (
     TooManyRunning,
     UnknownJob,
 )
-from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob, KeepOutput, ResultFinaliser
+from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob, ResultFinaliser
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
 from benchhand_core.jobs.journal import (
     JobJournal,
@@ -169,7 +169,7 @@ class JobStart:
     arguments: Mapping[str, JsonValue]
     spec: JobSpec | WorkSpec
     recovery_action: ReRunCall | None = None
-    finaliser: ResultFinaliser = field(default_factory=KeepOutput)
+    finaliser: ResultFinaliser = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -850,6 +850,9 @@ class JobService:
                 with suppress(Exception):  # the launch error is the one raised
                     job.work.terminate(self.grace_seconds)
                 job.work = None
+            job.finaliser = (
+                None  # a failed launch is never reaped, so nothing else releases it, written or not
+            )
             # A refused write of the failed row raises here, as itself: then nothing runs, and nothing claims the
             # row says failed.
             self._record(

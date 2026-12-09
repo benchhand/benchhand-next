@@ -37,7 +37,7 @@ from benchhand_core.jobs.keys import JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH
 from benchhand_core.storage import state as state_module
-from job_support import STARTUP_SECONDS, python, rows, wait_until
+from job_support import EMPTY_RESULT, STARTUP_SECONDS, python, rows, wait_until
 from pydantic import JsonValue
 
 KEY = "build:LMP-0003"
@@ -198,7 +198,7 @@ def open_service(
 
 def keyed(argv: list[str] = SLEEP, key: str = KEY) -> JobStart:
     arguments = {"kind": "kernel/build", "arguments": {"version": "LMP-0003"}, "idempotency_key": key}
-    return JobStart("jobs.start", arguments, JobSpec("kernel/build", argv))
+    return JobStart("jobs.start", arguments, JobSpec("kernel/build", argv), finaliser=EMPTY_RESULT)
 
 
 def claims(project: Path) -> dict[str, str | None]:
@@ -281,7 +281,9 @@ def test_a_keyed_start_whose_journal_open_times_out_on_its_check_raises_busy_and
         assert (len(spawns.workers), later.list_jobs()) == (1, [])
         spawns.journaled = False
         unkeyed = later.start(
-            JobStart("jobs.start", {"kind": "kernel/build"}, JobSpec("kernel/build", SLEEP))
+            JobStart(
+                "jobs.start", {"kind": "kernel/build"}, JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT
+            )
         )
         assert len(spawns.workers) == 2 and unkeyed.job_id not in rows(project)
     spawns.journaled = True
@@ -299,7 +301,7 @@ def test_a_keyed_start_whose_arguments_differ_only_as_true_and_1_is_not_a_retry_
 
     def flagged(clean: JsonValue) -> JobStart:
         arguments = {"kind": "kernel/build", "arguments": {"clean": clean}, "idempotency_key": KEY}
-        return JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP))
+        return JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT)
 
     faults.arm(COMMIT, "after")
     undetermined(service, flagged(True))
@@ -412,7 +414,12 @@ def test_an_unkeyed_start_whose_reread_failed_is_spawned_once_by_its_retry(
 ) -> None:
     faults = Faults()
     service = open_service(project, services, monkeypatch, faults)
-    start = JobStart("jobs.start", {"kind": "kernel/build", "arguments": {}}, JobSpec("kernel/build", SLEEP))
+    start = JobStart(
+        "jobs.start",
+        {"kind": "kernel/build", "arguments": {}},
+        JobSpec("kernel/build", SLEEP),
+        finaliser=EMPTY_RESULT,
+    )
     faults.arm(REREAD)
     undetermined(service, start)
     [job_id] = rows(project)
@@ -425,7 +432,12 @@ def test_an_unkeyed_retry_after_another_call_spawned_its_start_answers_that_job(
 ) -> None:
     faults = Faults()
     service = open_service(project, services, monkeypatch, faults)
-    start = JobStart("jobs.start", {"kind": "kernel/build", "arguments": {}}, JobSpec("kernel/build", SLEEP))
+    start = JobStart(
+        "jobs.start",
+        {"kind": "kernel/build", "arguments": {}},
+        JobSpec("kernel/build", SLEEP),
+        finaliser=EMPTY_RESULT,
+    )
     faults.arm(REREAD)
     undetermined(service, start)
     [job_id] = rows(project)
@@ -443,7 +455,10 @@ def test_following_the_saved_retry_after_the_caller_edits_its_nested_arguments_r
     service = open_service(project, services, monkeypatch, faults)
     options: dict[str, JsonValue] = {"clean": True}
     start = JobStart(
-        "jobs.start", {"kind": "kernel/build", "arguments": options}, JobSpec("kernel/build", SLEEP)
+        "jobs.start",
+        {"kind": "kernel/build", "arguments": options},
+        JobSpec("kernel/build", SLEEP),
+        finaliser=EMPTY_RESULT,
     )
     faults.arm(REREAD)
     retry = undetermined(service, start).retry
@@ -451,7 +466,9 @@ def test_following_the_saved_retry_after_the_caller_edits_its_nested_arguments_r
     [job_id] = rows(project)
     assert [handle.job_id for handle in service.list_jobs()] == [job_id]  # the reread spawned it
     options["clean"] = False  # the caller reuses its options for another call
-    again = JobStart(retry.tool, dict(retry.arguments), JobSpec("kernel/build", SLEEP))
+    again = JobStart(
+        retry.tool, dict(retry.arguments), JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT
+    )
     assert service.start(again).job_id == job_id
     assert len(spawns.workers) == 1
 
@@ -465,7 +482,10 @@ def test_a_caller_editing_its_nested_arguments_before_the_start_is_confirmed_lea
     service = open_service(project, services, monkeypatch, faults)
     options: dict[str, JsonValue] = {"clean": True}
     start = JobStart(
-        "jobs.start", {"kind": "kernel/build", "arguments": options}, JobSpec("kernel/build", SLEEP)
+        "jobs.start",
+        {"kind": "kernel/build", "arguments": options},
+        JobSpec("kernel/build", SLEEP),
+        finaliser=EMPTY_RESULT,
     )
     faults.arm(REREAD)
     undetermined(service, start)
@@ -491,12 +511,16 @@ def test_a_keyed_retry_after_its_start_was_confirmed_late_matches_the_call_as_ma
     arguments: dict[str, JsonValue] = {"kind": "kernel/build", "arguments": {"clean": True}}
     arguments["idempotency_key"] = KEY
     faults.arm(REREAD)
-    undetermined(service, JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP)))
+    undetermined(
+        service, JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT)
+    )
     [job_id] = rows(project)
     assert [handle.job_id for handle in service.list_jobs()] == [job_id]  # the reread spawned it
     arguments["arguments"] = {"clean": False}
     with pytest.raises(KeyConflict):
-        service.start(JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP)))
+        service.start(
+            JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT)
+        )
     assert len(spawns.workers) == 1
 
 
@@ -514,7 +538,9 @@ def test_an_undetermined_start_whose_commit_turned_the_journal_off_is_dropped_an
         service.start(keyed())
     assert (rows(project), spawns.workers, service.list_jobs()) == ({}, [], [])
     unkeyed = {name: value for name, value in keyed().arguments.items() if name != "idempotency_key"}
-    handle = service.start(JobStart("jobs.start", unkeyed, JobSpec("kernel/build", SLEEP)))
+    handle = service.start(
+        JobStart("jobs.start", unkeyed, JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT)
+    )
     assert handle.status is JobStatus.running
     assert (rows(project), len(spawns.workers)) == ({}, 1)
 

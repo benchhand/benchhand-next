@@ -58,7 +58,8 @@ recursive copies and checks of the outbound pass, so it is refused before the en
 
 class ChainResultFinaliser:
     """The finaliser of one job start. It keeps each job's bytes by job id, so a second call for the same job
-    returns the first call's bytes and runs nothing."""
+    returns the first call's bytes and runs nothing. The job service drops the finaliser once it has kept the
+    result, so those bytes aren't held in memory after the file is written (bhn-3rzy)."""
 
     def __init__(self, start: CallState, finish: FinalisePass) -> None:
         """The finaliser of the job the body of ``start`` starts, over the chain's ``finish`` pass. Raises
