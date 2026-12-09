@@ -351,16 +351,37 @@ def _not_finalised(entry: JobJournalEntry, error: Exception) -> str:
 
 
 def _worker_output(path: Path) -> bytes | None:
-    """The bytes the worker wrote to its output file, as written, or None when there is no regular file there, it
-    can't be read, or it is over RESULT_MAX_BYTES (FR-055). The open doesn't block, so a FIFO isn't waited on."""
+    """The bytes the worker wrote to its output file, as written, or None when there is no regular file there or it
+    can't be read. The open doesn't block, so a FIFO isn't waited on. Raises _OutputOverCap for a file over
+    RESULT_MAX_BYTES, by the size the open handle reports, before any of it is read; the read is bounded too, for a
+    file that grows (FR-055)."""
     try:
         with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
                 return None
+            if info.st_size > RESULT_MAX_BYTES:
+                raise _OutputOverCap()
             content = stream.read(RESULT_MAX_BYTES + 1)
     except OSError:
         return None
-    return None if len(content) > RESULT_MAX_BYTES else content
+    if len(content) > RESULT_MAX_BYTES:
+        raise _OutputOverCap()
+    return content
+
+
+class _OutputOverCap(Exception):
+    """A worker output over RESULT_MAX_BYTES, which isn't read (FR-055)."""
+
+
+def _output_over_cap(entry: JobJournalEntry) -> JobJournalEntry:
+    """`entry` once its worker's output was over the result cap (FR-055): a job that would have succeeded ends
+    `failed`, and the error names the cap, after the job's own error if there is one."""
+    note = f"the job's output was over the fixed {RESULT_MAX_BYTES}-byte result cap, so it wasn't read"
+    if entry.status is JobStatus.succeeded:
+        return _revised(entry, status=JobStatus.failed, error=note)
+    described = note if entry.error is None else f"{entry.error}; {note}"
+    return _revised(entry, error=described[:ERROR_MAX_CHARS])
 
 
 class _Unreadable(Exception):
@@ -557,12 +578,15 @@ class JobService:
 
     def _delete_job_files(self, job_id: str) -> None:
         """Delete the files the service writes for a pruned row, by its job id (a valid JobId) under
-        .benchhand/logs/jobs/: its log, its default output and its kept result (FR-009). A result path the caller
-        chose is the caller's and stays. A file that is gone, or can't be deleted, is left."""
+        .benchhand/logs/jobs/: its log, its default output and its kept result (FR-009, FR-055). A result path the
+        caller chose is the caller's and stays. A link there is skipped, not deleted. A file that is gone, or can't
+        be deleted, is left, and never fails the prune."""
         logs = self._layout.job_logs
         for name in (f"{job_id}.log", f"{job_id}.output.json", f"{job_id}.result.json"):
+            path = logs / name
             with suppress(OSError):  # a linked logs/jobs inside .benchhand/ is an accepted gap (ADR-0026)
-                (logs / name).unlink()
+                if not path.is_symlink():
+                    path.unlink()
 
     # -- starting ------------------------------------------------------------------------------
 
@@ -1080,7 +1104,8 @@ class JobService:
         outcome is the job's state from here on, whatever becomes of its journal write (FR-008). A `terminate` that
         raises on work that still runs raises, and the job stays tracked for the next reap. On work that is over it
         can't hold the job back: the job is failed with an error that names the terminate failure. The work is
-        dropped before the finaliser runs, so a job is finalised once."""
+        dropped before the finaliser runs, so a job is finalised once. The journal is pruned after the final
+        write (FR-055)."""
         assert job.work is not None
         exited = job.work.exited()
         try:
@@ -1090,27 +1115,46 @@ class JobService:
                 raise
             job.work = None
             self._record(job, self._finalised(job, _status_unread(job.entry, error)))
+            self._prune()
             return _handle_of(job)
         job.work = None
         self._record(job, self._finalised(job, _ended(job.entry, code, cancelled=cancelled)))
+        self._prune()
         return _handle_of(job)
+
+    def _prune(self) -> None:
+        """Prune the journal by `journal_retention_days` and `journal_max_rows` after a final write, so a long
+        session stays bounded (FR-055), and delete the pruned rows' files. A journal that is busy or off prunes
+        nothing here; the next final write or start tries again."""
+        try:
+            pruning = self._journal.prune()
+        except JournalError:
+            return
+        for job_id in pruning.pruned:
+            self._delete_job_files(job_id)
 
     def _finalised(self, job: _Job, entry: JobJournalEntry) -> JobJournalEntry:
         """`entry`, final, with its kept result (FR-051, FR-057): the job's finaliser turns it into bytes, which are
         written to .benchhand/logs/jobs/<jobId>.result.json by atomic rename, and their sha256 goes in the row
         that records the final status. Bytes over RESULT_MAX_BYTES aren't kept: the row has their sha256 and no
-        path (FR-049). A finaliser or a write that raises leaves the job its final status with no result, and the
+        path (FR-049). A worker output over the cap isn't read: the finaliser gets no output, and a job that would
+        have succeeded is failed with an error that names the cap (FR-055). A finaliser or a write that raises
+        leaves the job its final status with no result, and the
         error names the exception's type only, never its text (FR-053). An `interrupted` job isn't finalised. The
         finaliser is detached from the job here, so neither it nor anything it caches outlives this call."""
         finaliser, job.finaliser = job.finaliser, None
         if finaliser is None or entry.status not in FINISHED_STATUSES:
             return entry
+        try:
+            output = _worker_output(job.output)
+        except _OutputOverCap:
+            output, entry = None, _output_over_cap(entry)
         finished = FinishedJob(
             job_id=entry.job_id,
             tool=entry.tool,
             arguments=copy.deepcopy(entry.arguments),
             status=entry.status,
-            output=_worker_output(job.output),
+            output=output,
         )
         try:
             result = finaliser.finalise(finished)

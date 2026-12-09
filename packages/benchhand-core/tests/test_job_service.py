@@ -394,7 +394,8 @@ def test_a_directory_is_no_result(service: JobService, project: Path) -> None:
 
 def test_a_result_over_the_fixed_cap_is_refused_before_it_is_read(service: JobService) -> None:
     """FR-055: a result file over 8 MiB, the fixed cap that replaced jobs.result_max_bytes, is refused by name; one
-    of exactly the cap is returned."""
+    of exactly the cap is returned. A worker output over the cap fails its job at the reap, so the read meets one
+    only when the file grew after it."""
     assert RESULT_MAX_BYTES == 8 * 1024 * 1024
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
     at_cap = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES)))))
@@ -402,9 +403,10 @@ def test_a_result_over_the_fixed_cap_is_refused_before_it_is_read(service: JobSe
 
     assert finished(service, at_cap.job_id).status is JobStatus.succeeded
     assert service.result(at_cap.job_id).stat().st_size == RESULT_MAX_BYTES
-    assert finished(service, over.job_id).status is JobStatus.succeeded
+    assert finished(service, over.job_id).status is JobStatus.failed
+    os.truncate(service.result(at_cap.job_id), RESULT_MAX_BYTES + 1)
     with pytest.raises(JobResultTooLarge, match=f"over {RESULT_MAX_BYTES} bytes") as refused:
-        service.result(over.job_id)
+        service.result(at_cap.job_id)
     assert refused.value.code == "jobs.result_too_large"
 
 
@@ -419,8 +421,9 @@ def test_an_oversized_result_is_refused_before_its_content_is_read(
     service: JobService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
-    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1)))))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES)))))
     assert finished(service, handle.job_id).status is JobStatus.succeeded
+    os.truncate(service.result(handle.job_id), RESULT_MAX_BYTES + 1)  # grown after the reap
     reads: list[int] = []
     real_open = open
 
@@ -441,8 +444,9 @@ def test_the_result_read_is_bounded_even_when_the_file_grew_after_the_size_check
     service: JobService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
-    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1)))))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES)))))
     assert finished(service, handle.job_id).status is JobStatus.succeeded
+    os.truncate(service.result(handle.job_id), RESULT_MAX_BYTES + 1)  # grown after the reap
     real_fstat = os.fstat
 
     def zero_size(fd: int) -> os.stat_result:
