@@ -51,7 +51,7 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
   6. A working folder that resolves outside the project root, a factory result of another kind, or an empty command raises `ValueError`.
 
   A kind's command runs as an argument vector without a shell. Its environment holds the service's variables and then the factory's `env`, both limited to the names in `INHERITED_ENVIRONMENT` and the registration's `env_names`, then `BENCHHAND_JOB_ID` and `BENCHHAND_JOB_RESULT` (`CommandLauncher.env_allowlist`, `jobs/process.py:157-180`). `env_names` defaults to empty and extends the allowlist for that kind only.
-- The service enforces no running-job limit. A `JobStart` built without `JobKinds` is run as given. The service bounds a job's log while the job runs: the supervisor copies the worker's stdout and stderr through one pipe into the log, writes the first `log_max_bytes` bytes (`JobService(log_max_bytes=...)`, default 16 MiB, an int of at least 1 or `ValueError`), then one line `benchhand: log truncated at <N> bytes`, and reads and discards the rest so the job runs to completion (`jobs/supervisor.py`, `_copy_bounded`). Nothing is masked.
+- A `JobStart` built without `JobKinds` is run as given. The service bounds a job's log while the job runs: the supervisor copies the worker's stdout and stderr through one pipe into the log, writes the first `log_max_bytes` bytes (`JobService(log_max_bytes=...)`, default 16 MiB, an int of at least 1 or `ValueError`), then one line `benchhand: log truncated at <N> bytes`, and reads and discards the rest so the job runs to completion (`jobs/supervisor.py`, `_copy_bounded`). Nothing is masked.
 
 ### The operations (`bhn-rgjg`)
 
@@ -324,10 +324,10 @@ Each code is stable and has the finding contract's code pattern. Result is the e
 | `jobs.kind_requires_own_tool` | `jobs.start` names a kind of `OwnToolJobKind` in [`job.tsp`](../../contracts/jobs/job.tsp) | `refused`; next action: the kind's own tool | `bhn-hnix` |
 | `jobs.key_conflict` | the key's claim is held by another tool or digest | `refused`; the reason names the key; next action: `jobs.status` of the claiming job | `bhn-55v` |
 | `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start in a new session once the cause is fixed, or `jobs.status` of this session's running job of the key | `bhn-55v` |
-| `jobs.journal_busy` | a start waited on the writer past `writer_wait_ms`, or its transaction hadn't committed within `writer_hold_ms` and its rollback is confirmed | `error`, nothing spawned | `bhn-bfou` |
+| `jobs.journal_busy` | a start waited on the writer past `writer_wait_ms`, or its transaction hadn't committed within `writer_hold_ms` and its rollback is confirmed | `error` for a keyed start, nothing spawned; an unkeyed start runs from memory and the journal stays on (FR-007) | `bhn-bfou` |
 | `jobs.start_undetermined` | the commit raised for a reason other than the interrupted commit above, the reread after it failed, the rollback of an interrupted commit isn't confirmed, or the job's fence can't be taken after a confirmed commit | `error`, nothing spawned; next action: the same call with the same key | `bhn-10c0` |
 | `jobs.launch_failed` | the worker failed to launch after a confirmed commit | `error`; the row is `failed` with this code, written in its own transaction | `bhn-10c0` |
-| `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job | `bhn-bfou` |
+| `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job | built by `bhn-bfou` (`jobs/service.py`, `_check_capacity`) |
 | `jobs.owned_elsewhere` | `jobs.cancel` of a job that another live server owns | `refused`; next action: `jobs.status` | built by `bhn-rgjg` (Part 1, The operations) |
 | `jobs.unverifiable` | a job journaled on another host, or whose owner can't be verified | `error` | built by `bhn-rgjg` and `bhn-f2f5` (Part 1, The operations) |
 | `jobs.not_finalised` | `jobs.result` of a `queued`, `running` or `interrupted` job | `refused`; next action: `jobs.status`, or the re-run call for `interrupted` | `bhn-mol-zg6.4` |
@@ -338,16 +338,16 @@ Two codes are retired and no code raises them: `jobs.arguments_too_large` (a sta
 
 ### Settings behaviour
 
-`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces `log_max_bytes` as a live bound on the log, and `journal_retention_days` and `journal_max_rows` at start (Part 1). It enforces none of the rest:
+`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces `log_max_bytes` as a live bound on the log, `max_running_jobs` at each start, the two writer limits in the journal, and `journal_retention_days` and `journal_max_rows` at start (Part 1):
 
 | Field | Over the limit | Bead |
 | --- | --- | --- |
 | `journal_retention_days` | finished rows older than this are pruned, with their files, at start (Part 1) and after each final write | `bhn-mol-zg6.6` (after each final write) |
 | `journal_max_rows` | the oldest finished rows, and their files, are pruned at start (Part 1) and after each final write | `bhn-mol-zg6.6` (after each final write) |
-| `max_running_jobs` | `jobs.too_many_running` | `bhn-bfou` |
+| `max_running_jobs` | `jobs.too_many_running`, before any row, for a start that would create a job. A refusal leaves the journal's availability as it was, but journal catch-up may run before it. The count is of this service's jobs that haven't ended, from memory, so it holds with the journal off. A keyed retry of the call that started a running job answers that job's handle, even at the limit, and creates nothing. `JobService(max_running_jobs=...)` takes it, as `log_max_bytes` is taken | built by `bhn-bfou` |
 | `log_max_bytes` | the log keeps the first `<N>` bytes of the worker's output, as written, then the line `benchhand: log truncated at <N> bytes`. The log never grows past that while the job runs, and the job isn't stopped (`jobs/supervisor.py`, `_copy_bounded`) | `bhn-mol-zg6.9` |
-| `writer_wait_ms` | `jobs.journal_busy`, nothing spawned | `bhn-bfou` |
-| `writer_hold_ms` | the start transaction rolls back, nothing is spawned, `jobs.journal_busy`, but only when the interrupted commit is confirmed rolled back. Any other raised commit is `jobs.start_undetermined` (`jobs/journal.py:784-790`). A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |
+| `writer_wait_ms` | `jobs.journal_busy` for a keyed start, nothing spawned; an unkeyed start runs from memory | `bhn-bfou` |
+| `writer_hold_ms` | the start transaction rolls back and a keyed start spawns nothing and answers `jobs.journal_busy` (an unkeyed start runs from memory), but only when the interrupted commit is confirmed rolled back. Any other raised commit is `jobs.start_undetermined` (`jobs/journal.py:784-790`). A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |
 
 Unfinished rows are never pruned. The retired keys `jobs.max_arguments_bytes` and `jobs.result_max_bytes` have no field.
 

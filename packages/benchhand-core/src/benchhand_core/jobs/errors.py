@@ -52,6 +52,20 @@ class OwnedElsewhere(JobError):
         super().__init__(f"job {job_id} is owned by process {owner_pid}, which still runs")
 
 
+class TooManyRunning(JobError):
+    """A refusal: the service already runs `limit` jobs (`jobs.max_running_jobs`, FR-055). The start leaves no row
+    and spawns nothing. `running_job_id` is one job that runs, which the next action asks about."""
+
+    code = "jobs.too_many_running"
+
+    def __init__(self, limit: int, running_job_id: str) -> None:
+        self.limit = limit
+        self.running_job_id = running_job_id
+        super().__init__(
+            f"this service already runs {limit} jobs, the most it runs at once; no job was started"
+        )
+
+
 class LaunchFailed(JobError):
     """An error: the program of a start's job could not be started after its row was committed, so `handle` is
     `failed` with `jobs.launch_failed`, as is its row (FR-024, FR-050). `launch_error` is what the launch raised, or
