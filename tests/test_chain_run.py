@@ -115,6 +115,15 @@ def test_an_out_folder_inside_the_record_under_another_spelling_is_refused(tmp_p
     assert not (project / "hw" / "out").exists()
 
 
+def test_an_out_folder_under_a_link_into_the_record_is_refused(tmp_path: Path) -> None:
+    """#305 r3: a link beside the record copy that points into it, here at hw/, is inside it."""
+    project = make_record_copy(tmp_path)
+    (tmp_path / "alias").symlink_to(project / "hw", target_is_directory=True)
+    with pytest.raises(SystemExit, match="inside the record copy"):
+        run(project, tmp_path / "alias" / "out", calls=1)
+    assert not (project / "hw" / "out").exists()
+
+
 def test_the_tree_digest_hashes_a_link_to_a_folder_and_stops_on_an_unreadable_folder(tmp_path: Path) -> None:
     project = make_record_copy(tmp_path)
     before = tree_digest(project / "hw")

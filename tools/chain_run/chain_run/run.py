@@ -114,8 +114,9 @@ def call_problems(
 
 def inside(path: Path, folder: Path) -> bool:
     """Whether ``path``, or the nearest of its parents that exists, is ``folder`` or under it. Compared by file
-    identity, so another spelling of the same folder (a case-insensitive volume, a link) is still inside."""
-    existing = path.absolute()
+    identity after resolving links, so another spelling of the same folder (a case-insensitive volume, a link to the
+    folder or to a folder in it) is still inside."""
+    existing = path.resolve()
     while not existing.exists():
         existing = existing.parent
     return any(candidate.samefile(folder) for candidate in (existing, *existing.parents))
