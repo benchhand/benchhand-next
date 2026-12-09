@@ -788,6 +788,23 @@ def test_each_of_two_equal_findings_keeps_its_own_owner(tools: Tools) -> None:
     assert bundled_violations(tools, result) == []
 
 
+@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
+def test_a_finding_with_a_malformed_severity_added_before_the_cut_reaches_outbound_validation(
+    tools: Tools,
+) -> None:
+    # bhn-lplr r1: the builder's ordering once raised on an unhashable severity outside step containment.
+    bad = ContractFinding.model_construct(
+        code="chain.provenance.bad", severity=[], subject="chain.provenance", message="broken"
+    )
+    tools.bodies.result[ENVELOPE_TOOL] = ok(PAYLOAD)
+
+    result = provenance_chain(tools, bad).call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE), context())
+
+    assert result.status is EnvelopeStatus.ok
+    assert [finding.code for finding in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    assert result.findings[0].subject == "chain.provenance"
+
+
 @pytest.mark.parametrize(
     ("update", "field_name", "repaired"),
     [

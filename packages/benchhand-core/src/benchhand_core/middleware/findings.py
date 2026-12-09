@@ -59,7 +59,7 @@ class Placement(StrEnum):
     """Where the findings a step added go among the findings the envelope already holds (FR-028, FR-061)."""
 
     before_cut = "before_cut"
-    """Added before the cut: errors after the errors present, warnings and info at the end."""
+    """Added before the cut: spec 008's builder orders all findings, errors first (``order_findings``)."""
     after_cut = "after_cut"
     """Added after the cut: appended after the findings present."""
     validation_first = "validation_first"
@@ -89,10 +89,7 @@ def place_findings(
         errors = [finding for finding in added if finding.severity is Severity.error]
         others = [finding for finding in added if finding.severity is not Severity.error]
         return [*errors, *present, *others]
-    try:
-        return order_findings([*present, *added])
-    except KeyError:  # a severity the builder doesn't order: keep every finding, in the order they came
-        return [*present, *added]
+    return order_findings([*present, *added])
 
 
 def place_owned(
@@ -102,8 +99,9 @@ def place_owned(
     added_owners: Sequence[str | None],
     placement: Placement,
 ) -> tuple[list[BenchhandFinding], list[str | None]]:
-    """``place_findings`` with each finding's owner carried along by the finding object, not its value, so two
-    equal findings keep their own owners. Each owner list is aligned with its findings."""
+    """``place_findings`` with each finding's owner carried along. After the cut and for outbound validation the
+    finding object carries it, so two equal findings keep their own owners. Before the cut the builder returns
+    copies, so ``owners_after`` matches them by value. Each owner list is aligned with its findings."""
     placed = place_findings(present, added, placement)
     if placement is Placement.before_cut:  # the builder's copies, so match each to its owner by value
         return placed, owners_after([*present, *added], [*present_owners, *added_owners], placed)
