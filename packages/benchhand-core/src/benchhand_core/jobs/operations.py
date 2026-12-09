@@ -2,19 +2,21 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The lifecycle operations behind jobs.start, jobs.status and jobs.cancel (spec 004 FR-029 to FR-031, FR-046,
-FR-047; research R7; critique C4, C8).
+"""The operations behind jobs.start, jobs.status, jobs.cancel and jobs.result (spec 004 FR-029 to FR-032, FR-046,
+FR-047, FR-049; research R7; critique C3, C4, C8).
 
 Each operation returns a typed outcome, and spec 24 turns it into an envelope. The service raises internally; this
 boundary turns each error of the finding table (data-model.md, Finding codes) into an outcome whose finding carries
 the table's code, and never raises for one. An error outside that table, such as a `JobStart` the host built wrong,
-is a bug and still raises. `jobs.result` is another bead's (bhn-mol-zg6.4).
+is a bug and still raises.
 
 - `start_job` and `start_kind_job` answer `Started` for a job this call started, and `Replayed` for one an earlier
   call started. `Replayed.status` tells spec 24 to answer `pending` for a `queued` or `running` job, and `ok` with a
   `jobs.result` next action for a `succeeded` one (critique C4). A refusal or error is `Refused`.
 - `job_status` and `cancel_job` answer `Answered`, with the re-run call of an `interrupted` job (FR-012). An id in
   neither memory nor the journal is `Unknown`, and a job whose owner can't be checked from here is `Unverifiable`.
+- `job_result` answers `Delivered` with the JobResult payload of a finished job: its handle and its kept result, as
+  kept. A job with none is `Refused` with `jobs.not_finalised`, `jobs.result_missing` or `jobs.result_too_large`.
 """
 
 from __future__ import annotations
@@ -23,17 +25,20 @@ from dataclasses import dataclass
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, ReRunCall
-from benchhand_contracts.models.jobs.tools_schema import JobStartInput
+from benchhand_contracts.models.jobs.tools_schema import JobResult, JobStartInput
 from pydantic import ValidationError
 
 from benchhand_core.jobs.errors import (
     ExecutableNotApproved,
+    JobResultTooLarge,
     JobUnverifiable,
     KindRequiresOwnTool,
     LaunchFailed,
+    NotFinalised,
     OwnedElsewhere,
     ProviderNotApproved,
     RecordError,
+    ResultMissing,
     TooManyRunning,
     UnknownJob,
     UnknownKind,
@@ -47,6 +52,7 @@ from benchhand_core.record.finding import Finding, Severity
 
 JOBS_START_TOOL = "jobs.start"
 JOBS_CANCEL_TOOL = "jobs.cancel"
+JOBS_RESULT_TOOL = "jobs.result"
 UNKNOWN_JOB = "jobs.unknown_job"
 UNVERIFIABLE = JobUnverifiable.code
 JOURNAL_BUSY = "jobs.journal_busy"
@@ -60,6 +66,9 @@ _REFUSALS = (
     KeyConflict,
     JournalUnavailableRefusal,
     OwnedElsewhere,
+    NotFinalised,
+    ResultMissing,
+    JobResultTooLarge,
     TooManyRunning,
 )
 # The errors these operations turn into outcomes: each case of the finding table that they reach. The service
@@ -134,8 +143,17 @@ class Refused:
         return self.finding.code
 
 
+@dataclass(frozen=True)
+class Delivered:
+    """A finished job's kept result; spec 24 answers `ok` with `payload`, the job's handle beside the result as the
+    service kept it (FR-049)."""
+
+    payload: JobResult
+
+
 type StartOutcome = Started | Replayed | Refused
 type JobOutcome = Answered | Unknown | Unverifiable | Refused
+type ResultOutcome = Delivered | Unknown | Unverifiable | Refused
 
 
 def start_job(service: JobService, start: JobStart) -> StartOutcome:
@@ -185,13 +203,23 @@ def cancel_job(service: JobService, job_id: str) -> JobOutcome:
         return _not_answered(service, error, JOBS_CANCEL_TOOL)
 
 
+def job_result(service: JobService, job_id: str) -> ResultOutcome:
+    """The kept result of `job_id`, a `succeeded`, `failed` or `cancelled` job, beside its handle (FR-049, FR-051,
+    FR-059). It reads the kept file and never finalises again, so repeated lookups, and lookups after a restart,
+    return the same result. A job with no result to serve is `Refused`, with a next action (FR-032)."""
+    try:
+        return Delivered(service.kept_result(job_id))
+    except _ANSWERED as error:
+        return _not_answered(service, error, JOBS_RESULT_TOOL)
+
+
 def _answered(service: JobService, handle: JobHandle) -> Answered:
     if handle.status is not JobStatus.interrupted:
         return Answered(handle)
     return Answered(handle, service.rerun_call(handle.job_id))  # final, so the second look agrees
 
 
-def _not_answered(service: JobService, error: BaseException, tool: str) -> JobOutcome:
+def _not_answered(service: JobService, error: BaseException, tool: str) -> Unknown | Unverifiable | Refused:
     if isinstance(error, UnknownJob):
         return Unknown(_finding(UNKNOWN_JOB, tool, _unknown(service, error)))
     if isinstance(error, JobUnverifiable | RecordError):
@@ -236,7 +264,7 @@ def _message(error: BaseException) -> str:
 
 
 def _next_actions(error: BaseException) -> tuple[EnvelopeNextAction, ...]:
-    if isinstance(error, KeyConflict | JournalUnavailableRefusal):
+    if isinstance(error, KeyConflict | JournalUnavailableRefusal | NotFinalised | ResultMissing):
         return error.next_actions
     if isinstance(error, KindRequiresOwnTool):
         return (_action(error.next_action, f"start the {error.kind} job through its own tool, {error.tool}"),)

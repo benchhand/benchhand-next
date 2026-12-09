@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
+import math
 import os
 import socket
 import stat
@@ -42,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Any
+from typing import Any, NoReturn
 
 from benchhand_contracts import ContractRefusal, ContractViolation, Finding, violations
 from benchhand_contracts.models.jobs.job_schema import (
@@ -54,6 +56,7 @@ from benchhand_contracts.models.jobs.job_schema import (
     ProcessIdentity,
     ReRunCall,
 )
+from benchhand_contracts.models.jobs.tools_schema import JobResult
 from pydantic import JsonValue
 
 from benchhand_core.jobs.errors import (
@@ -62,8 +65,10 @@ from benchhand_core.jobs.errors import (
     JobResultTooLarge,
     JobUnverifiable,
     LaunchFailed,
+    NotFinalised,
     OwnedElsewhere,
     RecordError,
+    ResultMissing,
     TooManyRunning,
     UnknownJob,
 )
@@ -106,6 +111,7 @@ from benchhand_core.jobs.recovery import (
 from benchhand_core.jobs.staging import UnjudgedStaging, remove_stale_staging
 from benchhand_core.jobs.work import BoundedLog, JobWork, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
+from benchhand_core.middleware.validation import I_JSON_INTEGER_LIMIT
 from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -355,6 +361,79 @@ def _worker_output(path: Path) -> bytes | None:
     except OSError:
         return None
     return None if len(content) > RESULT_MAX_BYTES else content
+
+
+class _Unreadable(Exception):
+    """A kept result that is gone, isn't a regular file or can't be read; the message says which."""
+
+
+def _kept_bytes(path: Path, job_id: str) -> bytes:
+    """The bytes of the kept result at `path`, read as a regular file without following a link, up to
+    RESULT_MAX_BYTES (FR-051). Their sha256 isn't compared with the row's. Raises JobResultTooLarge for a file over
+    the cap and _Unreadable for one that is gone, a link, not a regular file, or unreadable. The open doesn't block,
+    so a FIFO isn't waited on."""
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise _Unreadable("isn't a regular file")
+            if info.st_size > RESULT_MAX_BYTES:
+                raise _too_large(job_id)
+            content = stream.read(RESULT_MAX_BYTES + 1)
+    except FileNotFoundError:
+        raise _Unreadable("is gone") from None
+    except OSError as error:  # a link refused by O_NOFOLLOW, or a read that failed
+        raise _Unreadable(f"can't be read ({type(error).__name__})") from None
+    if len(content) > RESULT_MAX_BYTES:
+        raise _too_large(job_id)
+    return content
+
+
+def _kept_object(content: bytes) -> dict[str, Any]:
+    """The kept result's JSON object, as the JobResult payload holds it, decoded so that it canonicalises to the
+    kept bytes again. `NaN` and the infinities aren't JSON, so a file holding one isn't read."""
+    try:
+        kept = json.loads(
+            content, parse_constant=_no_constant, parse_int=_kept_integer, parse_float=_finite_float
+        )
+    except ValueError:  # not UTF-8, not JSON, or a constant JSON has no form for
+        raise _Unreadable("isn't JSON") from None
+    if not isinstance(kept, dict):
+        raise _Unreadable("isn't a JSON object")
+    return kept
+
+
+def _kept_integer(token: str) -> int | float:
+    """An integer token of the kept result as the finaliser kept it. RFC 8785 writes only integers within
+    ±(2^53 − 1), so a token past that was a binary64 float written in integer form (tests/middleware/test_digest.py),
+    and it stays one."""
+    value = int(token)
+    return value if abs(value) <= I_JSON_INTEGER_LIMIT else _finite_float(token)
+
+
+def _finite_float(token: str) -> float:
+    """A number token as a binary64 float. One past its range, which would read as an infinity, isn't JSON that
+    RFC 8785 can write, so the file isn't read (ValueError, as _kept_object reads it)."""
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("a number past binary64's range")
+    return value
+
+
+def _no_constant(constant: str) -> NoReturn:
+    raise ValueError(f"{constant} is not a JSON number")
+
+
+def _recovery_call(entry: JobJournalEntry) -> ReRunCall:
+    """The call that makes a lost result again (FR-032, critique C3): the row's `recoveryAction`, or for a
+    repeatable kind, whose row holds null, the original call under a fresh key. The fresh key is derived from the
+    job id, so each lookup names the same call. Following it twice replays the one re-run while that re-run is
+    queued, running or succeeded; once it fails, is cancelled or is interrupted, the same key starts another attempt
+    (keys.py, `KEY_TABLE`)."""
+    if entry.recovery_action is not None:
+        return entry.recovery_action.model_copy(deep=True)
+    arguments = copy.deepcopy(entry.arguments) | {IDEMPOTENCY_KEY_FIELD: f"rerun-{entry.job_id}"}
+    return ReRunCall(tool=entry.tool, arguments=arguments)
 
 
 class JobService:
@@ -929,6 +1008,35 @@ class JobService:
         if handle.result_path is None:
             raise JobNotSucceeded(f"job {job_id} succeeded without writing its result")
         return Path(handle.result_path)
+
+    def kept_result(self, job_id: str) -> JobResult:
+        """The jobs.result payload of a finished job: its handle beside the result that the service kept when it
+        finalised the job, as kept (FR-049, FR-051, FR-059). The file is the fixed
+        .benchhand/logs/jobs/<jobId>.result.json; the row only says whether it was kept. Nothing is finalised again.
+        Raises NotFinalised for a `queued`, `running` or `interrupted` job, JobResultTooLarge for a result over
+        RESULT_MAX_BYTES, kept or not, and ResultMissing for one that is gone, isn't a regular file or can't be read,
+        with the call that makes it again (FR-032). A fresh service answers each from the journal alone. Raises what
+        `status` raises."""
+        with self._lock:
+            job, entry = self._asked(job_id)
+            handle = _handle_of(job) if job is not None else _handle(entry)
+        if entry.status not in FINISHED_STATUSES:
+            rerun = rerun_call(entry) if entry.status is JobStatus.interrupted else None
+            raise NotFinalised(job_id, entry.status, rerun)
+        if entry.result_path is None and entry.result_sha256 is not None:
+            raise JobResultTooLarge(
+                f"job {job_id}'s finalised result was over {RESULT_MAX_BYTES} bytes, so it wasn't kept"
+            )
+        try:
+            if entry.result_path is None:
+                raise _Unreadable("wasn't written when the job finished")
+            kept = _kept_object(_kept_bytes(self._kept_path(job_id), job_id))
+        except _Unreadable as unreadable:
+            raise ResultMissing(job_id, str(unreadable), _recovery_call(entry)) from None
+        # The handle names the kept file it was read from (data-model.md, JobHandle), in session and after a restart.
+        return JobResult(
+            job=handle.model_copy(update={"result_path": str(self._kept_path(job_id))}), result=kept
+        )
 
     def report_progress(
         self, job_id: str, *, fraction: float | None = None, message: str | None = None
