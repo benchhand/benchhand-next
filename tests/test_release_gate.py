@@ -186,10 +186,10 @@ def test_a_candidate_with_nothing_set_yet_leaves_earlier_tags_and_untagged_runs_
 def test_the_committed_candidates_fail_closed_past_rc2() -> None:
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
     cuts = [c.cut for c in gate.candidates(committed)]
-    assert len(cuts) == 8 and all(cut.startswith("bhn-") for cut in cuts)
+    assert len(cuts) == 9 and all(cut.startswith("bhn-") for cut in cuts)
     for tag in ("rc/v0.3.0-rc.1", "rc/v0.3.0-rc.2"):
         assert gate.check_candidate(committed, tag).status == PASS, tag
-    for tag in ("rc/v0.3.0-rc.3", "rc/v0.3.0-rc.8", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.3", "rc/v0.3.0-rc.9", "v0.3.0"):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
 
 
