@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Any
+from typing import Any, NoReturn
 
 from benchhand_contracts import ContractRefusal, ContractViolation, Finding, violations
 from benchhand_contracts.models.jobs.job_schema import (
@@ -109,6 +109,7 @@ from benchhand_core.jobs.recovery import (
 from benchhand_core.jobs.staging import UnjudgedStaging, remove_stale_staging
 from benchhand_core.jobs.work import BoundedLog, JobWork, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
+from benchhand_core.middleware.validation import I_JSON_INTEGER_LIMIT
 from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -387,20 +388,35 @@ def _kept_bytes(path: Path, job_id: str) -> bytes:
 
 
 def _kept_object(content: bytes) -> dict[str, Any]:
-    """The kept result's JSON object, as the JobResult payload holds it."""
+    """The kept result's JSON object, as the JobResult payload holds it, decoded so that it canonicalises to the
+    kept bytes again. `NaN` and the infinities aren't JSON, so a file holding one isn't read."""
     try:
-        kept = json.loads(content)
-    except ValueError:  # not UTF-8, or not JSON
+        kept = json.loads(content, parse_constant=_no_constant, parse_int=_kept_integer)
+    except ValueError:  # not UTF-8, not JSON, or a constant JSON has no form for
         raise _Unreadable("isn't JSON") from None
     if not isinstance(kept, dict):
         raise _Unreadable("isn't a JSON object")
     return kept
 
 
+def _kept_integer(token: str) -> int | float:
+    """An integer token of the kept result as the finaliser kept it. RFC 8785 writes only integers within
+    ±(2^53 − 1), so a token past that was a binary64 float written in integer form (tests/middleware/test_digest.py),
+    and it stays one."""
+    value = int(token)
+    return value if abs(value) <= I_JSON_INTEGER_LIMIT else float(token)
+
+
+def _no_constant(constant: str) -> NoReturn:
+    raise ValueError(f"{constant} is not a JSON number")
+
+
 def _recovery_call(entry: JobJournalEntry) -> ReRunCall:
     """The call that makes a lost result again (FR-032, critique C3): the row's `recoveryAction`, or for a
     repeatable kind, whose row holds null, the original call under a fresh key. The fresh key is derived from the
-    job id, so each lookup names the same call, and following it twice replays the one re-run."""
+    job id, so each lookup names the same call. Following it twice replays the one re-run while that re-run is
+    queued, running or succeeded; once it fails, is cancelled or is interrupted, the same key starts another attempt
+    (keys.py, `KEY_TABLE`)."""
     if entry.recovery_action is not None:
         return entry.recovery_action.model_copy(deep=True)
     arguments = copy.deepcopy(entry.arguments) | {IDEMPOTENCY_KEY_FIELD: f"rerun-{entry.job_id}"}
@@ -972,7 +988,10 @@ class JobService:
             kept = _kept_object(_kept_bytes(self._kept_path(job_id), job_id))
         except _Unreadable as unreadable:
             raise ResultMissing(job_id, str(unreadable), _recovery_call(entry)) from None
-        return JobResult(job=handle, result=kept)
+        # The handle names the kept file it was read from (data-model.md, JobHandle), in session and after a restart.
+        return JobResult(
+            job=handle.model_copy(update={"result_path": str(self._kept_path(job_id))}), result=kept
+        )
 
     def report_progress(
         self, job_id: str, *, fraction: float | None = None, message: str | None = None

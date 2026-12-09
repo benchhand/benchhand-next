@@ -13,6 +13,7 @@ code and the table's result, and none raises.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 from collections.abc import Callable, Iterator
@@ -44,6 +45,10 @@ Pids = Any  # tests/conftest.py's Pids fixture, which tests/api can't import by 
 DATA_MODEL = Path(__file__).resolve().parents[4] / "specs" / "004-jobs" / "data-model.md"
 SLEEP = python("import time; time.sleep(600)")
 WRITES_OUTPUT = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"answer\": 42}')"
+WRITES_FLOATS_PAST_2_53 = (
+    "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w')"
+    '.write(\'{"big": 9007199254740992.0, "bigger": -1152921504606846976.0}\')'
+)
 FAILS = python("raise SystemExit(3)")
 KEY = "build:LMP-0003"
 CALL: dict[str, JsonValue] = {
@@ -105,7 +110,7 @@ def run_to_end(service: JobService, start: JobStart) -> str:
 
 
 def kept(project: Path, job_id: str) -> Path:
-    return project / ".benchhand" / "logs" / "jobs" / f"{job_id}.result.json"
+    return project.resolve() / ".benchhand" / "logs" / "jobs" / f"{job_id}.result.json"
 
 
 def delivered(outcome: object) -> bytes:
@@ -147,26 +152,41 @@ def test_a_fresh_service_serves_each_finished_jobs_kept_result_unchanged_on_ever
     project: Path,
 ) -> None:
     """FR-049, FR-059, spec 011 A5: a succeeded, a failed (no worker output) and a cancelled job each have a kept
-    result. After the service that ran them is closed, a fresh one returns the bytes the finaliser returned beside
-    the job's handle, and two further lookups return the same bytes."""
+    result, and so does a job whose output holds floats past 2^53, which RFC 8785 writes in integer form. After the
+    service that ran them is closed, a fresh one returns the bytes the finaliser returned beside the job's handle,
+    which names the kept file, and two further lookups return the same bytes."""
     finaliser = RecordingFinaliser()
     with JobService(project, grace_seconds=0.5) as first:
         succeeded = run_to_end(first, start_of(python(WRITES_OUTPUT), finaliser))
+        in_session = job_result(first, succeeded)
+        assert isinstance(in_session, Delivered), in_session
+        assert in_session.payload.job.result_path == str(kept(project, succeeded))
         failed = run_to_end(first, start_of(FAILS, finaliser))
+        large = run_to_end(first, start_of(python(WRITES_FLOATS_PAST_2_53), finaliser))
         started = start_job(first, start_of(SLEEP, finaliser))
         assert isinstance(started, Started)
         cancel_job(first, started.handle.job_id)
         cancelled = started.handle.job_id
-    jobs = {succeeded: JobStatus.succeeded, failed: JobStatus.failed, cancelled: JobStatus.cancelled}
+    jobs = {
+        succeeded: JobStatus.succeeded,
+        failed: JobStatus.failed,
+        large: JobStatus.succeeded,
+        cancelled: JobStatus.cancelled,
+    }
     returned = dict(zip(jobs, finaliser.returned, strict=True))
     assert returned[failed] == canonical_json({"status": "failed", "output": None})
+    assert (
+        returned[large]
+        == b'{"output":{"big":9007199254740992,"bigger":-1152921504606847000},"status":"succeeded"}'
+    )
     with JobService(project, grace_seconds=0.5) as fresh:
         for job_id, status in jobs.items():
             lookups = [job_result(fresh, job_id) for _ in range(3)]
             assert [delivered(outcome) for outcome in lookups] == [returned[job_id]] * 3
             payload = lookups[0].payload  # type: ignore[union-attr]
             assert (payload.job.job_id, payload.job.status) == (job_id, status)
-            assert hashlib.sha256(returned[job_id]).hexdigest() == rows(project)[job_id]["resultSha256"]
+            assert payload.job.result_path == str(kept(project, job_id))
+            assert hashlib.sha256(delivered(lookups[0])).hexdigest() == rows(project)[job_id]["resultSha256"]
 
 
 def test_a_kept_result_whose_bytes_changed_is_served_as_it_now_reads(
@@ -232,10 +252,28 @@ def not_json(path: Path) -> None:
     path.write_bytes(b"\xff" + MARKER.encode())
 
 
+def holds(constant: str) -> Callable[[Path], None]:
+    """Replaces the kept result with an object holding `constant`, which Python's JSON reads by default."""
+
+    def replace(path: Path) -> None:
+        path.write_text(f'{{"{MARKER}": {constant}}}')
+
+    return replace
+
+
 @pytest.mark.parametrize(
     "replace",
-    [Path.unlink, link_to_a_file, a_directory, a_fifo, not_json],
-    ids=["gone", "link", "directory", "fifo", "not-json"],
+    [
+        Path.unlink,
+        link_to_a_file,
+        a_directory,
+        a_fifo,
+        not_json,
+        holds("NaN"),
+        holds("Infinity"),
+        holds("-Infinity"),
+    ],
+    ids=["gone", "link", "directory", "fifo", "not-json", "nan", "infinity", "minus-infinity"],
 )
 def test_a_kept_result_that_is_gone_or_not_a_regular_file_is_missing_and_its_content_not_served(
     project: Path, services: ExitStack, replace: Callable[[Path], None]
@@ -288,13 +326,33 @@ def test_a_missing_result_of_a_kind_that_isnt_repeatable_names_the_recovery_acti
 # -- the result cap ------------------------------------------------------------------------------------------------
 
 
-def test_a_kept_file_over_the_cap_is_too_large_and_not_read(project: Path, services: ExitStack) -> None:
-    """FR-055: the fixed 8 MiB cap is checked before the read."""
+def test_a_kept_file_over_the_cap_is_too_large_and_not_read(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-055: the fixed 8 MiB cap is checked before the read. A kept file within the cap is read, which shows the
+    spy sees the read; one over it isn't."""
     service = open_service(project, services)
     job_id = run_to_end(service, start_of(python(WRITES_OUTPUT)))
+    reads: list[int] = []
+
+    class RecordedReads(io.BufferedReader):
+        def read(self, size: int | None = -1, /) -> bytes:
+            reads.append(-1 if size is None else size)
+            return super().read(size)
+
+    monkeypatch.setattr(
+        service_module,
+        "open",
+        lambda fd, mode: RecordedReads(io.FileIO(fd, mode.replace("b", ""))),
+        raising=False,
+    )
+    assert isinstance(job_result(service, job_id), Delivered)
+    assert reads
+    reads.clear()
     kept(project, job_id).write_bytes(b"{" + b" " * RESULT_MAX_BYTES + b"}")
     outcome = refused(job_result(service, job_id), "jobs.result_too_large")
     assert outcome.next_actions == ()
+    assert reads == []
 
 
 def test_a_result_over_the_cap_when_finalised_is_too_large_before_and_after_a_restart(
