@@ -396,6 +396,14 @@ class JobService:
             raise ValueError("a job needs a command")
         if spec.result_path is not None and spec.kind not in OWN_TOOL_KINDS:
             raise ValueError(f"a {spec.kind} job can't choose its result path: only its own tool's kinds can")
+        if spec.result_path is not None and Path(spec.result_path).resolve().is_relative_to(
+            self._layout.job_logs.resolve()
+        ):
+            # The service clears the output path before each spawn, and this folder holds the jobs' logs and
+            # kept results, so an output there could delete another job's file.
+            raise ValueError(
+                "a job's result path can't be inside .benchhand/logs/jobs; choose a path of your own"
+            )
         cwd = Path(spec.cwd) if spec.cwd is not None else self.project_root
         with self._lock:
             retry_of = self._unconfirmed_start_of(start)

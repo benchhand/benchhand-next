@@ -241,3 +241,16 @@ def test_a_jobs_start_kind_that_names_a_result_path_is_refused(
     with pytest.raises(ValueError, match=f"{spec.kind} job can't choose its result path"):
         service.start(JobStart("jobs.start", {}, spec))
     assert (spawned, service.list_jobs(), rows(project)) == ([], [], {})
+
+
+def test_an_output_path_inside_the_job_logs_folder_is_refused_and_deletes_nothing(
+    service: JobService, project: Path
+) -> None:
+    first = finished(service, service.start(start_of(WRITES_OUTPUT, CountingFinaliser())).job_id)
+    earlier = kept(project, first.job_id)
+    assert earlier.is_file()
+    spec = JobSpec("version/seal", python("pass"), result_path=earlier)
+    with pytest.raises(ValueError, match="logs/jobs"):
+        service.start(JobStart("version.seal", {}, spec, finaliser=CountingFinaliser()))  # type: ignore[arg-type]
+    assert earlier.is_file()
+    assert len(rows(project)) == 1
