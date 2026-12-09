@@ -143,7 +143,7 @@ packages/benchhand-core/src/benchhand_core/jobs/
 ├── keys.py                          # inputs digest, replay and conflict table
 ├── recovery.py                      # OwnerState, interrupted, re-run call, StartReport
 ├── staging.py                       # the staging rule, staging_state(), start-time removal
-├── finalise.py                      # ResultFinaliser protocol, KeepOutput stub
+├── finalise.py                      # ResultFinaliser protocol (the chain supplies each start's finaliser)
 ├── operations.py                    # start_job, job_status, job_result, cancel_job; JobKinds
 ├── checkpoints.py                   # CheckpointStore, Checkpoints, MemoryCheckpointStore
 ├── findings.py                      # the stable finding codes of data-model.md
@@ -217,7 +217,7 @@ Each block is one feature bead at the tasks step. A block that needs another spe
 | **B2. The journal, and the service on it** | 2 | B1; spec 003's state database; spec 011's `digest.py` (B1, `bhn-9rut`, related), because the first row the service writes holds the inputs digest | Superseded by bhn-egh9t: none. The swap is done: `JobJournal` takes `JobsStateDatabase` (`jobs/journal.py`), which opens spec 003's state database with the `jobs` table and passes its findings (`state.reset`, `jobs.journal_reset`) on to `StartReport.findings`. History: `LocalStateDatabase` opened `.benchhand/state.sqlite` in WAL with only the `jobs` table and no schema versioning. **Swap**: `JobJournal` takes spec 003's database object; the stand-in is deleted, and `test_job_journal.py` reruns. |
 | **B3. Keys and the `interrupted` answer** | 2 | B2, which brings the digest | none: the digest has one home. |
 | **B4. Staging rule and removal** | 2 | B3, for the owner judgement; the rule text in B1's `docs/contract/jobs.md`, which cites spec 003's statement (related, not blocking; ledger 003-M5) | none. **Consumers**: the version store creates the folders and `build.json`, and spec 003's garbage collection calls `staging_state()`. |
-| **B5. Operations, finaliser seam and seal-kind refusal** (the refusal and the `ResultFinaliser` protocol are early deliverables) | 2 | B3; spec 011 B3's `CallState.job_finaliser()` (`bhn-zjg6`, Phase 2) for the swap | `KeepOutput` keeps the job's status and output as a stub result. **Swap** (Phase 2, `bhn-3rzy`): `start_job` takes the chain's finaliser in process, and the API tests rerun with it. Phase 3 registration is spec 24's. |
+| **B5. Operations, finaliser seam and seal-kind refusal** (the refusal and the `ResultFinaliser` protocol are early deliverables) | 2 | B3; spec 011 B3's `CallState.job_finaliser()` (`bhn-zjg6`, Phase 2) for the swap | Superseded by bhn-3rzy: none. The swap is done: `JobStart.finaliser` has no default, `start_job` takes the chain's finaliser in process, and the API tests start their jobs through a real chain. Phase 3 registration is spec 24's. History: `KeepOutput` kept the job's status and output as a stub result. **Swap** (Phase 2, `bhn-3rzy`): `start_job` takes the chain's finaliser in process, and the API tests rerun with it. |
 | **B6. The four tool descriptors** | 2 | B1, B5; spec 011 B1 | none. Spec 24 registers them in Phase 3. |
 | **B7. Checkpoints** | 2 | B3, for the digest | `MemoryCheckpointStore`. **Swap**: the fact cache's `facts` store in Phase 4. The tests rerun against it. |
 | **B8. The `JobWork` seam** (early deliverable for spec 010; lead decision 004-Q2) | 2 | B2 | none. Spec 010 builds the provider-request work against it in Phase 4. |

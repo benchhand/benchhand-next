@@ -18,12 +18,12 @@ import pytest
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobStatus
 from benchhand_core.jobs import JobError, JobService, JobSpec, JobStart, JobUnverifiable, UnknownJob
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.finalise import FinishedJob, KeepOutput
+from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
 from benchhand_core.jobs.recovery import OwnerState, judge_owner
 from conftest import Pids
-from job_support import journal_row, python, rows, service_child, wait_until
+from job_support import EMPTY_RESULT, EmptyResult, journal_row, python, rows, service_child, wait_until
 
 SLEEP = python("import time; time.sleep(600)")
 KEYED_CALL = {"kind": "kernel/build", "arguments": {"mesh": "fine"}, "idempotency_key": "build-2026-01"}
@@ -84,7 +84,12 @@ def test_a_killed_services_running_jobs_answer_interrupted_with_the_call_that_st
 
             unkeyed = {name: value for name, value in call.arguments.items() if name != "idempotency_key"}
             rerun = service.start(
-                JobStart(call.tool, unkeyed, JobSpec(call.arguments["kind"], python("pass")))
+                JobStart(
+                    call.tool,
+                    unkeyed,
+                    JobSpec(call.arguments["kind"], python("pass")),
+                    finaliser=EMPTY_RESULT,
+                )
             )
             assert rerun.job_id != job_id
             assert rerun.kind == entry["kind"]
@@ -270,11 +275,11 @@ def test_an_interrupted_job_is_never_finalised(
     close and a later service."""
     called: list[str] = []
 
-    def record(self: KeepOutput, finished: FinishedJob) -> bytes:
+    def record(self: EmptyResult, finished: FinishedJob) -> bytes:
         called.append(finished.job_id)
         return b"{}"
 
-    monkeypatch.setattr(KeepOutput, "finalise", record)
+    monkeypatch.setattr(EmptyResult, "finalise", record)
     jobs = project.resolve() / ".benchhand" / "logs" / "jobs"
     first = service_child(
         project, [("jobs.start", UNKEYED_CALL, "collision/sweep", WRITES_OUTPUT_AND_SLEEPS)]

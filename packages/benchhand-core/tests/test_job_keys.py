@@ -36,7 +36,7 @@ from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOf
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.jobs.recovery import OwnerState
 from conftest import Pids
-from job_support import STARTUP_SECONDS, python, rows, service_child, wait_until
+from job_support import EMPTY_RESULT, STARTUP_SECONDS, python, rows, service_child, wait_until
 from pydantic import JsonValue
 
 KEY = "build:LMP-0003"
@@ -51,7 +51,7 @@ UNKEYED_CALL = {name: value for name, value in CALL.items() if name != "idempote
 
 def keyed(argv: list[str] = SLEEP, *, tool: str = "jobs.start", **changes: JsonValue) -> JobStart:
     """A start of CALL by `tool`, with the call's fields that `changes` names replaced."""
-    return JobStart(tool, CALL | changes, JobSpec("kernel/build", argv))
+    return JobStart(tool, CALL | changes, JobSpec("kernel/build", argv), finaliser=EMPTY_RESULT)
 
 
 def claims(project: Path) -> dict[str, str | None]:
@@ -194,7 +194,9 @@ def test_an_interrupted_jobs_rerun_call_with_its_key_starts_a_fresh_run_under_th
     service = open_service(project, services)
     call = service.rerun_call(old_id)
     assert call.arguments == CALL
-    fresh = service.start(JobStart(call.tool, call.arguments, JobSpec("kernel/build", SLEEP)))
+    fresh = service.start(
+        JobStart(call.tool, call.arguments, JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT)
+    )
     assert (fresh.status, fresh.idempotency_key) == (JobStatus.running, KEY)
     assert claims(project) == {old_id: None, fresh.job_id: KEY}
     assert service.status(old_id).status is JobStatus.interrupted
@@ -368,7 +370,11 @@ def test_a_keyed_start_while_the_journal_is_unavailable_is_refused_with_the_same
     assert (keyless.tool, keyless.arguments) == ("jobs.start", UNKEYED_CALL)
     assert "twice" in keyless.reason
     assert (spawned, service.list_jobs()) == ([], [])
-    unkeyed = service.start(JobStart("jobs.start", keyless.arguments or {}, JobSpec("kernel/build", SLEEP)))
+    unkeyed = service.start(
+        JobStart(
+            "jobs.start", keyless.arguments or {}, JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT
+        )
+    )
     assert unkeyed.status is JobStatus.running
 
 
@@ -393,7 +399,9 @@ def test_a_keyed_start_refused_for_the_journal_offers_the_status_of_this_session
         if not runs:
             assert finished(service, earlier.job_id).status is JobStatus.succeeded
         connections[-1].execute("PRAGMA query_only = ON")  # every write now fails with SQLITE_READONLY
-        service.start(JobStart("jobs.start", UNKEYED_CALL, JobSpec("kernel/build", SLEEP)))  # turns it off
+        service.start(
+            JobStart("jobs.start", UNKEYED_CALL, JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT)
+        )  # turns it off
         with pytest.raises(JournalUnavailableRefusal) as raised:
             service.start(keyed())
         actions = [(action.tool, action.arguments) for action in raised.value.next_actions]

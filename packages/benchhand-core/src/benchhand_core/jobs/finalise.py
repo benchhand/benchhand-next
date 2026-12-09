@@ -12,15 +12,12 @@ the bytes in the job's result file with their sha256 in the journal (service.py,
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
 from benchhand_contracts.models.jobs.job_schema import JobStatus
 from pydantic import JsonValue
-
-from benchhand_core.middleware.digest import canonical_json
 
 FINISHED_STATUSES = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled})
 
@@ -47,14 +44,3 @@ class ResultFinaliser(Protocol):
     """Turns a finished job into its result: the RFC 8785 canonical JSON bytes (spec 011 FR-062)."""
 
     def finalise(self, finished: FinishedJob) -> bytes: ...
-
-
-# STUB(bhn-3rzy)
-class KeepOutput:
-    """Keeps the output as it is. Returns the RFC 8785 JSON of an object holding the final status and
-    the output parsed as JSON, null when there is none. It isn't an envelope; bhn-3rzy swaps in spec 011's finalised
-    envelope. Output that isn't JSON raises ValueError."""
-
-    def finalise(self, finished: FinishedJob) -> bytes:
-        output: JsonValue = None if finished.output is None else json.loads(finished.output)
-        return canonical_json({"status": finished.status.value, "output": output})

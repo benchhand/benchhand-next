@@ -9,6 +9,7 @@ after each final write, deleting the pruned rows' files."""
 from __future__ import annotations
 
 import itertools
+import json
 from datetime import UTC, datetime, timedelta, tzinfo
 from functools import partial
 from pathlib import Path
@@ -29,13 +30,13 @@ from benchhand_core.jobs import (
 )
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.finalise import FinishedJob, KeepOutput
+from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.journal import JobJournal, JournalBusy, Pruning
 from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.middleware.digest import arguments_digest, canonical_json
 from conftest import Pids
-from job_support import STARTUP_SECONDS, journal_row, python, rows, wait_until
+from job_support import EMPTY_RESULT, STARTUP_SECONDS, journal_row, python, rows, wait_until
 
 WRITES_OUTPUT = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"answer\": 42}')"
 OVER_CAP = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').write(b'7' * {RESULT_MAX_BYTES + 1})"
@@ -43,7 +44,8 @@ OVER_CAP_NOTE = f"the job's output was over the fixed {RESULT_MAX_BYTES}-byte re
 
 
 class RecordingFinaliser:
-    """KeepOutput, remembering each finished job it was handed and the bytes it returned."""
+    """A finaliser that keeps the final status and output as JSON, remembering each finished job it was handed and
+    the bytes it returned."""
 
     def __init__(self) -> None:
         self.finished: list[FinishedJob] = []
@@ -51,7 +53,9 @@ class RecordingFinaliser:
 
     def finalise(self, finished: FinishedJob) -> bytes:
         self.finished.append(finished)
-        self.returned.append(KeepOutput().finalise(finished))
+        output = None if finished.output is None else finished.output.decode()
+        kept = {"status": finished.status.value, "output": output}
+        self.returned.append(json.dumps(kept, sort_keys=True, separators=(",", ":")).encode())
         return self.returned[-1]
 
 
@@ -73,7 +77,7 @@ def start_of(code: str, finaliser: object | None = None) -> JobStart:
         tool="jobs.start",
         arguments={},
         spec=JobSpec("kernel/build", python(code)),
-        finaliser=finaliser or KeepOutput(),  # type: ignore[arg-type]  # the test finaliser meets ResultFinaliser
+        finaliser=finaliser or EMPTY_RESULT,  # type: ignore[arg-type]  # the test finaliser meets ResultFinaliser
     )
 
 
@@ -230,7 +234,9 @@ def test_repeated_launch_failures_stay_within_the_row_cap(
     with JobService(project, grace_seconds=0.5) as service:
         for _ in range(4):
             with pytest.raises(FileNotFoundError):
-                service.start(JobStart("jobs.start", {}, WorkSpec("provider/request", launch)))
+                service.start(
+                    JobStart("jobs.start", {}, WorkSpec("provider/request", launch), finaliser=EMPTY_RESULT)
+                )
         kept = rows(project)
     assert set(kept) == set(launched[2:])
     assert all(row["error"] == service_module.LAUNCH_FAILED for row in kept.values())
@@ -269,7 +275,12 @@ def test_a_claim_takeover_that_writes_the_old_holder_interrupted_prunes_to_the_r
 ) -> None:
     capped(monkeypatch, journal_max_rows=1)
     arguments: dict[str, Any] = {IDEMPOTENCY_KEY_FIELD: "build:1"}
-    keyed = JobStart("jobs.start", arguments, JobSpec("kernel/build", python("import time; time.sleep(600)")))
+    keyed = JobStart(
+        "jobs.start",
+        arguments,
+        JobSpec("kernel/build", python("import time; time.sleep(600)")),
+        finaliser=EMPTY_RESULT,
+    )
     with JobService(project, grace_seconds=0.5) as service:
         finished = run_to_end(service, WRITES_OUTPUT)
         journal_row(

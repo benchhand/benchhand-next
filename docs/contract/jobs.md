@@ -207,7 +207,7 @@ Nothing below is true of the running code. Each item names the bead that builds 
 | Finalise at reap, the kept result file | FR-049, FR-051 | `bhn-mol-zg6.3` |
 | Result reads of the kept file | FR-051, FR-055 | `bhn-mol-zg6.4` |
 | `CallState.job_finaliser()`, spec 011's finaliser | spec 011 FR-062 | `bhn-zjg6` |
-| `KeepOutput` swapped for that finaliser | spec 011 FR-062 | `bhn-3rzy` |
+| Each start carries the finaliser of its call; `KeepOutput` is gone | spec 011 FR-062 | `bhn-3rzy` |
 | The old row's kept result stays retrievable after a failed start | FR-024, FR-051 | `bhn-mol-zg6.4` |
 | A start's argument size is the chain's bound; the job-specific bound is retired | spec 011 FR-069 | `bhn-bfou` |
 | The cut reserves `JOB_HANDLE_MAX_BYTES` | spec 011 FR-063 | `bhn-ozek` |
@@ -301,7 +301,7 @@ Spec 004 FR-052 states this rule, and spec 003 cites it in FR-022 (also spec 003
 
 ### The finaliser seam (`bhn-dpom`, `bhn-mol-zg6.3`, `bhn-zjg6`, `bhn-3rzy`)
 
-`FinishedJob`, `ResultFinaliser` and `KeepOutput` are in `jobs/finalise.py:29-60`, and `CallState.job_finaliser()` is in `middleware/step.py:364`. `JobStart.finaliser` defaults to `KeepOutput` (`jobs/service.py:128-138`). Reaping calls it (`jobs/service.py:711-758`); `bhn-3rzy` wires spec 011's finaliser into the tools that start jobs. A `JobStart` whose spec names a `result_path` is refused with ValueError unless its kind is an `OwnToolJobKind` (`jobs/service.py:396`). Before the spawn, the service deletes a file already at the worker's output path, so a reused path doesn't pass an earlier job's output to the finaliser. A log or kept result path the job contract refuses fails the start before the row is written.
+`FinishedJob` and `ResultFinaliser` are in `jobs/finalise.py:26-46`, and `CallState.job_finaliser()` is in `middleware/step.py:364`. `JobStart.finaliser` has no default (`jobs/service.py:162-172`): a tool body passes `call.job_finaliser()`, and `start_of` and `start_kind_job` take it as a parameter (`jobs/kinds.py:92`, `jobs/operations.py`). Reaping calls it (`jobs/service.py:1098`), then drops it, so a finaliser holds no result after the file is written. A `JobStart` whose spec names a `result_path` is refused with ValueError unless its kind is an `OwnToolJobKind` (`jobs/service.py:396`). Before the spawn, the service deletes a file already at the worker's output path, so a reused path doesn't pass an earlier job's output to the finaliser. A log or kept result path the job contract refuses fails the start before the row is written.
 
 Each start carries a `ResultFinaliser` with one method (spec 004 FR-057, research R10; spec 011 FR-062):
 
@@ -317,7 +317,8 @@ finalise(finished: FinishedJob) -> bytes
 - A later read serves the kept file for any of the three final outcomes. It reads the file as a regular file inside that folder and doesn't compare its sha256 with the journal's. The journal keeps the digest as written at finalisation (`bhn-mol-zg6.4`).
 - A file that is missing, isn't a regular file or can't be read gives `jobs.result_missing` and the recovery action of FR-032.
 - A worker output over the fixed 8 MiB cap isn't read, so a job that would have succeeded ends `failed` and is finalised with no output. A finalised result over it isn't kept. `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart (`bhn-mol-zg6.6`).
-- Spec 011's `CallState.job_finaliser()` builds the real finaliser for each start (`bhn-zjg6` builds it, and `bhn-3rzy` wires it in). The Phase 2 stand-in, `KeepOutput`, returns RFC 8785 JSON of an object that holds the final status and the output, null when there is none. That object is no envelope.
+- Spec 011's `CallState.job_finaliser()` builds the finaliser for each start (`bhn-zjg6` builds it). Superseded by `bhn-3rzy`: every start carries it, and the Phase 2 stand-in `KeepOutput` is deleted. The kept result is the RFC 8785 bytes of the job's finalised envelope, under the starting tool's descriptor, with its provenance stamp and one completion audit entry that carries the job id. Phase 3 registration passes `call.job_finaliser()` in each `JobStart` (`bhn-3ca0.1`).
+  - History: the Phase 2 stand-in, `KeepOutput`, returned RFC 8785 JSON of an object that holds the final status and the output, null when there is none. That object was no envelope.
 
 ### Finding codes
 
