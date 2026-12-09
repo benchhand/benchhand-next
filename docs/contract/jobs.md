@@ -164,7 +164,7 @@ Spec 003's open writes, settling the table under `BEGIN IMMEDIATE`, before it re
 
 ### Storage the code supplies
 
-- `storage/layout.py:184-193` gives the paths `.benchhand/staging/<job-id>/` and its `build.json`, and `storage/layout.py:247` gives the job fence path `.benchhand/jobs/<job-id>.fence`. No code in `jobs/` takes the fence or reads the staging folder.
+- `storage/layout.py:184-193` gives the paths `.benchhand/staging/<job-id>/` and its `build.json`, and `storage/layout.py:247` gives the job fence path `.benchhand/jobs/<job-id>.fence`. No code in `jobs/` takes the fence. `jobs/staging.py` reads and removes the staging folders (the staging section of Part 2).
 - `ProjectLock.hold(root)` is the exclusive `fcntl.flock` on `.benchhand/lock` (`storage/lock.py:60-113`).
 
 ### Fixed values
@@ -181,7 +181,7 @@ Nothing below is true of the running code. Each item names the bead that builds 
 | Pruning after each final write | FR-007, FR-049 | `bhn-mol-zg6.6` |
 | Owner judgement and the `interrupted` answer | FR-011 to FR-018 | `bhn-f2f5` |
 | Inputs digest in the journal entry (written by the service cutover; the key table compares it) | FR-020, FR-049 | `bhn-5qa`, `bhn-55v` |
-| Staging judgement and removal | FR-033 to FR-038, FR-052 | `bhn-mol-zg6.1` |
+| Staging judgement and removal | FR-033 to FR-038, FR-052 | built by `bhn-mol-zg6.1` in `jobs/staging.py` |
 | Garbage collection that a leftover staging folder doesn't block | spec 003 FR-022 | spec 003 T019 (it doesn't call `staging_state` and doesn't wait for `bhn-mol-zg6.1`) |
 | Finaliser protocol | FR-057 | `bhn-dpom` |
 | Finalise at reap, the kept result file | FR-049, FR-051 | `bhn-mol-zg6.3` |
@@ -262,9 +262,9 @@ Only a direct child of `.benchhand/staging/` whose name matches `JobId` is judge
 2. Its job runs in this service's memory: keep it.
 3. Its journal entry has an owner judged `gone`, by process id and start identity together: remove it (FR-014, FR-034).
 4. The owner is `owned` or `orphaned`: keep it.
-5. In every other case, keep the folder and name it in the start report with the reason and the action: delete it by hand once no server runs for the project. The cases are: no journal entry, an unavailable journal, and an `unverifiable` entry (another host, or an identity that can't be read).
+5. In every other case, keep the folder and name it in `StartReport.unjudged_staging` with the reason and the action: delete it by hand once no server runs for the project. The reasons are `staging.not_a_job_id`, `staging.no_journal_entry`, `staging.journal_unavailable`, `staging.owner_unverifiable` (another host, or an identity that can't be read) and `staging.supervisor_unrecorded` (a `queued` row whose owner is gone and that records no supervisor yet, which may still run the job). A stale folder that the removal couldn't take is named there too, with `storage.busy`, `staging.lock_unavailable` or `staging.remove_failed`.
 
-`staging_state(job_id)` reports `complete`, `running`, `stale` or `unverifiable` by this order. The version store and the service use it, so one rule serves both (FR-038). Spec 003's garbage collection doesn't call it (spec 003 T019), and the service start doesn't run that collection (ledger 003-M5). A leftover folder of a gone owner doesn't block that collection (FR-037).
+`staging_state(layout, job_id, journal)` in `jobs/staging.py` reports `complete`, `running`, `stale` or `unverifiable` by this order. The version store and the service use it, so one rule serves both (FR-038). Spec 003's garbage collection doesn't call it (spec 003 T019), and the service start doesn't run that collection (ledger 003-M5). A leftover folder of a gone owner doesn't block that collection (FR-037).
 
 #### Coordination with the staging writer
 
@@ -272,7 +272,7 @@ Spec 004 FR-052 states this rule, and spec 003 cites it in FR-022 (also spec 003
 
 - The writer works only inside a running job. It creates its folder once, when the build starts, and writes `build.json` last, by atomic rename, while it holds the project lock, the exclusive `fcntl.flock` on `.benchhand/lock` (spec 003 FR-069). A later write finds the folder by name. A folder that is gone fails the build with `staging.build_gone` and no `build.json`.
 - The service removes a folder under the same project lock. A judged-gone owner authorises the removal. Under the lock it checks again that the folder holds no `build.json`, then removes it with `shutil.rmtree`, which doesn't follow links.
-- A lock wait that times out keeps the folder and names it in the start report with `storage.busy`.
+- A lock wait that times out keeps the folder and names it in the start report with `storage.busy`. The removal skips a staging folder or a candidate that is a link, and an error from `shutil.rmtree` is reported with `staging.remove_failed`, never raised: the start goes on. The removal takes the lock only when a folder is stale.
 - The removal takes the project lock only. The job fence (`.benchhand/jobs/<jobId>.fence`) belongs to the job lifecycle and the idempotency claim.
 - The removal touches only the store's staging folders. `.benchhand/sealed/` stays as it is (FR-036).
 - `.benchhand/flow/` is spec 001's and lies outside `staging/`, so the removal doesn't read it (spec 001 FR-061; spec 003 FR-070).

@@ -100,6 +100,7 @@ from benchhand_core.jobs.recovery import (
     of_another_host,
     rerun_call,
 )
+from benchhand_core.jobs.staging import UnjudgedStaging, remove_stale_staging
 from benchhand_core.jobs.work import BoundedLog, JobWork, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.storage.atomic import make_dirs, write_atomic
@@ -179,12 +180,15 @@ class StartReport:
     queued isn't listed, and answers from the queued write until the journal takes it (FR-008). `unverifiable`: the
     job ids of the
     unfinished rows whose owner can't be checked from here, such as another host's, left as written.
-    `legacy_run_folder`: a leftover `.benchhand/runs/`, named once, never read or deleted."""
+    `unjudged_staging`: the staging folders the start kept without judging them, or whose removal failed, each
+    with its reason and the operator's action (FR-035). `legacy_run_folder`: a leftover `.benchhand/runs/`, named
+    once, never read or deleted."""
 
     journal_off_reason: JournalOffReason | None
     pruned: tuple[str, ...] = ()
     interrupted: tuple[str, ...] = ()
     unverifiable: tuple[str, ...] = ()
+    unjudged_staging: tuple[UnjudgedStaging, ...] = ()
     legacy_run_folder: LegacyRunFolder | None = None
 
     @property
@@ -382,18 +386,21 @@ class JobService:
         self.start_report = self._open()
 
     def _open(self) -> StartReport:
+        # Staging is judged before the pruning, which deletes the rows of old final jobs: a folder whose row is
+        # pruned would otherwise be kept as having no entry, though its owner is gone (FR-033).
+        unjudged_staging = remove_stale_staging(self._layout, self._journal, self._jobs)
         with self._lock:
             pruning = self._journal.open()
             judged_interrupted, unverifiable = self._judge_unfinished()
-            off_reason = self._journal.off_reason
         for job_id in pruning.pruned:
             self._delete_job_files(job_id)
         runs = self._layout.machine / "runs"
         return StartReport(
-            journal_off_reason=off_reason,
+            journal_off_reason=self._journal.off_reason,
             pruned=pruning.pruned,
             interrupted=judged_interrupted,
             unverifiable=unverifiable,
+            unjudged_staging=unjudged_staging,
             legacy_run_folder=LegacyRunFolder(runs) if runs.exists() else None,
         )
 
