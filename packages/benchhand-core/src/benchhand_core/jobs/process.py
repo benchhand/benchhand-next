@@ -156,14 +156,22 @@ class SupervisedProcess:
 @dataclass(frozen=True)
 class CommandLauncher:
     """The `WorkLauncher` of a `JobSpec`: starts `argv` under a supervisor. `env` is added to the service's
-    environment, and the job finds its id in BENCHHAND_JOB_ID and its result file in BENCHHAND_JOB_RESULT."""
+    environment, and the job finds its id in BENCHHAND_JOB_ID and its result file in BENCHHAND_JOB_RESULT.
+    `inherits`, when set, names the only variables of the service's environment the command gets, as a
+    registered kind's command does (FR-054)."""
 
     argv: Sequence[str]
     env: Mapping[str, str]
+    inherits: frozenset[str] | None = None
 
     def __call__(self, launch: WorkLaunch) -> SupervisedProcess:
+        inherited = {
+            name: value
+            for name, value in os.environ.items()
+            if self.inherits is None or name in self.inherits
+        }
         env = {
-            **os.environ,
+            **inherited,
             **self.env,
             "BENCHHAND_JOB_ID": launch.job_id,
             "BENCHHAND_JOB_RESULT": str(launch.output),
