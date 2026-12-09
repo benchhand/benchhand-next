@@ -21,6 +21,7 @@ import rfc8785
 from benchhand_contracts import Envelope, schema_at, violations
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
 from benchhand_core.jobs import JobService, JobSpec, JobStart
+from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.limits import JOB_HANDLE_MAX_BYTES
 from pydantic import ValidationError
 
@@ -207,8 +208,15 @@ def test_a_timestamp_the_handle_accepts_survives_the_model_into_an_envelope() ->
     assert violations(Envelope.published_schema_id, wire) == []
 
 
+class _EmptyResult:
+    """A finaliser for a job whose handle is under test, not its result."""
+
+    def finalise(self, finished: FinishedJob) -> bytes:
+        return b"{}"
+
+
 def _unkeyed(spec: JobSpec) -> JobStart:
-    return JobStart(tool="jobs.start", arguments={}, spec=spec)
+    return JobStart(tool="jobs.start", arguments={}, spec=spec, finaliser=_EmptyResult())
 
 
 def _finished(service: JobService, job_id: str) -> JobHandle:
