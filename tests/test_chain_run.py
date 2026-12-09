@@ -124,6 +124,18 @@ def test_an_out_folder_under_a_link_into_the_record_is_refused(tmp_path: Path) -
     assert not (project / "hw" / "out").exists()
 
 
+def test_an_out_path_that_climbs_back_out_of_the_record_creates_nothing_in_it(tmp_path: Path) -> None:
+    """#305 delta: an --out that passes through a missing folder of the record and climbs out with .. writes only
+    where it resolves, so the record folder gains nothing."""
+    project = make_record_copy(tmp_path)
+    before = tree_digest(project / "hw")
+    report = run(project, project / "hw" / "new" / ".." / ".." / ".." / "out", calls=1)
+    assert report.problems == []
+    assert not (project / "hw" / "new").exists()
+    assert tree_digest(project / "hw") == before
+    assert (tmp_path / "out").is_dir()
+
+
 def test_the_tree_digest_hashes_a_link_to_a_folder_and_stops_on_an_unreadable_folder(tmp_path: Path) -> None:
     project = make_record_copy(tmp_path)
     before = tree_digest(project / "hw")

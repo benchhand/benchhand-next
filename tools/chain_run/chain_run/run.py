@@ -132,6 +132,7 @@ def run(record_copy: Path, out: Path, calls: int = OVERHEAD_CALLS) -> Report:
         raise SystemExit(
             f"{record_copy} already holds an audit from an earlier run; use a fresh copy of the record"
         )
+    out = out.resolve()  # the guard and every write below use this one path
     if inside(out, record_copy):
         raise SystemExit("--out is inside the record copy; choose a folder outside it")
     if out.exists() and any(out.iterdir()):
