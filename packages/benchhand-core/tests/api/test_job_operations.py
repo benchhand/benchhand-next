@@ -34,6 +34,7 @@ from benchhand_contracts.models.jobs.job_schema import (
     JobProgress,
     JobSettings,
     JobStatus,
+    ProcessIdentity,
     ReRunCall,
 )
 from benchhand_contracts.models.jobs.tools_schema import JobStartInput
@@ -48,6 +49,7 @@ from benchhand_core.jobs import (
     Replayed,
     Started,
     Unknown,
+    Unsupported,
     Unverifiable,
     WorkLaunch,
     WorkSpec,
@@ -56,6 +58,7 @@ from benchhand_core.jobs import (
     start_job,
     start_kind_job,
 )
+from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, StartUndetermined
 from job_support import (
@@ -141,32 +144,22 @@ def open_service(project: Path, services: ExitStack) -> JobService:
 def test_a_job_whose_starting_caller_was_abandoned_runs_on_and_a_second_caller_fetches_it_by_id(
     project: Path, services: ExitStack
 ) -> None:
-    """FR-029, FR-030: the starting caller's thread never reads its answer. The job is reported by its id, and a
-    caller on another thread fetches its status: still running."""
+    """FR-029, FR-030: the starting caller's thread starts the job, drops its answer and ends. The job runs on and
+    is reported by its id, and a caller on another thread fetches that job's status: still running."""
     service = open_service(project, services)
-    abandoned = threading.Event()
-
-    def dropped_call() -> None:
-        start_job(service, command(SLEEP))
-        abandoned.wait(STARTUP_SECONDS)  # the caller is gone before it reads the outcome
-
-    caller = threading.Thread(target=dropped_call, daemon=True)
+    caller = threading.Thread(target=lambda: start_job(service, command(SLEEP)))  # the outcome is dropped
     caller.start()
-    try:
-        assert wait_until(service.list_jobs, STARTUP_SECONDS)
-        (reported,) = service.list_jobs()
-        assert set(rows(project)) == {reported.job_id}
-        answers: list[Outcome] = []
-        second = threading.Thread(target=lambda: answers.append(job_status(service, reported.job_id)))
-        second.start()
-        second.join(STARTUP_SECONDS)
-        (answer,) = answers
-        assert isinstance(answer, Answered)
-        assert (answer.handle.job_id, answer.handle.status) == (reported.job_id, JobStatus.running)
-        assert caller.is_alive()
-    finally:
-        abandoned.set()
-        caller.join(STARTUP_SECONDS)
+    caller.join(STARTUP_SECONDS)
+    assert not caller.is_alive()
+    (reported,) = service.list_jobs()
+    assert set(rows(project)) == {reported.job_id}
+    answers: list[Outcome] = []
+    second = threading.Thread(target=lambda: answers.append(job_status(service, reported.job_id)))
+    second.start()
+    second.join(STARTUP_SECONDS)
+    (answer,) = answers
+    assert isinstance(answer, Answered)
+    assert (answer.handle.job_id, answer.handle.status) == (reported.job_id, JobStatus.running)
 
 
 @pytest.mark.parametrize(
@@ -280,6 +273,134 @@ def test_an_unknown_job_while_the_journal_is_off_says_the_journal_is_unavailable
     answer = job_status(open_service(project, services), "earlier00001")
     assert isinstance(answer, Unknown) and answer.code == "jobs.unknown_job"
     assert "job journal is unavailable (read_only)" in answer.finding.message
+
+
+# -- launches and errors outside the finding table ---------------------------------------------------------------
+
+
+def launch_failed_job(service: JobService, outcome: Outcome) -> str:
+    """The id of the one job of `service`, which `outcome` answers as `jobs.launch_failed`: failed, with that error."""
+    assert isinstance(outcome, Refused), outcome
+    assert (outcome.status, outcome.code) == (EnvelopeStatus.error, "jobs.launch_failed")
+    (job,) = service.list_jobs()
+    assert (job.status, job.error) == (JobStatus.failed, service_module.LAUNCH_FAILED)
+    assert job.job_id in outcome.finding.message
+    return job.job_id
+
+
+def test_an_identity_probe_that_fails_at_launch_is_launch_failed_and_the_legacy_start_raises_it(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-050: the launch of the job's program fails when its supervisor's identity can't be probed, as when `ps`
+    times out. The service records the job failed, and start_job answers jobs.launch_failed with the error's type,
+    not its text. JobService.start raises the probe's error as before."""
+    service = open_service(project, services)
+
+    def timed_out(pid: int) -> str | None:
+        raise Unsupported("ps timed out after 5 seconds")
+
+    monkeypatch.setattr(process_module, "process_identity", timed_out)
+    outcome = start_job(service, command(SLEEP))
+    launch_failed_job(service, outcome)
+    assert isinstance(outcome, Refused)
+    assert "Unsupported" in outcome.finding.message and "ps timed out" not in outcome.finding.message
+    with pytest.raises(Unsupported, match="ps timed out"):
+        service.start(command(SLEEP))
+
+
+def unconfirmed(*args: Any) -> None:
+    """JobJournal.confirm_queued as if the reread after the commit failed."""
+    raise StartUndetermined
+
+
+def start_unconfirmed_then_retry(
+    service: JobService, start: JobStart, monkeypatch: pytest.MonkeyPatch
+) -> Outcome:
+    """`start` once with the reread after its commit failing, then the same call again, whose reread confirms the
+    row. The first answer is jobs.start_undetermined, with the journal's own uncertain message and the same call as
+    its next action. Returns the retry's answer."""
+    with monkeypatch.context() as patch:
+        patch.setattr(JobJournal, "confirm_queued", unconfirmed)
+        first = start_job(service, start)
+    assert isinstance(first, Refused)
+    assert (first.status, first.code) == (EnvelopeStatus.error, "jobs.start_undetermined")
+    assert first.finding.message == str(StartUndetermined())
+    assert [(action.tool, action.arguments) for action in first.next_actions] == [
+        (start.tool, start.arguments)
+    ]
+    return start_job(service, start)
+
+
+def test_a_retry_that_confirms_an_unconfirmed_start_answers_its_running_job_as_replayed(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-050: the retry spawns the confirmed row's job, which the earlier call started, so it is Replayed."""
+    service = open_service(project, services)
+    outcome = start_unconfirmed_then_retry(service, keyed(), monkeypatch)
+    assert isinstance(outcome, Replayed)
+    assert outcome.status is JobStatus.running
+    assert set(rows(project)) == {outcome.handle.job_id}
+
+
+def test_a_retry_whose_confirmed_start_fails_to_launch_answers_launch_failed(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """FR-050: the retry confirms the row, its program is missing, and the start answers jobs.launch_failed, not
+    the failed job as a replay. JobService.start, unchanged, answers the failed job's handle on such a retry and
+    raises the launch's error on a fresh start."""
+    service = open_service(project, services)
+    start = keyed([str(tmp_path / "no-such-program")])
+    job_id = launch_failed_job(service, start_unconfirmed_then_retry(service, start, monkeypatch))
+    assert rows(project)[job_id]["status"] == "failed"
+    with pytest.raises(FileNotFoundError):
+        service.start(start)  # the failed row's key starts a fresh run (FR-024), whose launch fails too
+    legacy = keyed([str(tmp_path / "no-such-program")], idempotency_key="build:LMP-0004")
+    with monkeypatch.context() as patch:
+        patch.setattr(JobJournal, "confirm_queued", unconfirmed)
+        with pytest.raises(StartUndetermined):
+            service.start(legacy)
+    handle = service.start(legacy)
+    assert (handle.status, handle.error) == (JobStatus.failed, service_module.LAUNCH_FAILED)
+    assert len(rows(project)) == 3
+
+
+class StopFails:
+    """A work with no process of its own whose stop raises an OSError until `fail` is cleared."""
+
+    provider_id = None
+
+    def __init__(self) -> None:
+        self.identity = ProcessIdentity(pid=os.getpid(), identity="an in-process work")
+        self.fail = True
+
+    def exited(self) -> bool:
+        return False
+
+    def terminate(self, grace_seconds: float) -> int:
+        if self.fail:
+            raise OSError("the job's process group can't be signalled")
+        return 1
+
+
+def test_errors_outside_the_finding_table_raise_and_are_no_launch_failure(
+    project: Path, services: ExitStack
+) -> None:
+    """A JobStart built wrong raises its ValueError. An OSError that stops a running job's work is no case of the
+    finding table, so cancel_job raises it rather than answer jobs.launch_failed; the job runs on."""
+    service = open_service(project, services)
+    with pytest.raises(ValueError, match="needs a command"):
+        start_job(service, command([]))
+    work = StopFails()
+    started = start_job(
+        service, JobStart("jobs.start", {}, WorkSpec("provider/request", lambda launch: work))
+    )
+    assert isinstance(started, Started)
+    try:
+        with pytest.raises(OSError, match="can't be signalled"):
+            cancel_job(service, started.handle.job_id)
+        assert service.status(started.handle.job_id).status is JobStatus.running
+    finally:
+        work.fail = False  # the service's close stops it
 
 
 # -- SC-009 ----------------------------------------------------------------------------------------------------------
@@ -434,9 +555,6 @@ def journal_busy(case: Case) -> list[Outcome]:
 
 
 def start_undetermined(case: Case) -> list[Outcome]:
-    def unconfirmed(*args: Any) -> None:
-        raise StartUndetermined
-
     case.monkeypatch.setattr(JobJournal, "confirm_queued", unconfirmed)
     return [start_job(case.service(), keyed())]
 

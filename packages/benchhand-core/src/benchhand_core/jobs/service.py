@@ -61,6 +61,7 @@ from benchhand_core.jobs.errors import (
     JobNotSucceeded,
     JobResultTooLarge,
     JobUnverifiable,
+    LaunchFailed,
     OwnedElsewhere,
     RecordError,
     UnknownJob,
@@ -504,12 +505,18 @@ class JobService:
         same call, the same tool and arguments, answers that job's handle once it is spawned, whichever call spawned
         it, raises StartUndetermined again while the row still can't be read, and starts fresh once the start was
         dropped."""
-        return self.start_or_replay(start)[0]
+        try:
+            return self.start_or_replay(start)[0]
+        except LaunchFailed as failed:
+            if failed.launch_error is None:
+                return failed.handle
+            raise failed.launch_error from None
 
     def start_or_replay(self, start: JobStart) -> tuple[JobHandle, bool]:
         """`start`'s handle, and whether it is of a job an earlier call started: the replay of a keyed start, or the
-        job of an earlier unconfirmed start of the same call (data-model.md, StartOutcome). Raises what `start`
-        raises."""
+        job of an earlier unconfirmed start of the same call (data-model.md, StartOutcome). A launch that fails
+        raises LaunchFailed (`jobs.launch_failed`) with what the launch raised, and so does a retry whose earlier
+        unconfirmed start's job failed to launch (FR-050). Raises what `start` raises otherwise."""
         spec = start.spec
         if isinstance(spec, JobSpec) and not spec.argv:
             raise ValueError("a job needs a command")
@@ -528,13 +535,19 @@ class JobService:
             retry_of = self._unconfirmed_start_of(start)
             self._catch_up()
             if retry_of is not None and (retried := self._retried(retry_of, start)) is not None:
+                if retried.status is JobStatus.failed and retried.error == LAUNCH_FAILED:
+                    raise LaunchFailed(retried, None)
                 return retried, True
             job = self._queue(start)
             replayed = self._commit_queued(job, start, cwd)
             if replayed is not None:
                 return replayed, True
             self._jobs[job.entry.job_id] = job
-            self._spawn(job, _launcher_of(spec), cwd)
+            launcher = _launcher_of(spec)
+            try:
+                self._spawn(job, launcher, cwd)
+            except Exception as error:
+                raise LaunchFailed(_handle_of(job), error) from error
             return _handle_of(job), False
 
     def _unconfirmed_start_of(self, start: JobStart) -> str | None:

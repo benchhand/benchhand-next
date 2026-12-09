@@ -30,6 +30,7 @@ from benchhand_core.jobs.errors import (
     ExecutableNotApproved,
     JobUnverifiable,
     KindRequiresOwnTool,
+    LaunchFailed,
     OwnedElsewhere,
     ProviderNotApproved,
     RecordError,
@@ -39,7 +40,7 @@ from benchhand_core.jobs.errors import (
 from benchhand_core.jobs.journal import JournalBusy, JournalError, JournalUnavailable, StartUndetermined
 from benchhand_core.jobs.keys import JOBS_STATUS_TOOL, JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.kinds import JobKinds
-from benchhand_core.jobs.service import LAUNCH_FAILED, JobService, JobStart
+from benchhand_core.jobs.service import JobService, JobStart
 from benchhand_core.middleware.findings import VALIDATION_ARGUMENT_INVALID
 from benchhand_core.record.finding import Finding, Severity
 
@@ -49,7 +50,6 @@ UNKNOWN_JOB = "jobs.unknown_job"
 UNVERIFIABLE = JobUnverifiable.code
 JOURNAL_BUSY = "jobs.journal_busy"
 JOURNAL_UNAVAILABLE = JournalUnavailableRefusal.code
-LAUNCH_FAILED_CODE = "jobs.launch_failed"
 
 # The errors the finding table answers `refused`; every other one it answers `error`.
 _REFUSALS = (
@@ -60,9 +60,10 @@ _REFUSALS = (
     JournalUnavailableRefusal,
     OwnedElsewhere,
 )
-# The errors these operations turn into outcomes: each case of the finding table that they reach. An OSError is a
-# launch that failed after the row was committed, which the service has written `failed` (FR-050).
-_ANSWERED = (*_REFUSALS, UnknownKind, JournalError, RecordError, JobUnverifiable, UnknownJob, OSError)
+# The errors these operations turn into outcomes: each case of the finding table that they reach. The service
+# classifies a launch that failed after the row was committed as LaunchFailed, at the launch, and writes the row
+# `failed` (FR-050); any other OSError, such as one stopping a running job's work, is a bug and raises.
+_ANSWERED = (*_REFUSALS, UnknownKind, JournalError, RecordError, JobUnverifiable, UnknownJob, LaunchFailed)
 
 
 @dataclass(frozen=True)
@@ -215,8 +216,6 @@ def _code(error: BaseException) -> str:
     code = getattr(error, "code", None)
     if isinstance(code, str):
         return code
-    if isinstance(error, OSError):
-        return LAUNCH_FAILED_CODE
     if isinstance(error, UnknownJob):
         return UNKNOWN_JOB
     if isinstance(error, RecordError):
@@ -227,9 +226,9 @@ def _code(error: BaseException) -> str:
 
 
 def _message(error: BaseException) -> str:
-    if isinstance(error, OSError):
-        return f"{LAUNCH_FAILED} ({type(error).__name__}); its row is written failed"
-    if isinstance(error, JournalError) and not isinstance(error, JournalBusy | JournalUnavailable):
+    if isinstance(error, JournalError) and not isinstance(
+        error, JournalBusy | JournalUnavailable | StartUndetermined
+    ):
         return f"{error}; nothing was started or changed, so the same call can be made again"
     return str(error)
 

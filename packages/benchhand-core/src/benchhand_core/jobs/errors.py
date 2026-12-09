@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Mapping
 
-from benchhand_contracts.models.jobs.job_schema import ReRunCall
+from benchhand_contracts.models.jobs.job_schema import JobHandle, ReRunCall
 from pydantic import JsonValue
 
 
@@ -50,6 +50,21 @@ class OwnedElsewhere(JobError):
     def __init__(self, job_id: str, owner_pid: int) -> None:
         self.job_id = job_id
         super().__init__(f"job {job_id} is owned by process {owner_pid}, which still runs")
+
+
+class LaunchFailed(JobError):
+    """An error: the program of a start's job could not be started after its row was committed, so `handle` is
+    `failed` with `jobs.launch_failed`, as is its row (FR-024, FR-050). `launch_error` is what the launch raised, or
+    None for the job of an earlier unconfirmed start, whose launch error isn't kept. The message names the error's
+    type, never its text."""
+
+    code = "jobs.launch_failed"
+
+    def __init__(self, handle: JobHandle, launch_error: Exception | None) -> None:
+        self.handle = handle
+        self.launch_error = launch_error
+        cause = "" if launch_error is None else f" ({type(launch_error).__name__})"
+        super().__init__(f"{handle.error}{cause}; job {handle.job_id} is recorded failed")
 
 
 class KindRequiresOwnTool(JobError):
