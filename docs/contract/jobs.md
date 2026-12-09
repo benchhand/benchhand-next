@@ -327,7 +327,7 @@ Each code is stable and has the finding contract's code pattern. Result is the e
 | `jobs.journal_busy` | a start waited on the writer past `writer_wait_ms`, or its transaction hadn't committed within `writer_hold_ms` and its rollback is confirmed | `error`, nothing spawned | `bhn-bfou` |
 | `jobs.start_undetermined` | the commit raised for a reason other than the interrupted commit above, the reread after it failed, the rollback of an interrupted commit isn't confirmed, or the job's fence can't be taken after a confirmed commit | `error`, nothing spawned; next action: the same call with the same key | `bhn-10c0` |
 | `jobs.launch_failed` | the worker failed to launch after a confirmed commit | `error`; the row is `failed` with this code, written in its own transaction | `bhn-10c0` |
-| `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job | `bhn-bfou` |
+| `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job | built by `bhn-bfou` (`jobs/service.py`, `_admit`) |
 | `jobs.owned_elsewhere` | `jobs.cancel` of a job that another live server owns | `refused`; next action: `jobs.status` | built by `bhn-rgjg` (Part 1, The operations) |
 | `jobs.unverifiable` | a job journaled on another host, or whose owner can't be verified | `error` | built by `bhn-rgjg` and `bhn-f2f5` (Part 1, The operations) |
 | `jobs.not_finalised` | `jobs.result` of a `queued`, `running` or `interrupted` job | `refused`; next action: `jobs.status`, or the re-run call for `interrupted` | `bhn-mol-zg6.4` |
@@ -338,13 +338,13 @@ Two codes are retired and no code raises them: `jobs.arguments_too_large` (a sta
 
 ### Settings behaviour
 
-`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces `log_max_bytes` as a live bound on the log, and `journal_retention_days` and `journal_max_rows` at start (Part 1). It enforces none of the rest:
+`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces `log_max_bytes` as a live bound on the log, `max_running_jobs` at each start, the two writer limits in the journal, and `journal_retention_days` and `journal_max_rows` at start (Part 1):
 
 | Field | Over the limit | Bead |
 | --- | --- | --- |
 | `journal_retention_days` | finished rows older than this are pruned, with their files, at start (Part 1) and after each final write | `bhn-mol-zg6.6` (after each final write) |
 | `journal_max_rows` | the oldest finished rows, and their files, are pruned at start (Part 1) and after each final write | `bhn-mol-zg6.6` (after each final write) |
-| `max_running_jobs` | `jobs.too_many_running` | `bhn-bfou` |
+| `max_running_jobs` | `jobs.too_many_running`, before any row and without touching the journal. The count is of this service's jobs that haven't ended, from memory, so it holds with the journal off. A keyed replay of a running job is refused too while the service is at the limit. `JobService(max_running_jobs=...)` takes it, as `log_max_bytes` is taken | built by `bhn-bfou` |
 | `log_max_bytes` | the log keeps the first `<N>` bytes of the worker's output, as written, then the line `benchhand: log truncated at <N> bytes`. The log never grows past that while the job runs, and the job isn't stopped (`jobs/supervisor.py`, `_copy_bounded`) | `bhn-mol-zg6.9` |
 | `writer_wait_ms` | `jobs.journal_busy`, nothing spawned | `bhn-bfou` |
 | `writer_hold_ms` | the start transaction rolls back, nothing is spawned, `jobs.journal_busy`, but only when the interrupted commit is confirmed rolled back. Any other raised commit is `jobs.start_undetermined` (`jobs/journal.py:784-790`). A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |

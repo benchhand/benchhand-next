@@ -43,6 +43,10 @@ DEFAULT_LOG_MAX_BYTES: Final = JobSettings().log_max_bytes
 """The most bytes of a job's log (FR-055) until a caller passes `jobs.log_max_bytes` to the service: the
 contract's default, 16 MiB."""
 
+DEFAULT_MAX_RUNNING_JOBS: Final = JobSettings().max_running_jobs
+"""The most jobs one service runs at once (FR-055) until a caller passes `jobs.max_running_jobs` to the service:
+the contract's default, 8."""
+
 RESULT_MAX_BYTES: Final = 8 * 1024 * 1024
 """8 MiB, the most bytes of a job's result file (FR-055; ADR-0026, cut 8). It is a fixed cap, not a setting: the
 retired key `jobs.result_max_bytes` used to set it."""

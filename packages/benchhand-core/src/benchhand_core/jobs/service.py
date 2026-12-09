@@ -64,6 +64,7 @@ from benchhand_core.jobs.errors import (
     LaunchFailed,
     OwnedElsewhere,
     RecordError,
+    TooManyRunning,
     UnknownJob,
 )
 from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob, KeepOutput, ResultFinaliser
@@ -92,7 +93,7 @@ from benchhand_core.jobs.keys import (
     KeyOutcome,
     key_outcome,
 )
-from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
+from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, DEFAULT_MAX_RUNNING_JOBS, RESULT_MAX_BYTES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, CommandLauncher
 from benchhand_core.jobs.recovery import (
     INTERRUPTS,
@@ -363,16 +364,21 @@ class JobService:
         *,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
         log_max_bytes: int = DEFAULT_LOG_MAX_BYTES,
+        max_running_jobs: int = DEFAULT_MAX_RUNNING_JOBS,
     ) -> None:
         """`log_max_bytes` is `jobs.log_max_bytes` (FR-055): a job's log holds at most that many bytes of the
         worker's output, as written, then one fixed line. The supervisor stops writing at the bound while the
-        job runs on. Raises ValueError, before any I/O, unless it is an int of at least 1 (the contract's minimum)."""
-        if type(log_max_bytes) is not int or log_max_bytes < 1:
-            raise ValueError(f"log_max_bytes must be an int of at least 1, not {log_max_bytes!r}")
+        job runs on. `max_running_jobs` is `jobs.max_running_jobs`: a start while that many jobs run raises
+        TooManyRunning. Raises ValueError, before any I/O, unless each is an int of at least 1 (the contract's
+        minimum)."""
+        for name, value in (("log_max_bytes", log_max_bytes), ("max_running_jobs", max_running_jobs)):
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be an int of at least 1, not {value!r}")
         require_posix()
         self.project_root = Path(project_root).resolve()
         self.grace_seconds = grace_seconds
         self._log_max_bytes = log_max_bytes
+        self._max_running_jobs = max_running_jobs
         self._layout = ProjectLayout(self.project_root)
         self._jobs: dict[str, _Job] = {}
         self._unwritten: dict[
@@ -490,7 +496,9 @@ class JobService:
         digest, raises KeyConflict (`jobs.key_conflict`), and a claim row that fails a read rule raises RecordError;
         neither leaves a row (keys.py). A keyed start whose journal is off raises JournalUnavailableRefusal
         (`jobs.journal_unavailable`, FR-025), and one whose journal is busy raises JournalBusy; neither spawns
-        anything. An unkeyed one runs from memory (FR-007).
+        anything. An unkeyed one runs from memory (FR-007). A start while `max_running_jobs` jobs run raises
+        TooManyRunning (`jobs.too_many_running`) before any row exists, keyed or not, and leaves the journal as it
+        was, so a keyed replay of a running job is refused too while the service is at the limit.
 
         A program that cannot be executed from the job's cwd raises FileNotFoundError or PermissionError, as
         subprocess does, and its row ends `failed` with `jobs.launch_failed`. An invalid kind or tool raises
@@ -540,6 +548,7 @@ class JobService:
                 if retried.status is JobStatus.failed and retried.error == LAUNCH_FAILED:
                     raise LaunchFailed(retried, None)
                 return retried, True
+            self._admit()
             job = self._queue(start)
             replayed = self._commit_queued(job, start, cwd)
             if replayed is not None:
@@ -548,6 +557,20 @@ class JobService:
             launcher = _launcher_of(spec)
             self._spawn(job, launcher, cwd)
             return _handle_of(job), False
+
+    def _admit(self) -> None:
+        """Refuse a start while `max_running_jobs` jobs of this service run (FR-055), before any row exists. It
+        looks at memory only, so it holds with the journal off or busy and never touches the journal. Jobs that
+        ended but weren't reaped yet are reaped first, so they don't count. Raises TooManyRunning."""
+        if len(self._running()) >= self._max_running_jobs:
+            self.reap()
+        running = self._running()
+        if len(running) >= self._max_running_jobs:
+            raise TooManyRunning(self._max_running_jobs, running[-1])
+
+    def _running(self) -> list[str]:
+        """The ids of this service's jobs that haven't ended, oldest first."""
+        return [job_id for job_id, job in self._jobs.items() if job.entry.status not in TERMINAL]
 
     def _unconfirmed_start_of(self, start: JobStart) -> str | None:
         """The job id of this session's unconfirmed or late-confirmed start of the same call, matched on the

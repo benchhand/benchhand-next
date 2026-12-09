@@ -34,6 +34,7 @@ from benchhand_core.jobs.errors import (
     OwnedElsewhere,
     ProviderNotApproved,
     RecordError,
+    TooManyRunning,
     UnknownJob,
     UnknownKind,
 )
@@ -59,6 +60,7 @@ _REFUSALS = (
     KeyConflict,
     JournalUnavailableRefusal,
     OwnedElsewhere,
+    TooManyRunning,
 )
 # The errors these operations turn into outcomes: each case of the finding table that they reach. The service
 # classifies a launch that failed after the row was committed as LaunchFailed, at the launch, and writes the row
@@ -246,6 +248,9 @@ def _next_actions(error: BaseException) -> tuple[EnvelopeNextAction, ...]:
     if isinstance(error, OwnedElsewhere):
         status = ReRunCall(tool=JOBS_STATUS_TOOL, arguments={"job_id": error.job_id})
         return (_action(status, f"see job {error.job_id}, which the server that owns it stops"),)
+    if isinstance(error, TooManyRunning):
+        status = ReRunCall(tool=JOBS_STATUS_TOOL, arguments={"job_id": error.running_job_id})
+        return (_action(status, f"see job {error.running_job_id}, which runs; start again once one ends"),)
     return ()
 
 
