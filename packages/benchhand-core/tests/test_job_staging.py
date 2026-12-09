@@ -129,6 +129,12 @@ def test_a_folder_of_a_queued_row_with_no_recorded_supervisor_stays_and_is_repor
     assert service.start_report.unjudged_staging == (
         UnjudgedStaging(GONE, UnjudgedReason.supervisor_unrecorded, STAGING_ACTION),
     )
+    assert (rows(project)[GONE]["status"], rows(project)[GONE].get("process")) == ("interrupted", None)
+    later = JobService(project)  # review #298 r2: the row recovery wrote interrupted still keeps its folder
+    assert (folder / "results" / "part.txt").is_file()
+    assert later.start_report.unjudged_staging == (
+        UnjudgedStaging(GONE, UnjudgedReason.supervisor_unrecorded, STAGING_ACTION),
+    )
 
 
 def test_a_folder_whose_row_expired_with_its_owner_gone_is_removed_at_the_start(

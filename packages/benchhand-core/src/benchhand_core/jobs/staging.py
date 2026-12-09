@@ -30,8 +30,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from benchhand_contracts.models.jobs.job_schema import JobStatus
-
 from benchhand_core.jobs.journal import JobJournal, JournalError, UnverifiableEntry
 from benchhand_core.jobs.recovery import OwnerState, judge_owner
 from benchhand_core.storage.layout import ProjectLayout
@@ -106,8 +104,9 @@ def judge_staging(
     if isinstance(entry, UnverifiableEntry):
         return StagingJudgement(StagingState.unverifiable, UnjudgedReason.owner_unverifiable)
     match judge_owner(entry):
-        case OwnerState.gone if entry.status is JobStatus.queued and entry.process is None:
-            # The owner died before it recorded the supervisor, which may still run the job (FR-033).
+        case OwnerState.gone if entry.process is None:
+            # The owner died before it recorded the supervisor, which may still run the job (FR-033). Recovery
+            # writes such a row `interrupted` and keeps its null process, so any status counts here.
             return StagingJudgement(StagingState.unverifiable, UnjudgedReason.supervisor_unrecorded)
         case OwnerState.gone:
             return StagingJudgement(StagingState.stale)
