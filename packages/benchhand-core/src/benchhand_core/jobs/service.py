@@ -44,7 +44,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-from benchhand_contracts import ContractRefusal, ContractViolation, violations
+from benchhand_contracts import ContractRefusal, ContractViolation, Finding, violations
 from benchhand_contracts.models.jobs.job_schema import (
     JobHandle,
     JobJournalEntry,
@@ -179,7 +179,8 @@ class StartReport:
     unfinished rows whose owner can't be checked from here, such as another host's, left as written.
     `unjudged_staging`: the staging folders the start kept without judging them, or whose removal failed, each
     with its reason and the operator's action (FR-035). `legacy_run_folder`: a leftover `.benchhand/runs/`, named
-    once, never read or deleted."""
+    once, never read or deleted. `findings`: spec 003's findings from opening the state database, such as
+    `state.reset` and `jobs.journal_reset`."""
 
     journal_off_reason: JournalOffReason | None
     pruned: tuple[str, ...] = ()
@@ -187,6 +188,7 @@ class StartReport:
     unverifiable: tuple[str, ...] = ()
     unjudged_staging: tuple[UnjudgedStaging, ...] = ()
     legacy_run_folder: LegacyRunFolder | None = None
+    findings: tuple[Finding, ...] = ()
 
     @property
     def journal_available(self) -> bool:
@@ -393,6 +395,7 @@ class JobService:
             unverifiable=unverifiable,
             unjudged_staging=unjudged_staging,
             legacy_run_folder=LegacyRunFolder(runs) if runs.exists() else None,
+            findings=self._journal.findings,
         )
 
     def _judge_unfinished(self) -> tuple[tuple[str, ...], tuple[str, ...]]:

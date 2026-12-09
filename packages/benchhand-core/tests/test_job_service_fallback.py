@@ -81,6 +81,22 @@ def test_a_running_service_answers_from_memory_after_its_state_file_is_deleted(p
             later.status(earlier.job_id)
 
 
+def test_a_corrupt_state_file_is_reset_and_the_start_report_lists_the_reset_findings(project: Path) -> None:
+    """Spec 003 FR-041: a torn file is moved aside and a fresh one started. Its `state.reset` and
+    `jobs.journal_reset` findings reach `StartReport.findings`, and the journal is on."""
+    state_file(project).parent.mkdir()
+    state_file(project).write_bytes(b"not a database, torn mid-write " * 64)
+    with JobService(project, grace_seconds=0.2) as service:
+        report = service.start_report
+        assert report.journal_available
+        assert {finding.code for finding in report.findings} == {"state.reset", "jobs.journal_reset"}
+        assert any(
+            path.name.startswith("state.sqlite.corrupt-") for path in state_file(project).parent.iterdir()
+        )
+    with JobService(project, grace_seconds=0.2) as later:
+        assert later.start_report.findings == ()
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
 def test_a_read_only_state_file_leaves_jobs_answering_from_memory(project: Path) -> None:
     with JobService(project, grace_seconds=0.2) as service:

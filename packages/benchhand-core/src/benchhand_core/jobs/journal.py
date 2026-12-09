@@ -41,7 +41,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from benchhand_contracts import ContractViolation, validate
+from benchhand_contracts import ContractViolation, Finding, validate
 from benchhand_contracts.models.jobs.job_schema import (
     JobJournalEntry,
     JobSettings,
@@ -227,6 +227,11 @@ class JournalWrite(StrEnum):
 class JobsDatabase(Protocol):
     """The state database as the journal uses it (FR-010)."""
 
+    @property
+    def findings(self) -> tuple[Finding, ...]:
+        """The findings of every open so far, spec 003's `state.reset` and `jobs.journal_reset` among them."""
+        ...
+
     def connect(self, wait_ms: int) -> sqlite3.Connection:
         """A new autocommit connection, which the journal owns and closes, to a WAL database whose `jobs` table is
         `JOBS_TABLE`, waiting up to `wait_ms` for a lock. Raises `JournalUnavailable` for a durable failure and
@@ -242,12 +247,19 @@ class JobsStateDatabase:
 
     def __init__(self, project_root: Path) -> None:
         self._layout = ProjectLayout(Path(os.path.abspath(project_root)))
+        self._findings: list[Finding] = []
+
+    @property
+    def findings(self) -> tuple[Finding, ...]:
+        return tuple(self._findings)
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
         if sqlite3.sqlite_version_info < _STRICT_SINCE:
             raise JournalUnavailable(JournalOffReason.sqlite_too_old)
         registry = TableRegistry((JOBS_TABLE,))
-        registry.open(self._layout, limits=StateLimits(busy_timeout_s=wait_ms / 1000))
+        opening = registry.open(self._layout, limits=StateLimits(busy_timeout_s=wait_ms / 1000))
+        # A refused open is tried again by the next call, which reports the same finding once.
+        self._findings.extend(finding for finding in opening.findings if finding not in self._findings)
         state = registry.available(JOBS_TABLE.name)
         if isinstance(state, StateUnavailable):
             raise _refused(state.reason)
@@ -659,6 +671,11 @@ class JobJournal:
     @property
     def off_reason(self) -> JournalOffReason | None:
         return self._off
+
+    @property
+    def findings(self) -> tuple[Finding, ...]:
+        """The state database's findings from every open this journal made."""
+        return self._database.findings
 
     @property
     def queued_writes(self) -> tuple[str, ...]:
