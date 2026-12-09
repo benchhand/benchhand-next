@@ -510,9 +510,9 @@ def _cutoff(retention_days: int) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-# STUB(bhn-55v): keys.py's table of research R5 decides replay, conflict or a fresh run before the insert. This
-# check keeps the claim of one request off another request's run, inside the start transaction, and the service's
-# keyed start replays or moves a claim only for the same request, until then.
+# A replay or a fresh run needs the same request: the same tool and inputs digest (research R4). keys.py's table
+# reads it, and the claim move checks it again inside the start transaction, so one request's claim never moves
+# to another request's run.
 def same_request(old: JobJournalEntry, new: JobJournalEntry) -> bool:
     return old.tool == new.tool and old.inputs_digest == new.inputs_digest
 
