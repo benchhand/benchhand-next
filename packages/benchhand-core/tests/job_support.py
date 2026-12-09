@@ -7,13 +7,15 @@
 from __future__ import annotations
 
 import json
+import signal
 import socket
 import sqlite3
 import subprocess
 import sys
 import textwrap
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -79,6 +81,19 @@ LEAVER = textwrap.dedent("""
 """)
 
 
+# A job service in a child process. It starts each job of the JSON list in argv[2], one [tool, arguments, kind,
+# argv] each, prints each job id on a line of its own, then sleeps until it is killed.
+SERVICE_CHILD = textwrap.dedent("""
+    import json, sys, time
+    from benchhand_core.jobs import JobService, JobSpec, JobStart
+    service = JobService(sys.argv[1])
+    for tool, arguments, kind, argv in json.loads(sys.argv[2]):
+        handle = service.start(JobStart(tool, arguments, JobSpec(kind, argv)))
+        print(handle.job_id, flush=True)
+    time.sleep(600)
+""")
+
+
 def running(pid: int) -> bool:
     """Whether `pid` runs: a zombie waiting to be reaped has ended."""
     ps = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
@@ -112,7 +127,8 @@ def rows(project: Path) -> dict[str, dict[str, Any]]:
 
 def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overrides: Any) -> dict[str, Any]:
     """Commit a `running` row of another service, one whose owner and supervisor ended unless `overrides` say
-    otherwise, through the journal itself. Returns the entry."""
+    otherwise, through the journal itself. With `status="queued"`, the row stays queued with no process, as a start
+    killed between its commit and its spawn leaves it. Returns the entry."""
     ended = pids.ended_pid()
     leader = {"pid": ended, "identity": "ended"}
     fields = {
@@ -136,6 +152,8 @@ def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overri
     try:
         with journal.start() as transaction:
             transaction.insert_queued(queued)
+        if overrides.get("status") == "queued":
+            return queued.model_dump(mode="json", by_alias=True)
         running = queued.model_dump(by_alias=True) | {
             "status": "running",
             "process": overrides.get("process", leader),
@@ -156,3 +174,37 @@ def read_only_write(connection: sqlite3.Connection, columns: Any) -> None:
 
 def python(code: str, *args: str) -> list[str]:
     return [sys.executable, "-c", code, *args]
+
+
+@dataclass
+class ServiceChild:
+    """A job service in a child process, with the ids of the jobs it started, for a test to kill outright."""
+
+    process: subprocess.Popen[str]
+    job_ids: list[str]
+
+    def kill(self) -> None:
+        """SIGKILL the service, so nothing of it can clean up, and reap it."""
+        self.process.send_signal(signal.SIGKILL)
+        self.process.wait()
+        assert self.process.stdout is not None
+        self.process.stdout.close()
+
+
+def service_child(
+    project: Path, starts: Sequence[tuple[str, dict[str, Any], str, list[str]]]
+) -> ServiceChild:
+    """Run a job service of `project` in a child process that starts each (tool, arguments, kind, argv) of `starts`
+    and keeps running. Returns once it reported every job id; the caller kills it."""
+    process = subprocess.Popen(
+        python(SERVICE_CHILD, str(project), json.dumps(starts)), stdout=subprocess.PIPE, text=True
+    )
+    assert process.stdout is not None
+    child = ServiceChild(process, [])
+    try:
+        child.job_ids = [process.stdout.readline().strip() for _ in starts]
+        assert all(child.job_ids), "the service child did not report every job it started"
+    except BaseException:
+        child.kill()
+        raise
+    return child

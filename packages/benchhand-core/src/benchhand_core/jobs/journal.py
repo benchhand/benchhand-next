@@ -430,10 +430,13 @@ def _changeable(connection: sqlite3.Connection, job_id: str) -> tuple[str | None
 
 
 def _legal(old_key: str | None, old_status: str, new: _Columns) -> None:
-    """Refuse a write that would change the entry's request key, or move a final status to another."""
+    """Refuse a write that would change the entry's request key, move a final status to another, or write over an
+    `interrupted` row, so the first judgement and its `finishedAt` stay (FR-018)."""
     if old_key != new.idempotency_key:
         raise RowRefused(RowRule.request_key_fixed)
     if old_status in _FINAL_VALUES and old_status != new.status:
+        raise RowRefused(RowRule.final_stays_final)
+    if old_status == JobStatus.interrupted.value:
         raise RowRefused(RowRule.final_stays_final)
 
 
@@ -489,6 +492,14 @@ def _row_at(connection: sqlite3.Connection, rowid: int) -> tuple[Any, ...]:
         " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE rowid = ?",
         (rowid,),
     ).fetchone()
+
+
+def _unfinished_rows(connection: sqlite3.Connection) -> list[tuple[Any, ...]]:
+    return connection.execute(
+        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
+        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE status IN (?, ?) ORDER BY job_id",
+        (JobStatus.queued.value, JobStatus.running.value),
+    ).fetchall()
 
 
 def _cutoff(retention_days: int) -> str:
@@ -700,6 +711,13 @@ class JobJournal:
             return latest.checked.model_copy(deep=True)
         row = self._run(partial(_row, job_id=job_id))
         return None if row is None else _verified(row)
+
+    def unfinished(self) -> tuple[JobJournalEntry | UnverifiableEntry, ...]:
+        """The entry of every `queued` or `running` row, or the rule its row fails, for the service to judge at its
+        start (FR-011). Raises `JournalBusy` when the queued writes can't be written first."""
+        if not self._flush():
+            raise JournalBusy()
+        return tuple(_verified(row) for row in self._run(_unfinished_rows))
 
     def write(self, entry: JobJournalEntry) -> JournalWrite:
         """Write `entry` over its job's row: `running` with its process, or a final status. A broken row rule

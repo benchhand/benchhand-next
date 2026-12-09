@@ -153,7 +153,7 @@ def test_a_reused_output_path_hands_the_next_job_no_earlier_output(
 
 def test_a_job_whose_owner_went_is_never_finalised(project: Path, pids: Pids) -> None:
     """A job left `running` by a service killed outright is never finalised: its finaliser went with the service,
-    and a later service ends the row without one. Judging it `interrupted` is bhn-f2f5's."""
+    and a later service ends the row `interrupted` without one."""
     marker = project / "finalised"
     owner_code = textwrap.dedent(f"""
         import time
@@ -182,7 +182,7 @@ def test_a_job_whose_owner_went_is_never_finalised(project: Path, pids: Pids) ->
         owner.wait()
         owner.stdout.close()
     assert wait_until(lambda: not running(supervisor), STARTUP_SECONDS)
-    assert JobService(project).cancel(job_id).status is JobStatus.cancelled
+    assert JobService(project).cancel(job_id).status is JobStatus.interrupted
     row = rows(project)[job_id]
     assert (row["resultPath"], row["resultSha256"]) == (None, None)
     assert not marker.exists()

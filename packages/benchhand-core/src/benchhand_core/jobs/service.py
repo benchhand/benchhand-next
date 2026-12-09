@@ -22,8 +22,9 @@ next question about them.
 
 The service runs each job's work through the `JobWork` protocol (work.py) and names no process type. This service
 signals only the work it started and still holds; no process id read from a row is ever signalled, since the id
-may have been reused, and jobs that share one identity are judged each by its own row. A job another service started is answered from its row, and it
-is cancelled only once its owner and its supervisor are both gone.
+may have been reused, and jobs that share one identity are judged each by its own row. A job another service started is answered from its row,
+and its owner is judged at the service's start and again when the job is asked about (recovery.py): a row whose owner
+is gone is written `interrupted` and answers the call that started it (FR-011, FR-012, FR-018).
 """
 
 from __future__ import annotations
@@ -55,9 +56,16 @@ from benchhand_contracts.models.jobs.job_schema import (
 )
 from pydantic import JsonValue
 
-from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobResultTooLarge, RecordError, UnknownJob
+from benchhand_core.jobs.errors import (
+    JobError,
+    JobNotSucceeded,
+    JobResultTooLarge,
+    JobUnverifiable,
+    RecordError,
+    UnknownJob,
+)
 from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob, KeepOutput, ResultFinaliser
-from benchhand_core.jobs.identity import Unsupported, process_identity, process_runs, require_posix
+from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
 from benchhand_core.jobs.journal import (
     JobJournal,
     JobsStateDatabase,
@@ -67,6 +75,8 @@ from benchhand_core.jobs.journal import (
     JournalUnavailable,
     JournalWrite,
     OutcomesUnwritten,
+    RowRefused,
+    RowRule,
     StartTransaction,
     StartUndetermined,
     UnverifiableEntry,
@@ -75,6 +85,14 @@ from benchhand_core.jobs.journal import (
 )
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, CommandLauncher
+from benchhand_core.jobs.recovery import (
+    INTERRUPTS,
+    OwnerState,
+    interrupted,
+    judge_owner,
+    of_another_host,
+    rerun_call,
+)
 from benchhand_core.jobs.work import BoundedLog, JobWork, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.storage.atomic import make_dirs, write_atomic
@@ -148,13 +166,19 @@ class LegacyRunFolder:
 
 @dataclass(frozen=True)
 class StartReport:
-    """What the service found when it started (FR-007, research R17). `journal_off_reason` is None while the
+    """What the service found when it started (FR-007, research R6, R17). `journal_off_reason` is None while the
     journal is available. `pruned`: the job ids whose finished rows the journal pruned, by age and by its row cap;
-    their log, default output and kept result under .benchhand/logs/jobs/ are deleted. `legacy_run_folder`: a
-    leftover `.benchhand/runs/`, named once, never read or deleted."""
+    their log, default output and kept result under .benchhand/logs/jobs/ are deleted. `interrupted`: the job ids
+    of the unfinished rows whose owner was gone, now written `interrupted`; one whose write the journal only
+    queued isn't listed, and answers from the queued write until the journal takes it (FR-008). `unverifiable`: the
+    job ids of the
+    unfinished rows whose owner can't be checked from here, such as another host's, left as written.
+    `legacy_run_folder`: a leftover `.benchhand/runs/`, named once, never read or deleted."""
 
     journal_off_reason: JournalOffReason | None
     pruned: tuple[str, ...] = ()
+    interrupted: tuple[str, ...] = ()
+    unverifiable: tuple[str, ...] = ()
     legacy_run_folder: LegacyRunFolder | None = None
 
     @property
@@ -348,6 +372,7 @@ class JobService:
     def _open(self) -> StartReport:
         with self._lock:
             pruning = self._journal.open()
+            judged_interrupted, unverifiable = self._judge_unfinished()
             off_reason = self._journal.off_reason
         for job_id in pruning.pruned:
             self._delete_job_files(job_id)
@@ -355,8 +380,60 @@ class JobService:
         return StartReport(
             journal_off_reason=off_reason,
             pruned=pruning.pruned,
+            interrupted=judged_interrupted,
+            unverifiable=unverifiable,
             legacy_run_folder=LegacyRunFolder(runs) if runs.exists() else None,
         )
+
+    def _judge_unfinished(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Judge every unfinished row at the start (FR-011, research R6). Returns the ids written `interrupted` and
+        those of unverifiable rows. A journal that is off or busy judges nothing here, and a row whose write fails
+        is skipped; each is judged again when it is asked about. A row whose `interrupted` the journal only queued
+        isn't returned. A row that fails a read rule stays as written."""
+        try:
+            entries = self._journal.unfinished()
+        except JournalError:
+            return (), ()
+        judged_interrupted: list[str] = []
+        unverifiable: list[str] = []
+        for entry in entries:
+            if isinstance(entry, UnverifiableEntry):
+                continue
+            try:
+                judged, state = self._judged(entry)
+            except (JournalError, UnknownJob):  # unknown: another service pruned the row it lost to
+                continue
+            if judged.status is JobStatus.interrupted and not self._journal.has_queued(judged.job_id):
+                judged_interrupted.append(judged.job_id)
+            elif state is OwnerState.unverifiable:
+                unverifiable.append(judged.job_id)
+        return tuple(judged_interrupted), tuple(unverifiable)
+
+    def _judged(self, entry: JobJournalEntry) -> tuple[JobJournalEntry, OwnerState | None]:
+        """A row of a job this session doesn't hold, with its owner judged when it is unfinished (FR-011): one whose
+        owner is orphaned or gone is written `interrupted`, final, with `finishedAt` set (FR-018). A row of another
+        host is unverifiable, finished or not, and stays as written (FR-016). A write the journal only queued is
+        the row's answer from here on (FR-008); one the journal, turned off, never took raises JournalUnavailable.
+        A write refused because the row turned final since it was read, ended by its owner or judged by another
+        service, answers that committed row. Returns the entry and its owner's state, None for a finished row."""
+        if of_another_host(entry):
+            return entry, OwnerState.unverifiable
+        if entry.status in TERMINAL:
+            return entry, None
+        state = judge_owner(entry)
+        if state not in INTERRUPTS:
+            return entry, state
+        judged = interrupted(entry, _now())
+        try:
+            written = self._journal.write(judged)
+        except RowRefused as refused:
+            if refused.rule is not RowRule.final_stays_final:
+                raise
+            return self._row(entry.job_id), None
+        if written is JournalWrite.unavailable:
+            assert self._journal.off_reason is not None  # an unavailable write means the journal is off
+            raise JournalUnavailable(self._journal.off_reason)
+        return judged, state
 
     def _delete_job_files(self, job_id: str) -> None:
         """Delete the files the service writes for a pruned row, by its job id (a valid JobId) under
@@ -640,11 +717,37 @@ class JobService:
     # -- asking --------------------------------------------------------------------------------
 
     def status(self, job_id: str) -> JobHandle:
+        """The job's handle. A job of another service is answered from its row, judged first (FR-011): its owner
+        gone, it answers `interrupted`. Raises UnknownJob for an id in neither memory nor the journal (FR-017), and
+        JobUnverifiable for a job whose owner can't be checked from here: an unfinished one, or another host's,
+        finished or not (FR-016)."""
         with self._lock:
-            self._catch_up()
-            self._reap_job(job_id)
-            job = self._jobs.get(job_id)
-            return _handle_of(job) if job is not None else _handle(self._row(job_id))
+            job, entry = self._asked(job_id)
+            return _handle_of(job) if job is not None else _handle(entry)
+
+    def rerun_call(self, job_id: str) -> ReRunCall:
+        """The next action of an interrupted job (FR-012): the call that started it, its tool with the arguments
+        it recorded, the kind and the idempotency key included. Raises JobError for a job that isn't interrupted,
+        and what `status` raises."""
+        with self._lock:
+            job, entry = self._asked(job_id)
+        if job is not None:
+            entry = job.entry
+        if entry.status is not JobStatus.interrupted:
+            raise JobError(f"job {job_id} is {entry.status.value}, not interrupted")
+        return rerun_call(entry)
+
+    def _asked(self, job_id: str) -> tuple[_Job | None, JobJournalEntry]:
+        """The job of this session, or the judged row of another service's job, for an answer about it."""
+        self._catch_up()
+        self._reap_job(job_id)
+        job = self._jobs.get(job_id)
+        if job is not None:
+            return job, job.entry
+        entry, state = self._judged(self._row(job_id))
+        if state is OwnerState.unverifiable:
+            raise JobUnverifiable(f"job {job_id} cannot be checked from this host")
+        return None, entry
 
     def list_jobs(self) -> list[JobHandle]:
         """The handles of every job this service started in this session (FR-001)."""
@@ -796,27 +899,17 @@ class JobService:
             return self._finish(job, cancelled=not job.work.exited())
 
     def _cancel_unowned(self, entry: JobJournalEntry) -> JobHandle:
+        """Cancel a job of another service, judged first: one whose owner is gone already ended with it, so it
+        answers `interrupted` and is never signalled (research R6, FR-015). A row of another host, finished or not,
+        is unverifiable (FR-016)."""
+        entry, state = self._judged(entry)
+        if state is OwnerState.unverifiable:
+            raise JobUnverifiable(f"job {entry.job_id} cannot be checked from this host")
         if entry.status in TERMINAL:
             if self._journal.has_queued(entry.job_id):
                 raise JournalBusy()  # the outcome is a queued write, not yet the row's
             return _handle(entry)
-        state = _judge(entry)
-        if state == "owned":
-            raise JobError(f"job {entry.job_id} is owned by process {entry.owner.pid}, which still runs")
-        if state == "orphaned":
-            raise JobError(
-                f"job {entry.job_id} lost its owner and is not signalled from here: its supervisor ends it"
-            )
-        if state == "unverifiable":
-            raise JobError(f"job {entry.job_id} cannot be checked from this host")
-        cancelled = _ended(entry, None, cancelled=True)
-        written = self._journal.write(cancelled)
-        if written is JournalWrite.unavailable:
-            assert self._journal.off_reason is not None  # an unavailable write means the journal is off
-            raise JournalUnavailable(self._journal.off_reason)
-        if written is JournalWrite.queued:
-            raise JournalBusy()
-        return _handle(cancelled)
+        raise JobError(f"job {entry.job_id} is owned by process {entry.owner.pid}, which still runs")
 
     def close(self) -> None:
         """Stop every running job of this service. Each is stopped whatever its row holds, and one that fails does
@@ -860,18 +953,3 @@ class JobService:
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
         self.close()
-
-
-def _judge(entry: JobJournalEntry) -> str:
-    """`owned`: the owner still runs. `orphaned`: the owner is gone but the supervisor runs.
-    `stale`: nothing runs. `unverifiable`: another host, or no way to check."""
-    if entry.host != socket.gethostname():
-        return "unverifiable"
-    try:
-        if process_runs(entry.owner.pid, entry.owner.identity):
-            return "owned"
-        if entry.process is not None and process_runs(entry.process.pid, entry.process.identity):
-            return "orphaned"
-    except Unsupported:
-        return "unverifiable"
-    return "stale"

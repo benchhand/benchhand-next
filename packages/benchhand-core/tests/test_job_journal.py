@@ -295,8 +295,29 @@ def test_a_final_status_cannot_be_updated_to_another(
         with pytest.raises(RowRefused) as refused:
             journal.write(entry.model_copy(update={"status": status}))
         assert refused.value.rule is RowRule.final_stays_final
-    assert journal.write(entry.model_copy(update={"error": "written again"})) is JournalWrite.written
     assert row(project, entry.job_id)[1] == final.value
+
+
+@pytest.mark.parametrize("final", [JobStatus.succeeded, JobStatus.cancelled])
+def test_a_succeeded_or_cancelled_row_can_be_written_again_with_its_status(
+    project: Path, journal: JobJournal, final: JobStatus
+) -> None:
+    entry = ended(started(journal, queued()), final)
+    journal.write(entry)
+    assert journal.write(entry.model_copy(update={"error": "written again"})) is JournalWrite.written
+    assert row(project, entry.job_id)[1:3] == (final.value, entry.finished_at)
+
+
+def test_an_interrupted_row_keeps_its_first_judgement(project: Path, journal: JobJournal) -> None:
+    """FR-018: a second `interrupted`, from another service that judged the same row, is refused, so the first
+    `finishedAt` stays and every answer agrees."""
+    first = ended(started(journal, queued()), JobStatus.interrupted, "2026-01-01T00:00:00Z")
+    journal.write(first)
+    with pytest.raises(RowRefused) as refused:
+        journal.write(first.model_copy(update={"finished_at": "2026-01-01T00:00:09Z"}))
+    assert refused.value.rule is RowRule.final_stays_final
+    assert row(project, first.job_id)[1:3] == ("interrupted", "2026-01-01T00:00:00Z")
+    assert journal.read(first.job_id) == first
 
 
 def test_a_writer_locked_past_writer_wait_ms_keeps_the_journal_on_and_queues_the_write(project: Path) -> None:

@@ -13,7 +13,7 @@ from benchhand_core.jobs.checkpoints import (
     CheckpointStore,
     MemoryCheckpointStore,
 )
-from benchhand_core.jobs.errors import JobError, JobNotSucceeded, RecordError, UnknownJob
+from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobUnverifiable, RecordError, UnknownJob
 from benchhand_core.jobs.identity import Unsupported, process_identity
 from benchhand_core.jobs.service import (
     JobService,
@@ -35,6 +35,7 @@ __all__ = [
     "JobService",
     "JobSpec",
     "JobStart",
+    "JobUnverifiable",
     "JobWork",
     "LegacyRunFolder",
     "MemoryCheckpointStore",
