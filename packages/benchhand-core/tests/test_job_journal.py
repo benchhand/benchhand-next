@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_contracts.models.jobs.job_schema import (
     JobJournalEntry,
     JobSettings,
@@ -140,6 +141,7 @@ class ConnectionOf:
         self.project = project
         self.query = query
         self.opened: list[sqlite3.Connection] = []
+        self.findings: tuple[Finding, ...] = ()
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
         JobsStateDatabase(self.project).connect(wait_ms).close()
