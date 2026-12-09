@@ -8,6 +8,7 @@ after each final write, deleting the pruned rows' files."""
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -264,10 +265,24 @@ def test_a_status_ask_that_writes_a_row_interrupted_prunes_to_the_row_cap(
         run_to_end(service, WRITES_OUTPUT)
         journal_row(project, pids)  # another service's job, its owner ended after this service started
         assert service.status("stale0000001").status is JobStatus.interrupted
-        # The status answer is built from the judged row, so the prune it made due runs at the next operation
-        # (#308 r3), never under the answer it would remove.
-        service.list_jobs()
-        assert set(rows(project)) == {"stale0000001"}
+        assert set(rows(project)) == {"stale0000001"}  # pruned in the same operation (FR-055), no later call
+
+
+@pytest.mark.parametrize("ask", ["kept_result", "cancel"])
+def test_a_judging_ask_on_an_idle_service_prunes_in_the_same_operation(
+    project: Path, monkeypatch: pytest.MonkeyPatch, pids: Pids, ask: str
+) -> None:
+    """#308 r3 delta: FR-055 prunes after each final write, so a lookup or cancel that writes a row `interrupted`
+    prunes before it returns, with no later call to carry it."""
+    capped(monkeypatch, journal_max_rows=1)
+    with JobService(project, grace_seconds=0.5) as service:
+        run_to_end(service, WRITES_OUTPUT)
+        journal_row(project, pids)
+        with contextlib.suppress(Exception):  # kept_result has no result to serve; the judging is what counts
+            getattr(service, ask)("stale0000001")
+        kept = rows(project)
+        assert set(kept) == {"stale0000001"}
+        assert kept["stale0000001"]["status"] == "interrupted"
 
 
 def test_a_claim_takeover_that_writes_the_old_holder_interrupted_prunes_to_the_row_cap(

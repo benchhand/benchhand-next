@@ -1005,6 +1005,9 @@ class JobService:
         if job is not None:
             return job, job.entry
         entry, state = self._judged(self._row(job_id))
+        # The answer is the judged entry, already in hand, so a prune of that row can't change it; the prune runs
+        # in the same operation (FR-055), with the flag left set when the journal is busy.
+        self._prune_after_final()
         if state is OwnerState.unverifiable:
             raise JobUnverifiable(f"job {job_id} cannot be checked from this host")
         return None, entry
@@ -1221,7 +1224,8 @@ class JobService:
             raise JobUnverifiable(f"job {entry.job_id} cannot be checked from this host")
         if entry.status in TERMINAL:
             if self._journal.has_queued(entry.job_id):
-                raise JournalBusy()  # the outcome is a queued write, not yet the row's
+                raise JournalBusy()  # the outcome is a queued write, not yet the row's; the next call prunes
+            self._prune_after_final()  # after the queued check, so a flush can't drop the write it answers
             return _handle(entry)
         raise OwnedElsewhere(entry.job_id, entry.owner.pid)
 
