@@ -508,9 +508,11 @@ class JobService:
         try:
             return self.start_or_replay(start)[0]
         except LaunchFailed as failed:
-            if failed.launch_error is None:
-                return failed.handle
-            raise failed.launch_error from None
+            launch_failed = failed
+        # Raised outside the handler, so the launch error keeps its own cause and context, as before LaunchFailed.
+        if launch_failed.launch_error is None:
+            return launch_failed.handle
+        raise launch_failed.launch_error
 
     def start_or_replay(self, start: JobStart) -> tuple[JobHandle, bool]:
         """`start`'s handle, and whether it is of a job an earlier call started: the replay of a keyed start, or the
@@ -546,8 +548,14 @@ class JobService:
             launcher = _launcher_of(spec)
             try:
                 self._spawn(job, launcher, cwd)
+            except ValueError:  # the launcher refused its input: a caller's bug, never a launch failure
+                raise
             except Exception as error:
-                raise LaunchFailed(_handle_of(job), error) from error
+                # Only a launch that _spawn recorded as failed is one; a later write of the running row can raise
+                # with the work still running, and that error stays as it is.
+                if job.entry.status is JobStatus.failed and job.entry.error == LAUNCH_FAILED:
+                    raise LaunchFailed(_handle_of(job), error) from error
+                raise
             return _handle_of(job), False
 
     def _unconfirmed_start_of(self, start: JobStart) -> str | None:

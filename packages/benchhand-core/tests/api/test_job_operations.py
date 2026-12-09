@@ -60,7 +60,7 @@ from benchhand_core.jobs import (
 )
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
-from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, StartUndetermined
+from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, RowRefused, RowRule, StartUndetermined
 from job_support import (
     FAMILY,
     STARTUP_SECONDS,
@@ -297,15 +297,53 @@ def test_an_identity_probe_that_fails_at_launch_is_launch_failed_and_the_legacy_
     service = open_service(project, services)
 
     def timed_out(pid: int) -> str | None:
-        raise Unsupported("ps timed out after 5 seconds")
+        raise Unsupported("ps timed out after 5 seconds") from TimeoutError("ps")
 
     monkeypatch.setattr(process_module, "process_identity", timed_out)
     outcome = start_job(service, command(SLEEP))
     launch_failed_job(service, outcome)
     assert isinstance(outcome, Refused)
     assert "Unsupported" in outcome.finding.message and "ps timed out" not in outcome.finding.message
-    with pytest.raises(Unsupported, match="ps timed out"):
+    with pytest.raises(Unsupported, match="ps timed out") as raised:
         service.start(command(SLEEP))
+    assert isinstance(raised.value.__cause__, TimeoutError)  # the probe's own cause survives the legacy start
+
+
+def test_a_running_row_the_journal_refuses_is_no_launch_failure(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#304 r2: the work started, so a refused write of its running row is not jobs.launch_failed. start_job
+    answers the journal's error as a journal error, and the job is not recorded failed."""
+    service = open_service(project, services)
+    write = JobJournal.write
+
+    def refuse_running(journal: JobJournal, entry: Any) -> Any:
+        if entry.status is JobStatus.running:
+            raise RowRefused(RowRule.valid_entry)
+        return write(journal, entry)
+
+    monkeypatch.setattr(JobJournal, "write", refuse_running)
+    outcome = start_job(service, command(SLEEP))
+    assert isinstance(outcome, Refused), outcome
+    assert outcome.code == "jobs.journal_busy"
+    monkeypatch.setattr(JobJournal, "write", write)
+    (job,) = service.list_jobs()
+    assert job.status is JobStatus.running
+    service.cancel(job.job_id)
+
+
+def test_a_launcher_that_refuses_its_input_raises_value_error(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#304 r2: a launcher's ValueError is the caller's bug (docs/contract/jobs.md), not jobs.launch_failed."""
+    service = open_service(project, services)
+
+    def refuses(launch: Any) -> Any:
+        raise ValueError("bad launch input")
+
+    monkeypatch.setattr(service_module, "_launcher_of", lambda spec: refuses)
+    with pytest.raises(ValueError, match="bad launch input"):
+        start_job(service, command(SLEEP))
 
 
 def unconfirmed(*args: Any) -> None:
