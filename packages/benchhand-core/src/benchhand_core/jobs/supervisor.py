@@ -18,7 +18,11 @@ the whole group when the command ends, when its owner ends, however abruptly, an
 after it was asked to stop; at the first request it sends TERM to the group. It exits with the
 command's status, or dies of the same signal.
 
-The command's stdout and stderr come to the supervisor through one pipe, and a thread copies them to the
+With `NO_LOG` as the log bound the supervisor keeps no log: the command inherits the supervisor's stdin, stdout and
+stderr, which are the owner's pipes, and nothing is copied or bounded.
+
+Otherwise the command's stdin is the supervisor's (the owner starts it from /dev/null), and its stdout and stderr
+come to the supervisor through one pipe, and a thread copies them to the
 supervisor's own stdout, the job's log. It writes the first `log max bytes` bytes. When more follows it
 writes `LOG_TRUNCATED_LINE` once, after a newline if the cut fell inside a line, and then reads and discards
 to the end, so the command runs on and never blocks on a full pipe. The log never grows past the bound and
@@ -45,6 +49,7 @@ POLL_SECONDS = 0.1  # how often the supervisor checks its owner and the stop req
 ANCHOR_POLL_SECONDS = 0.25  # how often the anchor checks its supervisor
 START_FAILED = 127
 LOG_TRUNCATED_LINE = "benchhand: log truncated at {} bytes"
+NO_LOG = -1  # as the log bound: the command keeps the supervisor's own stdin, stdout and stderr
 COPY_CHUNK_BYTES = 65536
 READER_JOIN_SECONDS = 2.0  # a grandchild outside the group may keep the pipe open; wait this long for it
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -154,6 +159,12 @@ def _copy_then_close(source: IO[bytes], log_fd: int, max_bytes: int) -> None:
         source.close()
 
 
+def _start_command(command: list[str], anchor: int, *, logged: bool) -> subprocess.Popen[bytes]:
+    if not logged:
+        return subprocess.Popen(command, process_group=anchor)
+    return subprocess.Popen(command, process_group=anchor, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
 def _start_copy(child: subprocess.Popen[bytes], max_bytes: int) -> threading.Thread:
     assert child.stdout is not None
     reader = threading.Thread(
@@ -190,19 +201,18 @@ def supervise(
         os._exit(START_FAILED)
     anchor = _fork_anchor(status_fd)
     try:
-        child = subprocess.Popen(
-            command, process_group=anchor, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-        )
+        child = _start_command(command, anchor, logged=log_max_bytes != NO_LOG)
     except OSError as error:
         _report(status_fd, f"error {error.errno or 0} {str(error.strerror or error).splitlines()[0]}")
         _end_group(anchor)
         os._exit(START_FAILED)
     _report(status_fd, "started")
     os.close(status_fd)
-    reader = _start_copy(child, log_max_bytes)
+    reader = _start_copy(child, log_max_bytes) if log_max_bytes != NO_LOG else None
     code = _wait_for(child, owner, grace_seconds, anchor, stopping)
     _end_group(anchor)  # closes the pipe's write end in every process of the group
-    reader.join(READER_JOIN_SECONDS)
+    if reader is not None:
+        reader.join(READER_JOIN_SECONDS)
     _end_like(code)
 
 

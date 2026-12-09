@@ -17,13 +17,15 @@ import signal
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
-from benchhand_core.jobs.supervisor import SUPERVISOR_SCRIPT
+from benchhand_core.jobs.supervisor import NO_LOG, SUPERVISOR_SCRIPT
 from benchhand_core.jobs.work import BoundedLog, WorkLaunch
 
 DEFAULT_GRACE_SECONDS = 2.0  # TERM to KILL
@@ -42,16 +44,17 @@ class SupervisedProcess:
         *,
         cwd: Path,
         env: Mapping[str, str],
-        output: BoundedLog,
+        output: BoundedLog | None,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
     ) -> None:
-        """The command's stdout and stderr go to `output` through the supervisor. Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`,
+        """The command's stdout and stderr go to `output` through the supervisor, or to pipes when it is None. Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`,
         for example FileNotFoundError or PermissionError."""
         require_posix()
         if not command:
             raise ValueError("a supervised process needs a command")
         self.command = tuple(command)
         self.grace_seconds = grace_seconds
+        piped = subprocess.PIPE if output is None else None
         read_fd, write_fd = os.pipe()
         try:
             self._popen = subprocess.Popen(
@@ -64,14 +67,14 @@ class SupervisedProcess:
                     str(os.getpid()),
                     str(grace_seconds),
                     str(write_fd),
-                    str(output.max_bytes),
+                    str(NO_LOG if output is None else output.max_bytes),
                     *command,
                 ],
                 cwd=cwd,
                 env=dict(env),
-                stdin=subprocess.DEVNULL,
-                stdout=output.file,
-                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL if output else piped,
+                stdout=output.file if output else piped,
+                stderr=subprocess.STDOUT if output else piped,
                 pass_fds=(write_fd,),
                 start_new_session=True,
             )
@@ -88,7 +91,29 @@ class SupervisedProcess:
             self.identity = ProcessIdentity(pid=self.pid, identity=start_identity)
         except BaseException:
             self.terminate()
+            self._close_pipes()
             raise
+
+    @property
+    def stdin(self) -> IO[bytes] | None:
+        """The command's stdin in pipes mode; None otherwise. Close it to send the end of input."""
+        return self._popen.stdin
+
+    @property
+    def stdout(self) -> IO[bytes] | None:
+        """The command's stdout in pipes mode; None otherwise."""
+        return self._popen.stdout
+
+    @property
+    def stderr(self) -> IO[bytes] | None:
+        """The command's stderr in pipes mode; None otherwise."""
+        return self._popen.stderr
+
+    def _close_pipes(self) -> None:
+        for pipe in (self._popen.stdin, self._popen.stdout, self._popen.stderr):
+            if pipe is not None:
+                with suppress(OSError):
+                    pipe.close()
 
     def _await_start(self, read_fd: int) -> None:
         with os.fdopen(read_fd, encoding="utf-8", errors="replace") as status:

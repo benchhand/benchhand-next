@@ -164,6 +164,79 @@ def test_a_program_is_found_through_a_relative_path_entry_of_the_jobs_cwd(tmp_pa
     assert process.terminate() == 7
 
 
+def spawn_piped(argv: list[str], tmp_path: Path, grace_seconds: float = 0.5) -> SupervisedProcess:
+    return SupervisedProcess(argv, cwd=tmp_path, env=os.environ, output=None, grace_seconds=grace_seconds)
+
+
+ECHO = (
+    "import sys; line = sys.stdin.readline();"
+    " print('out:' + line.strip(), flush=True); print('err:' + line.strip(), file=sys.stderr, flush=True)"
+)
+
+
+def test_pipes_mode_gives_the_caller_stdin_and_separate_stdout_and_stderr(tmp_path: Path) -> None:
+    process = spawn_piped(python(ECHO), tmp_path)
+    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+    process.stdin.write(b"hello\n")
+    process.stdin.flush()
+    assert process.stdout.readline() == b"out:hello\n"
+    assert process.stderr.readline() == b"err:hello\n"
+    assert wait_until(process.exited, 30)
+    assert process.terminate() == 0
+    assert process.stdout.read() == b""  # the supervisor and its group are gone: both ends are at their end
+    assert process.stderr.read() == b""
+    for pipe in (process.stdin, process.stdout, process.stderr):
+        pipe.close()
+
+
+def test_the_default_mode_has_no_pipes(tmp_path: Path) -> None:
+    process = spawn(python("pass"), tmp_path)
+    assert (process.stdin, process.stdout, process.stderr) == (None, None, None)
+    process.terminate()
+
+
+def test_pipes_mode_ends_the_group_that_ignores_sigterm_when_terminated(tmp_path: Path, pids: Pids) -> None:
+    marker = tmp_path / "pids"
+    process = spawn_piped(python(FAMILY, str(marker)), tmp_path)
+    child, grandchild = pids.family(marker)
+    assert process.terminate() == -signal.SIGKILL
+    pids.assert_gone(child, grandchild)
+    for pipe in (process.stdin, process.stdout, process.stderr):
+        assert pipe is not None
+        pipe.close()
+
+
+def test_pipes_mode_group_dies_when_its_parent_is_killed_outright(tmp_path: Path, pids: Pids) -> None:
+    marker = tmp_path / "pids"
+    parent_code = textwrap.dedent(f"""
+        import os, sys, time
+        from pathlib import Path
+        from benchhand_core.jobs.process import SupervisedProcess
+        process = SupervisedProcess([sys.executable, "-c", {FAMILY!r}, {str(marker)!r}],
+                                    cwd=Path({str(tmp_path)!r}), env=os.environ, output=None)
+        print(process.pid, flush=True)
+        time.sleep(600)
+    """)
+    parent = subprocess.Popen(
+        [sys.executable, "-c", parent_code], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    assert parent.stdout is not None
+    try:
+        supervisor = int(parent.stdout.readline())
+        pids.known.append(supervisor)
+        child, grandchild = pids.family(marker)
+        os.killpg(parent.pid, signal.SIGKILL)
+    finally:
+        parent.wait()
+        parent.stdout.close()
+    pids.assert_gone(supervisor, child, grandchild)
+
+
+def test_a_missing_program_raises_in_pipes_mode_too(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        spawn_piped(["benchhand-no-such-program"], tmp_path)
+
+
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_a_reader_that_fails_closes_the_pipe_so_the_writer_is_not_blocked(
     monkeypatch: pytest.MonkeyPatch,
