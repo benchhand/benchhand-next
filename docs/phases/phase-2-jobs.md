@@ -16,14 +16,14 @@ Status: run for the owner's review gate (bead `bhn-f2xh`, spec 004, `specs/004-j
 
 | # | Command | Exit |
 |---|---|---|
-| 1 | `cp -R <test project>/<each entry except .cad-work> <temp folder>/benchhand-test-project/` | 0 for each entry |
+| 1 | `mktemp -d`, then `cp -R <test project>/<each entry except .cad-work> <temp folder>/benchhand-test-project/` | 0 for each entry |
 | 2 | `PYTHONPATH=tools/jobs_smoke uv run python -m jobs_smoke <temp folder>/benchhand-test-project` | 0 |
-| 3 | `uv run pytest tests/test_jobs_smoke.py` | 0 (6 passed) |
+| 3 | `uv run pytest tests/test_jobs_smoke.py` | 0 (12 passed) |
 | 4 | `uv run pytest packages/benchhand-core/tests/api/test_job_operations.py -k sc_009 -s` (three runs) | 0 |
 | 5 | `just check` (nohup, load average over 5 minutes under 60) | 0 |
 | 6 | `uvx slopvac lint docs/phases/phase-2-jobs.md --format json` | 0, 0 errors |
 
-Commands 2 to 5 ran on code commit `dfbd555fe`. Only this page changed after it.
+Commands 4 and 5 ran on code commit `dfbd555fe`. Commands 2 and 3 ran again on `8fd0808c`, after the review made the tree digest a manifest of each entry's path, type and own sha256, bounded the wait for the owner's report and made unjudged staging a failure. That rerun gives the output below.
 
 Command 2 is the smoke command. The task text names `scripts/jobs_smoke.py`. The repository has no `scripts/` folder, so the tool follows the layout of `tools/chain_run`: `tools/jobs_smoke/jobs_smoke/`, run as a module with `PYTHONPATH=tools/jobs_smoke`. It isn't installed or packaged.
 
@@ -32,11 +32,11 @@ Command 2 is the smoke command. The task text names `scripts/jobs_smoke.py`. The
 The copy held 9,124 files outside `.benchhand/` and 2.2 GB. Its tree sha256 was the same before the run and after it:
 
 ```text
-3690d1a936611ca4471725345cbdba26cb06d663fff2f3d37ffc23e463656b64
+d6765e3dcd873feb9bcfdd0f1fc9560a05c40f6ca544f9ca981c61fb9fc441e4
 ```
 
 - **The copy.** The test project holds 5.9 GB, of which 4.3 GB is `.cad-work/`, a CAD scratch folder that isn't the record. The copy leaves that folder out and keeps the rest: `hw/` (1.6 GB), `.git`, `.claude`, `.opencode` and the top-level files. This is a deviation from a plain `cp -R` of the project, made to spare disk space.
-- **The tree digest** hashes every path and every file's bytes, and every link by its target text, without following it. It leaves out the top-level `.benchhand/`, the one folder the service writes in. A folder it can't read stops the run. A copy that already holds `.benchhand/state.sqlite` is refused, so an earlier run's jobs don't mix with this one's.
+- **The tree digest** is the sha256 of a sorted manifest with one line per entry: its relative path, its type (file or link), and the file's own sha256 or the link's target text. Links aren't followed. A changed type, a moved byte or a removed file each change it, and the entry count is compared too. It leaves out the top-level `.benchhand/`, the one folder the service writes in. A folder it can't read stops the run. A copy that already holds `.benchhand/state.sqlite` is refused, so an earlier run's jobs don't mix with this one's.
 - **The job service process** (`owner.py`, run by path) builds a `Chain` with one synthetic tool, `synthetic.jobs_start`, whose execution mode is `sync_or_job`. Its body calls `start_job` with a `JobStart` that carries `call.job_finaliser()`, the real `ChainResultFinaliser`. That is how `tests/api/chain_jobs.py` starts jobs. Phase 3 registers the real `jobs.status`, `jobs.result` and `jobs.cancel`, and Phase 4 registers `jobs.start`, so a stand-in tool takes the call until then.
 - **The two jobs.** The short job is a Python command that writes `{"swept": 3}` to the file in `BENCHHAND_JOB_RESULT` and exits. The long job sleeps for 600 seconds. The process starts the short job, waits until `job_status` answers `succeeded`, starts the long job, waits until it answers `running`, prints both ids as one JSON line, and waits to be killed. It waits at most 60 seconds for each status.
 - **The kill.** The run reads the ids, then kills the process with SIGKILL and reaps it. The return code is -9.
@@ -49,12 +49,12 @@ The run printed this. The job ids are random, and no line names a file of the re
 
 ```text
 record copy: 9124 files outside .benchhand/
-tree sha256 before: 3690d1a936611ca4471725345cbdba26cb06d663fff2f3d37ffc23e463656b64
-tree sha256 after:  3690d1a936611ca4471725345cbdba26cb06d663fff2f3d37ffc23e463656b64
+tree sha256 before: d6765e3dcd873feb9bcfdd0f1fc9560a05c40f6ca544f9ca981c61fb9fc441e4
+tree sha256 after:  d6765e3dcd873feb9bcfdd0f1fc9560a05c40f6ca544f9ca981c61fb9fc441e4
 the job service process: ended with return code -9 (SIGKILL is -9)
-start report: journal available True; interrupted ['dcb46ce844be']; unverifiable []; pruned []; unjudged staging 0; legacy run folder False; findings []
-short job 9eeede764237: status succeeded, exit code 0; its kept result is an envelope with status ok
-long job dcb46ce844be: status interrupted, exit code None; re-run call synthetic.jobs_start with arguments {"arguments": {}, "kind": "smoke/long"}
+start report: journal available True; interrupted ['33db35ad4ddf']; unverifiable []; pruned []; unjudged staging 0; legacy run folder False; findings []
+short job 1ad9d91869e7: status succeeded, exit code 0; its kept result is an envelope with status ok
+long job 33db35ad4ddf: status interrupted, exit code None; re-run call synthetic.jobs_start with arguments {"arguments": {}, "kind": "smoke/long"}
 long job's result: jobs.not_finalised
 ```
 
