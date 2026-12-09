@@ -194,6 +194,30 @@ def test_a_row_that_turns_final_while_it_is_judged_answers_the_committed_row(
     assert rows(project)[entry.job_id]["status"] == committed.value
 
 
+def test_a_start_whose_lost_row_is_pruned_before_the_reread_still_opens(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review r2 (#294): the start's `interrupted` write is refused because the row turned final, and another
+    service prunes that row before this one rereads it. The service still opens, and the row isn't listed."""
+    entry = JobJournalEntry.model_validate(journal_row(project, pids))
+    real_write = JobJournal.write
+
+    def write_then_lose_the_row(journal: JobJournal, row: JobJournalEntry) -> Any:
+        if row.status is not JobStatus.interrupted:  # end_row's own write goes through untouched
+            return real_write(journal, row)
+        end_row(project, row, JobStatus.succeeded, "2026-01-01T00:00:00Z")
+        try:
+            return real_write(journal, row)
+        finally:
+            with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection, connection:
+                connection.execute("DELETE FROM jobs WHERE job_id = ?", (row.job_id,))
+
+    monkeypatch.setattr(JobJournal, "write", write_then_lose_the_row)
+    service = JobService(project)
+    assert entry.job_id not in service.start_report.interrupted
+    assert entry.job_id not in rows(project)
+
+
 def test_an_unknown_id_gives_the_unknown_job_answer(project: Path) -> None:
     """FR-017: an id in neither memory nor the journal, or no job id at all, is unknown, never a crash."""
     service = JobService(project)

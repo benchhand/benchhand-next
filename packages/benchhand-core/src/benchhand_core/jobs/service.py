@@ -401,7 +401,7 @@ class JobService:
                 continue
             try:
                 judged, state = self._judged(entry)
-            except JournalError:
+            except (JournalError, UnknownJob):  # unknown: another service pruned the row it lost to
                 continue
             if judged.status is JobStatus.interrupted and not self._journal.has_queued(judged.job_id):
                 judged_interrupted.append(judged.job_id)
