@@ -34,6 +34,7 @@ from benchhand_core.jobs.service import (
     StartReport,
     WorkSpec,
 )
+from benchhand_core.jobs.staging import StagingState, UnjudgedStaging, staging_state
 from benchhand_core.jobs.work import JobWork, WorkLaunch, WorkLauncher
 
 __all__ = [
@@ -56,7 +57,9 @@ __all__ = [
     "MemoryCheckpointStore",
     "ProviderNotApproved",
     "RecordError",
+    "StagingState",
     "StartReport",
+    "UnjudgedStaging",
     "UnknownJob",
     "UnknownKind",
     "Unsupported",
@@ -64,4 +67,5 @@ __all__ = [
     "WorkLauncher",
     "WorkSpec",
     "process_identity",
+    "staging_state",
 ]
