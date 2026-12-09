@@ -154,7 +154,7 @@ Spec 24 turns these answers into envelopes. The service returns the replayed han
 | `kept_table_changed` | `schema_mismatch` |
 | any other | `cannot_open` |
 
-The open's findings, `state.reset` and `jobs.journal_reset` among them, are kept by `JobsStateDatabase.findings`, read through `JobJournal.findings`, and returned in `StartReport.findings` (`Finding` objects, each once).
+The findings of each open, `state.reset` and `jobs.journal_reset` among them, are kept by `JobsStateDatabase` until taken. `JobService.take_findings()` returns the ones recorded since the last take, as `Finding` objects, and clears them; `JobJournal.take_findings` is the journal's side of it. The start takes once into `StartReport.findings`, so the report stays a snapshot of the start. When a lock blocks the start and a later reconnect resets the file, its `jobs.journal_reset` finding, which names the kept `.corrupt-` copy, waits for the next `take_findings()`.
 
 Spec 003's open writes, settling the table under `BEGIN IMMEDIATE`, before it returns a connection. A service that hasn't opened the journal yet therefore gets `JournalBusy` from `status` or any other read while another writer holds the file past `writer_wait_ms`, though a WAL read alone would succeed.
 

@@ -141,7 +141,9 @@ class ConnectionOf:
         self.project = project
         self.query = query
         self.opened: list[sqlite3.Connection] = []
-        self.findings: tuple[Finding, ...] = ()
+
+    def take_findings(self) -> tuple[Finding, ...]:
+        return ()
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
         JobsStateDatabase(self.project).connect(wait_ms).close()

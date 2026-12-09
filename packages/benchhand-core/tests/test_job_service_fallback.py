@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntry, JobSettings, JobStatus
 from benchhand_core.jobs import JobService, JobSpec, UnknownJob
 from benchhand_core.jobs import journal as journal_module
@@ -31,6 +32,7 @@ from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.journal import (
     JobJournal,
     JobsStateDatabase,
+    JournalBusy,
     JournalOffReason,
     JournalWrite,
     OutcomesUnwritten,
@@ -81,6 +83,14 @@ def test_a_running_service_answers_from_memory_after_its_state_file_is_deleted(p
             later.status(earlier.job_id)
 
 
+def assert_reset_findings_once(project: Path, findings: tuple[Finding, ...]) -> None:
+    """`state.reset` and `jobs.journal_reset` each appear once, and each names the kept `.corrupt-` copy."""
+    [kept] = [path.name for path in state_file(project).parent.iterdir() if ".corrupt-" in path.name]
+    assert kept.startswith("state.sqlite.corrupt-")
+    assert sorted(finding.code for finding in findings) == ["jobs.journal_reset", "state.reset"]
+    assert all(kept in finding.message for finding in findings)
+
+
 def test_a_corrupt_state_file_is_reset_and_the_start_report_lists_the_reset_findings(project: Path) -> None:
     """Spec 003 FR-041: a torn file is moved aside and a fresh one started. Its `state.reset` and
     `jobs.journal_reset` findings reach `StartReport.findings`, and the journal is on."""
@@ -89,10 +99,8 @@ def test_a_corrupt_state_file_is_reset_and_the_start_report_lists_the_reset_find
     with JobService(project, grace_seconds=0.2) as service:
         report = service.start_report
         assert report.journal_available
-        assert {finding.code for finding in report.findings} == {"state.reset", "jobs.journal_reset"}
-        assert any(
-            path.name.startswith("state.sqlite.corrupt-") for path in state_file(project).parent.iterdir()
-        )
+        assert_reset_findings_once(project, report.findings)
+        assert service.take_findings() == ()  # the start's findings were taken into the report
     with JobService(project, grace_seconds=0.2) as later:
         assert later.start_report.findings == ()
 
@@ -155,6 +163,35 @@ def test_a_database_locked_past_writer_wait_keeps_the_journal_on_and_writes_the_
         assert rows(project)[earlier.job_id]["status"] == "cancelled"  # written at this call
         later = service.start(unkeyed(SLEEP))
         assert rows(project)[later.job_id]["status"] == "running"  # the journal stayed on
+
+
+def test_a_reset_by_a_reconnect_after_a_busy_start_is_taken_once_and_not_in_the_start_report(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 004 FR-007: a start the writer's lock blocks leaves the journal on, and the reconnect that then
+    resets a torn file reports `jobs.journal_reset` with the kept copy's name at the next `take_findings`, which
+    clears it."""
+    state_file(project).parent.mkdir()
+    state_file(project).write_bytes(b"not a database, torn mid-write " * 64)
+    busy_connects = [2]  # the start's two attempts: the pruning and the judging of unfinished rows
+
+    class BusyAtStart(JobsStateDatabase):
+        def connect(self, wait_ms: int) -> sqlite3.Connection:
+            if busy_connects[0]:
+                busy_connects[0] -= 1
+                raise JournalBusy
+            return super().connect(wait_ms)
+
+    monkeypatch.setattr(service_module, "JobsStateDatabase", BusyAtStart)
+    with JobService(project, grace_seconds=0.2) as service:
+        assert service.start_report.journal_available
+        assert service.start_report.findings == ()
+        assert service.take_findings() == ()  # the file is still torn
+        handle = service.start(unkeyed(SLEEP))  # reconnects, which resets the file
+        assert handle.job_id in rows(project)
+        assert_reset_findings_once(project, service.take_findings())
+        assert service.take_findings() == ()
+        service.cancel(handle.job_id)
 
 
 def test_a_failed_final_write_is_retried_with_the_same_outcome(

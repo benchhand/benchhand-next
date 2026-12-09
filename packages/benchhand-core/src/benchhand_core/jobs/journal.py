@@ -227,9 +227,9 @@ class JournalWrite(StrEnum):
 class JobsDatabase(Protocol):
     """The state database as the journal uses it (FR-010)."""
 
-    @property
-    def findings(self) -> tuple[Finding, ...]:
-        """The findings of every open so far, spec 003's `state.reset` and `jobs.journal_reset` among them."""
+    def take_findings(self) -> tuple[Finding, ...]:
+        """The findings of the opens since the last take, spec 003's `state.reset` and `jobs.journal_reset` among
+        them, which the take clears."""
         ...
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
@@ -249,9 +249,9 @@ class JobsStateDatabase:
         self._layout = ProjectLayout(Path(os.path.abspath(project_root)))
         self._findings: list[Finding] = []
 
-    @property
-    def findings(self) -> tuple[Finding, ...]:
-        return tuple(self._findings)
+    def take_findings(self) -> tuple[Finding, ...]:
+        taken, self._findings = tuple(self._findings), []
+        return taken
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
         if sqlite3.sqlite_version_info < _STRICT_SINCE:
@@ -676,10 +676,10 @@ class JobJournal:
     def off_reason(self) -> JournalOffReason | None:
         return self._off
 
-    @property
-    def findings(self) -> tuple[Finding, ...]:
-        """The state database's findings from every open this journal made."""
-        return self._database.findings
+    def take_findings(self) -> tuple[Finding, ...]:
+        """The state database's findings from the opens since the last take, which the take clears: a reset by a
+        reconnect after a busy start waits here for the next take."""
+        return self._database.take_findings()
 
     @property
     def queued_writes(self) -> tuple[str, ...]:
