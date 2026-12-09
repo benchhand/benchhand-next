@@ -25,13 +25,8 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
   - `host` and `owner` are this host and this process;
   - `logPath` is `.benchhand/logs/jobs/<jobId>.log`;
   - `resultPath` and `resultSha256` are null.
-- The start commits that entry in one `JobJournal.start()` transaction and reads it back with `confirm_queued` before the spawn. It takes no job fence (`jobs/service.py:381-400`). A journal that is off leaves the job in memory only. A busy journal does the same for an unkeyed start, and a keyed start raises `JournalBusy` and spawns nothing.
-- A keyed start looks up the row that holds its key's claim inside that transaction (`jobs/service.py:402-422`). This is a subset of Part 2's key table, and it applies only when the row is of the same request, the same tool and inputs digest (`same_request`, `jobs/journal.py:509-511`):
-  - with no claim row, it inserts the entry with the claim;
-  - a `queued`, `running` or `succeeded` row is replayed. The start returns that job's handle, from memory when this session holds it, commits nothing and spawns nothing;
-  - a `failed`, `cancelled` or `interrupted` row gives up its claim to the new row, in the same transaction (the claim move below).
-
-  A claim row of another request makes the insert raise `RowRefused` (`one_live_claim`). A claim row that fails a read rule raises `RecordError`. Neither leaves a row, and `jobs.key_conflict` isn't raised.
+- The start commits that entry in one `JobJournal.start()` transaction and reads it back with `confirm_queued` before the spawn. It takes no job fence. A journal that is off or busy leaves an unkeyed job in memory only. A keyed start spawns nothing then: with the journal off it raises `JournalUnavailableRefusal` (the key table below), and with the journal busy it raises `JournalBusy`.
+- A keyed start looks up the row that holds its key's claim inside that transaction and follows the key table below (`jobs/keys.py`). A claim row that fails a read rule raises `RecordError` and leaves no row.
 - A commit that raised, or a reread that failed, raises `StartUndetermined`, code `jobs.start_undetermined`, whose `retry` is a `ReRunCall` of the same call with its key. Nothing is spawned, and the service keeps the start as unconfirmed (`jobs/service.py:153-164,381-400`; `jobs/journal.py:161-171`). Each later call, after it writes the queued writes, rereads the row of each unconfirmed start with `JobJournal.reread`, a direct read of the file (`jobs/service.py:469-505`; `jobs/journal.py:776-784`):
   - a `queued` row of that job, owned by this service, is spawned once;
   - no row, or any other row, drops the start;
@@ -46,7 +41,7 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
 - Progress is held in memory only. A row has no progress (`jobs/service.py:441-463`). `list_jobs` lists this session's jobs (`jobs/service.py:395-399`).
 - `cancel` of a job of another service judges its row's owner and supervisor, `owned`, `orphaned`, `stale` or `unverifiable`, and signals nothing. Only a `stale` row is written `cancelled` (`jobs/service.py:487-513,542-554`).
 - `result` and `read_result` serve the worker's own result file, only for a `succeeded` job of this session. The fixed 8 MiB cap (`RESULT_MAX_BYTES`, `jobs/limits.py:42-44`) is checked when the result is read, and a file over it raises `JobResultTooLarge` (`jobs/service.py:401-439`). A worker output over the cap doesn't change a successful exit to `failed`.
-- A failure is a Python exception: `UnknownJob`, `JobNotSucceeded`, `RecordError` for a row that fails a read rule, `JobResultTooLarge`, and the journal's `JournalError` subclasses (`jobs/errors.py:10-29`; `jobs/service.py:374-386`). `JobResultTooLarge` and `StartUndetermined` have a stable code, `jobs.result_too_large` (`jobs/errors.py:26-29`) and `jobs.start_undetermined` (`jobs/journal.py:161-171`). So do the four exceptions of the kind checks below (`jobs/errors.py:45-87`). The other Part 2 finding codes are not raised.
+- A failure is a Python exception: `UnknownJob`, `JobNotSucceeded`, `RecordError` for a row that fails a read rule, `JobResultTooLarge`, and the journal's `JournalError` subclasses (`jobs/errors.py:10-29`; `jobs/service.py:374-386`). `JobResultTooLarge` and `StartUndetermined` have a stable code, `jobs.result_too_large` (`jobs/errors.py:26-29`) and `jobs.start_undetermined` (`jobs/journal.py:161-171`). So do the four exceptions of the kind checks below (`jobs/errors.py:45-87`), and the key table's `KeyConflict`, `jobs.key_conflict`, and `JournalUnavailableRefusal`, `jobs.journal_unavailable` (`jobs/keys.py`). The other Part 2 finding codes are not raised.
 - `JobKinds` holds the kinds that `jobs.start` runs (`jobs/kinds.py:53-124`; FR-048, FR-054). Host code registers each `JobKind`. A registration holds the arguments model, a generated `ContractModel`, and whether a re-run is safe (`repeatable`). It also holds a factory from the validated arguments to a `JobSpec` or a `WorkSpec`, and the executables or provider ids that the factory may name. A kind that isn't repeatable also holds its `recovery_action`, the originating tool's call, which `start_of` passes on so each of its rows records it (FR-032). A repeatable kind holds none, and its rows record null. Registering a kind of `OwnToolJobKind`, a name twice, a kind that isn't repeatable without a recovery action, or a repeatable one with one raises `ValueError`. Phase 2 registers no kind, and no tool is wired to it. `JobKinds.start_of` runs these checks in order and returns the `JobStart` that the service runs. Its arguments are the `jobs.start` call's: `kind`, `arguments` and the key. Each check raises before anything is journaled or spawned:
   1. A kind of `OwnToolJobKind` raises `KindRequiresOwnTool`, code `jobs.kind_requires_own_tool`. Its message names the kind and the tool, and its `next_action` is a `ReRunCall` of that tool with the kind's arguments.
   2. An unregistered kind raises `UnknownKind`, code `jobs.unknown_kind`.
@@ -89,7 +84,7 @@ A row that fails a read rule is unverifiable. `JobJournal.read` returns an `Unve
 
 ### Claim lookup
 
-`StartTransaction.claim_holder(key)` selects the row whose `claim_key` is `key`. It returns the row's entry, an `UnverifiableEntry` when the row fails a read rule, or `None` (`jobs/journal.py:559-567`). A caller has to handle all three. The service's keyed start judges that row as described above, and Part 2's key table replaces that judgement. The journal decides nothing from it.
+`StartTransaction.claim_holder(key)` selects the row whose `claim_key` is `key`. It returns the row's entry, an `UnverifiableEntry` when the row fails a read rule, or `None` (`jobs/journal.py:559-567`). A caller has to handle all three. The service's keyed start follows the key table below. The journal decides nothing from it.
 
 ### The claim move
 
@@ -100,7 +95,30 @@ SQLite checks a UNIQUE column per statement, so the old claim must go before the
 
 A step that fails spoils the transaction: every later step raises the same error, and leaving the block rolls back all of it, even when the block caught the error (`jobs/journal.py:518-575`). So a refused insert never commits a claim that it cleared first.
 
-`same_request` is the journal's own guard until the key table is built (`STUB(bhn-55v)`, `jobs/journal.py:506`). It isn't the key table.
+`same_request` stays the journal's own guard under the key table (`jobs/journal.py`, `same_request`). It isn't the key table.
+
+### The key table (`bhn-55v`)
+
+`key_outcome` in `jobs/keys.py` looks research R5's table up for the row that holds the key's claim (`KEY_TABLE`). Inside the start transaction the service first judges a claim holder that has no finish, as it judges any row of another service (research R6). A holder whose owner is `orphaned` or `gone` is written `interrupted` in that transaction. A holder with a live owner, or of another host, stays as written and replays.
+
+| Row that holds the claim | Same tool and same inputs digest | Any other tool or digest |
+| --- | --- | --- |
+| none | start; insert the new row with the claim | start; insert the new row with the claim |
+| `queued` or `running` | replay: return that job's handle, start nothing | refuse with `jobs.key_conflict` |
+| `succeeded` | replay: return that job's handle; start nothing | refuse with `jobs.key_conflict` |
+| `failed`, `cancelled` or `interrupted` | start fresh: the claim moves from the old row to the new one (the claim move above) | refuse with `jobs.key_conflict` |
+
+A lookup goes through the claim column, so an old row that gave up its claim, which still carries the key in its entry, is neither replayed nor in conflict. A key with no row, pruned or lost with a rebuilt database, starts a new job (FR-027).
+
+- `KeyConflict`, code `jobs.key_conflict`, names the key and the job that holds its claim. Its `next_actions` holds one `EnvelopeNextAction`: `jobs.status` of that job. Nothing is journaled or spawned.
+- `JournalUnavailableRefusal`, code `jobs.journal_unavailable`, refuses a keyed start while the journal is off (FR-025, security review S6). Its message names the state database path and the off reason. Its `next_actions` are, in order:
+  1. the same start with the same key, whose reason says to restore the journal at the state database path and names the off reason;
+  2. only when this session holds a job started with the key, `jobs.status` of the latest such job;
+  3. the start without the key, as a separate choice whose reason says it can run the work twice.
+
+  The first and last have `needs_user` true. An unkeyed start still runs from memory (assumption A-5).
+
+Spec 24 turns these answers into envelopes. The service returns the replayed handle and raises the two refusals.
 
 ### Commit and confirmation
 
@@ -159,7 +177,6 @@ Nothing below is true of the running code. Each item names the bead that builds 
 
 | Item | Requirement | Bead |
 | --- | --- | --- |
-| Key table, claim lookup and the keyed start in `jobs/keys.py` | FR-019 to FR-028, research R4, R5 | `bhn-55v` |
 | The job fence and the job runner of FR-050 steps 3 and 4 | FR-014, FR-050 | descoped by the owner security cut (§5); `bhn-f2f5` for interrupted judging |
 | Pruning after each final write | FR-007, FR-049 | `bhn-mol-zg6.6` |
 | Owner judgement and the `interrupted` answer | FR-011 to FR-018 | `bhn-f2f5` |
@@ -177,7 +194,11 @@ Nothing below is true of the running code. Each item names the bead that builds 
 | Findings, per code | the findings table below | the beads named there |
 | Settings behaviour: running jobs, log, retained rows | FR-049, FR-055 | `bhn-bfou`, `bhn-mol-zg6.6` |
 
-### The key table (`bhn-55v`)
+### The key table with the job fence (`bhn-55v`)
+
+Superseded by the owner security cut (§5), bhn-55v: Part 1's key table is built, and it takes no job fence. A claim holder with no finish is judged by its owner's processes, as every row of another service is. The `jobs.result` next action of a succeeded replay belongs to the envelope (spec 24).
+
+History:
 
 A keyed start looks up the row that holds the key's claim (`claim_holder`, above). It judges that row first when it has no finish (research R6). An unfinished row counts as `interrupted` for this table only once the judging service holds the row's job fence, `.benchhand/jobs/<jobId>.fence`, exclusive and taken without waiting (spec 004 FR-014). With the fence held elsewhere, the row counts as `queued` or `running` and replays, so the claim never moves off a row whose worker may live.
 
