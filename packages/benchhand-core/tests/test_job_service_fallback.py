@@ -272,14 +272,17 @@ def test_the_start_prunes_the_oldest_finished_rows_past_the_row_cap(
     assert not any(path.exists() for job_id in by_age[:3] for path in job_files(project, job_id))
 
 
-def test_unfinished_rows_over_the_row_cap_are_never_pruned(
+def test_unfinished_rows_take_no_place_under_the_row_cap_and_are_never_pruned(
     project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    unfinished = {committed(project, pids, f"running0000{n}", finished_days_ago=None) for n in (1, 2, 3)}
-    done = committed(project, pids, "finished0001", finished_days_ago=1)
+    # Another host's rows stay unfinished at the start, unverifiable (FR-016); the cap counts finished rows only.
+    unfinished = {
+        journal_row(project, pids, f"running0000{n}", host="another-host")["jobId"] for n in (1, 2, 3)
+    }
+    older, newer = (committed(project, pids, f"finished000{days}", finished_days_ago=days) for days in (2, 1))
     monkeypatch.setattr(
-        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(journal_max_rows=2))
+        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(journal_max_rows=1))
     )
     with JobService(project) as service:
-        assert service.start_report.pruned == (done,)
-    assert set(rows(project)) == unfinished
+        assert service.start_report.pruned == (older,)
+    assert set(rows(project)) == unfinished | {newer}

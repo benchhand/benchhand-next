@@ -461,7 +461,9 @@ def _legal(old_key: str | None, old_status: str, new: _Columns) -> None:
 
 
 def _update(connection: sqlite3.Connection, columns: _Columns) -> None:
-    """Write `columns` over the row of its job, keeping the row's claim (data-model.md, Row rules)."""
+    """Write `columns` over the row of its job, keeping the row's claim (data-model.md, Row rules). A write that
+    makes the row final also moves it to the end of the rowid order, so the rowid breaks a tie of `finished_at`
+    by the order the rows turned final, which the prune keeps (FR-055)."""
     claim_key, old = _changeable(connection, columns.job_id)
     if claim_key is not None and claim_key != columns.idempotency_key:
         raise RowRefused(RowRule.columns_agree)
@@ -470,6 +472,10 @@ def _update(connection: sqlite3.Connection, columns: _Columns) -> None:
         "UPDATE jobs SET status = ?, finished_at = ?, entry = ? WHERE job_id = ?",
         (columns.status, columns.finished_at, columns.entry, columns.job_id),
     )
+    if columns.status in _FINAL_VALUES and old.status.value not in _FINAL_VALUES:
+        connection.execute(
+            "UPDATE jobs SET rowid = (SELECT max(rowid) FROM jobs) + 1 WHERE job_id = ?", (columns.job_id,)
+        )
 
 
 def _write(connection: sqlite3.Connection, columns: _Columns) -> None:
@@ -477,18 +483,34 @@ def _write(connection: sqlite3.Connection, columns: _Columns) -> None:
         _update(connection, columns)
 
 
+def _over_limits(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> bool:
+    """Whether the final rows are more than `max_rows`, or the oldest of them finished before `cutoff`, read
+    from the `jobs_finished` index without sorting the rows (FR-055)."""
+    final, aged = connection.execute(
+        "SELECT COUNT(*), coalesce(min(finished_at) < ?, 0) FROM jobs WHERE status IN (?, ?, ?, ?)",
+        (cutoff, *_FINAL_VALUES),
+    ).fetchone()
+    return final > max_rows or bool(aged)
+
+
 def _prune(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> Pruning:
-    """Delete the final rows that finished before `cutoff`, then, while the table holds more than `max_rows`,
-    the oldest final rows, by `finished_at` as a time (FR-009, FR-055). A row is deleted only when it passes the
-    read rules; one that doesn't is kept and reported. An unfinished row is never a candidate. The candidates are
+    """Delete the final rows that finished before `cutoff`, then, while more than `max_rows` final rows are left,
+    the oldest final rows, by `finished_at` as a time and then by the order they turned final (FR-009, FR-055).
+    The cap counts final rows only (data-model.md): a queued or running row is never a candidate and takes no
+    place under it. A row is deleted only when it passes the read rules; one that doesn't is kept and reported.
+    A prune with neither limit passed returns before it takes the writer or sorts a row. The candidates are
     read as rowids, aged ones first and each part oldest first, and a row's entry is read only once the loop
     takes it, so the prune reads no entry it doesn't delete or report."""
+    if not _over_limits(connection, cutoff, max_rows):
+        return Pruning()
     with _immediate(connection):
-        (total,) = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()
+        (total,) = connection.execute(
+            "SELECT COUNT(*) FROM jobs WHERE status IN (?, ?, ?, ?)", (*_FINAL_VALUES,)
+        ).fetchone()
         candidates = connection.execute(
             # julianday() returns NULL for second 60; the service writes finished_at from datetime, which never does
             "SELECT rowid, coalesce(finished_at < ?, 0) AS aged FROM jobs WHERE status IN (?, ?, ?, ?)"
-            " ORDER BY aged DESC, julianday(finished_at), finished_at, job_id",
+            " ORDER BY aged DESC, julianday(finished_at), finished_at, rowid",
             (cutoff, *_FINAL_VALUES),
         )
         pruned: list[str] = []
