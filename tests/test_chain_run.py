@@ -45,6 +45,16 @@ def test_the_run_leaves_the_record_byte_identical_and_its_envelopes_and_audit_pa
     assert statuses == {"ok", "error"}  # the one malformed call is the error
 
 
+def test_a_second_run_on_the_same_copy_is_refused_before_it_calls_anything(tmp_path: Path) -> None:
+    project = make_record_copy(tmp_path)
+    run(project, tmp_path / "out", calls=1)
+
+    with pytest.raises(SystemExit, match="already holds an audit"):
+        run(project, tmp_path / "again", calls=1)
+
+    assert not (tmp_path / "again").exists()
+
+
 def test_the_audit_check_names_a_value_repeated_from_the_arguments_or_the_record(tmp_path: Path) -> None:
     project = make_record_copy(tmp_path)
     run(project, tmp_path / "out", calls=1)

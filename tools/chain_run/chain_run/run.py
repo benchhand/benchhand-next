@@ -96,6 +96,10 @@ def run(record_copy: Path, out: Path, calls: int = OVERHEAD_CALLS) -> Report:
     record = record_copy / RECORD_FOLDER
     if not record.is_dir():
         raise SystemExit(f"{record_copy} holds no {RECORD_FOLDER}/ folder")
+    if (record_copy / AUDIT_PATH).exists():
+        raise SystemExit(
+            f"{record_copy} already holds an audit from an earlier run; use a fresh copy of the record"
+        )
     out.mkdir(parents=True, exist_ok=True)
     before, files = tree_digest(record)
     input_path = first_record_input(record)
