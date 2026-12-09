@@ -546,16 +546,7 @@ class JobService:
                 return replayed, True
             self._jobs[job.entry.job_id] = job
             launcher = _launcher_of(spec)
-            try:
-                self._spawn(job, launcher, cwd)
-            except ValueError:  # the launcher refused its input: a caller's bug, never a launch failure
-                raise
-            except Exception as error:
-                # Only a launch that _spawn recorded as failed is one; a later write of the running row can raise
-                # with the work still running, and that error stays as it is.
-                if job.entry.status is JobStatus.failed and job.entry.error == LAUNCH_FAILED:
-                    raise LaunchFailed(_handle_of(job), error) from error
-                raise
+            self._spawn(job, launcher, cwd)
             return _handle_of(job), False
 
     def _unconfirmed_start_of(self, start: JobStart) -> str | None:
@@ -716,8 +707,10 @@ class JobService:
         return _handle_of(job) if job is not None else _handle(holder)
 
     def _spawn(self, job: _Job, launcher: WorkLauncher, cwd: Path) -> None:
-        """Launch the job's work. The service owns the work once the launcher returns it, so an error after that,
-        closing the log or reading the identity, stops the work before the job is failed as a launch failure. A
+        """Launch the job's work and journal it running. The service owns the work once the launcher returns it, so an
+        error after that, closing the log, reading the identity or writing the running row, stops the work before the
+        job is failed as a launch failure: LaunchFailed, once the failed row is written. A launcher's ValueError is
+        raised as it is, after the same cleanup. A
         file already at the output path is deleted first, so a reused path can't hand an earlier job's output to
         this job's finaliser."""
         entry = job.entry
@@ -737,16 +730,22 @@ class JobService:
                     )
                 )
             identity = job.work.identity
-        except BaseException:
+            # The running row is part of the launch: work whose row can't say it runs is stopped, never left
+            # running behind an error that reads as nothing started.
+            self._record(job, _revised(entry, status=JobStatus.running, process=identity, started_at=_now()))
+        except BaseException as error:
             if job.work is not None:
                 with suppress(Exception):  # the launch error is the one raised
                     job.work.terminate(self.grace_seconds)
                 job.work = None
+            # A refused write of the failed row raises here, as itself: then nothing runs, and nothing claims the
+            # row says failed.
             self._record(
                 job, _revised(entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now())
             )
-            raise
-        self._record(job, _revised(entry, status=JobStatus.running, process=identity, started_at=_now()))
+            if isinstance(error, ValueError) or not isinstance(error, Exception):
+                raise  # a launcher's refusal of its input is a caller's bug (FR-051), and an interrupt stays one
+            raise LaunchFailed(_handle_of(job), error) from error
 
     # -- the journal ---------------------------------------------------------------------------
 

@@ -309,11 +309,11 @@ def test_an_identity_probe_that_fails_at_launch_is_launch_failed_and_the_legacy_
     assert isinstance(raised.value.__cause__, TimeoutError)  # the probe's own cause survives the legacy start
 
 
-def test_a_running_row_the_journal_refuses_is_no_launch_failure(
+def test_a_running_row_the_journal_refuses_stops_the_work_as_a_launch_failure(
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#304 r2: the work started, so a refused write of its running row is not jobs.launch_failed. start_job
-    answers the journal's error as a journal error, and the job is not recorded failed."""
+    """#304 r3: a running row the journal refuses is part of the launch. The work is stopped and the job recorded
+    failed, so start_job answers jobs.launch_failed, and no answer tells the caller to start work that runs."""
     service = open_service(project, services)
     write = JobJournal.write
 
@@ -324,12 +324,36 @@ def test_a_running_row_the_journal_refuses_is_no_launch_failure(
 
     monkeypatch.setattr(JobJournal, "write", refuse_running)
     outcome = start_job(service, command(SLEEP))
+    monkeypatch.setattr(JobJournal, "write", write)
+    launch_failed_job(service, outcome)
+    assert isinstance(outcome, Refused)
+    assert "RowRefused" in outcome.finding.message
+
+
+def test_a_launch_failure_whose_failed_row_the_journal_refuses_is_not_called_recorded(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#304 r3: when the journal refuses the failed row of a launch that failed, the answer is the journal's error,
+    never jobs.launch_failed, whose message says the row is written. Nothing runs."""
+    service = open_service(project, services)
+    write = JobJournal.write
+
+    def refuse_failed(journal: JobJournal, entry: Any) -> Any:
+        if entry.status is JobStatus.failed:
+            raise RowRefused(RowRule.valid_entry)
+        return write(journal, entry)
+
+    def timed_out(pid: int) -> str | None:
+        raise Unsupported("ps timed out after 5 seconds")
+
+    monkeypatch.setattr(process_module, "process_identity", timed_out)
+    monkeypatch.setattr(JobJournal, "write", refuse_failed)
+    outcome = start_job(service, command(SLEEP))
+    monkeypatch.setattr(JobJournal, "write", write)
     assert isinstance(outcome, Refused), outcome
     assert outcome.code == "jobs.journal_busy"
-    monkeypatch.setattr(JobJournal, "write", write)
-    (job,) = service.list_jobs()
-    assert job.status is JobStatus.running
-    service.cancel(job.job_id)
+    assert "recorded failed" not in outcome.finding.message
+    assert all(job.status is not JobStatus.running for job in service.list_jobs())
 
 
 def test_a_launcher_that_refuses_its_input_raises_value_error(
