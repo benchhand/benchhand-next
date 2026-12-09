@@ -21,12 +21,13 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from benchhand_contracts.models.jobs.job_schema import JobSettings, JobStatus
+from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobSettings, JobStatus
 from benchhand_core.jobs import JobError, JobService, JobSpec, JobUnverifiable
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.journal import JobJournal, JournalBusy, JournalOffReason, JournalUnavailable
+from benchhand_core.jobs.recovery import OwnerState, judge_owner
 from conftest import Pids
 from job_support import (
     FAMILY,
@@ -130,15 +131,20 @@ def test_a_stale_job_whose_interruption_the_journal_only_queued_is_not_cancelled
 def test_the_start_report_leaves_out_an_interruption_the_journal_only_queued(
     project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FR-008: a writer that holds the database through the start leaves the judgement queued, so the report lists
-    no interruption the row doesn't hold. The job answers `interrupted` from the queued write, and a later call
-    writes it."""
+    """FR-008: a writer that takes the database after the start read the row leaves the judgement queued, so the
+    report lists no interruption the row doesn't hold. The job answers `interrupted` from the queued write, and a
+    later call writes it."""
     monkeypatch.setattr(
         service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
     )
     journal_row(project, pids)
     with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
-        writer.execute("BEGIN IMMEDIATE")
+
+        def judged_while_a_writer_holds_the_database(entry: JobJournalEntry) -> OwnerState:
+            writer.execute("BEGIN IMMEDIATE")
+            return judge_owner(entry)
+
+        monkeypatch.setattr(service_module, "judge_owner", judged_while_a_writer_holds_the_database)
         service = JobService(project)
         assert service.start_report.interrupted == ()
         assert rows(project)["stale0000001"]["status"] == "running"

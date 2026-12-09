@@ -719,8 +719,8 @@ class JobService:
     def status(self, job_id: str) -> JobHandle:
         """The job's handle. A job of another service is answered from its row, judged first (FR-011): its owner
         gone, it answers `interrupted`. Raises UnknownJob for an id in neither memory nor the journal (FR-017), and
-        JobUnverifiable for an unfinished job whose owner can't be checked from here, such as another host's
-        (FR-016)."""
+        JobUnverifiable for a job whose owner can't be checked from here: an unfinished one, or another host's,
+        finished or not (FR-016)."""
         with self._lock:
             job, entry = self._asked(job_id)
             return _handle_of(job) if job is not None else _handle(entry)
