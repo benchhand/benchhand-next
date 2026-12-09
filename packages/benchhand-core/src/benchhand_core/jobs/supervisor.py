@@ -95,11 +95,13 @@ def _release_stdio() -> None:
         os.close(null)
 
 
-def _hold_group(supervisor: int, status_fd: int, *, piped: bool) -> None:
-    """The anchor: lead a process group, and kill it when the supervisor is gone."""
+def _hold_group(supervisor: int, status_fd: int, released_fd: int, *, piped: bool) -> None:
+    """The anchor: lead a process group, and kill it when the supervisor is gone. In pipes mode it lets go of
+    the owner's pipes first and says so on `released_fd`, which the supervisor waits for before it launches."""
     os.close(status_fd)
     if piped:
         _release_stdio()
+    os.close(released_fd)  # the supervisor reads end-of-file once every anchor copy of the pipes is gone
     for sig in STOP_SIGNALS:
         signal.signal(sig, signal.SIG_IGN)  # a stop request to the group must not end the anchor
     os.setpgid(0, 0)
@@ -110,14 +112,22 @@ def _hold_group(supervisor: int, status_fd: int, *, piped: bool) -> None:
 
 def _fork_anchor(status_fd: int, *, piped: bool) -> int:
     supervisor = os.getpid()
+    wait_fd, released_fd = os.pipe()
     anchor = os.fork()
     if anchor == 0:
         try:
-            _hold_group(supervisor, status_fd, piped=piped)
+            os.close(wait_fd)
+            _hold_group(supervisor, status_fd, released_fd, piped=piped)
         finally:
             os._exit(0)
+    os.close(released_fd)
     with suppress(OSError):  # the anchor does this too; whoever is first wins the race
         os.setpgid(anchor, anchor)
+    with suppress(OSError):
+        os.read(
+            wait_fd, 1
+        )  # end-of-file: the anchor has released its copies of the owner's pipes, or is gone
+    os.close(wait_fd)
     return anchor
 
 
@@ -223,10 +233,10 @@ def supervise(owner: int, grace_seconds: float, status_fd: int, output: str, com
         _report(status_fd, f"error {error.errno or 0} {str(error.strerror or error).splitlines()[0]}")
         _end_group(anchor)
         os._exit(START_FAILED)
+    if piped:
+        _release_stdio()  # before "started": the command has its own copies, and ours would hold the pipes open
     _report(status_fd, "started")
     os.close(status_fd)
-    if piped:
-        _release_stdio()  # the command has its own copies; ours would hold the owner's pipes open
     reader = None if piped else _start_copy(child, log_max_bytes)
     code = _wait_for(child, owner, grace_seconds, anchor, stopping)
     _end_group(anchor)  # closes the pipe's write end in every process of the group
