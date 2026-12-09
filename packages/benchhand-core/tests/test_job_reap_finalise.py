@@ -8,12 +8,14 @@ journal holds that file's path and sha256."""
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import signal
 import subprocess
 import sys
 import textwrap
+import weakref
 from pathlib import Path
 
 import pytest
@@ -123,6 +125,30 @@ def test_a_job_is_finalised_once_however_often_it_is_reaped(service: JobService)
     service.cancel(handle.job_id)
     service.close()
     assert len(finaliser.finished) == 1
+
+
+def test_a_reaped_job_lets_go_of_its_finaliser(service: JobService) -> None:
+    """The finaliser, and whatever it caches, such as the chain finaliser's returned bytes, goes with its one call
+    rather than living as long as the session."""
+    finaliser = CountingFinaliser()
+    held = weakref.ref(finaliser)
+    handle = finished(service, service.start(start_of(WRITES_OUTPUT, finaliser)).job_id)
+    assert handle.status is JobStatus.succeeded
+    del finaliser
+    gc.collect()
+    assert held() is None
+
+
+def test_a_reused_output_path_hands_the_next_job_no_earlier_output(
+    service: JobService, project: Path
+) -> None:
+    target = project / "seal.json"
+    finaliser = CountingFinaliser()
+    for code in (WRITES_OUTPUT, "pass"):
+        spec = JobSpec("version/seal", python(code), result_path=target)
+        finished(service, service.start(JobStart("version.seal", {}, spec, finaliser=finaliser)).job_id)
+    assert [job.output for job in finaliser.finished] == [b'{"answer": 42}', None]
+    assert not target.exists()
 
 
 def test_a_job_whose_owner_went_is_never_finalised(project: Path, pids: Pids) -> None:

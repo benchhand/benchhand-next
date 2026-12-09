@@ -251,7 +251,7 @@ Spec 004 FR-052 states this rule, and spec 003 cites it in FR-022 (also spec 003
 
 ### The finaliser seam (`bhn-dpom`, `bhn-mol-zg6.3`, `bhn-zjg6`, `bhn-3rzy`)
 
-`FinishedJob`, `ResultFinaliser` and `KeepOutput` are in `jobs/finalise.py:29-60`, and `CallState.job_finaliser()` is in `middleware/step.py:364`. `JobStart.finaliser` defaults to `KeepOutput` (`jobs/service.py:128-138`). Reaping calls it (`jobs/service.py:711-758`); `bhn-3rzy` wires spec 011's finaliser into the tools that start jobs. A `JobStart` whose spec names a `result_path` is refused with ValueError unless its kind is an `OwnToolJobKind` (`jobs/service.py:396`).
+`FinishedJob`, `ResultFinaliser` and `KeepOutput` are in `jobs/finalise.py:29-60`, and `CallState.job_finaliser()` is in `middleware/step.py:364`. `JobStart.finaliser` defaults to `KeepOutput` (`jobs/service.py:128-138`). Reaping calls it (`jobs/service.py:711-758`); `bhn-3rzy` wires spec 011's finaliser into the tools that start jobs. A `JobStart` whose spec names a `result_path` is refused with ValueError unless its kind is an `OwnToolJobKind` (`jobs/service.py:396`). Before the spawn, the service deletes a file already at the worker's output path, so a reused path doesn't pass an earlier job's output to the finaliser. A log or kept result path the job contract refuses fails the start before the row is written.
 
 Each start carries a `ResultFinaliser` with one method (spec 004 FR-057, research R10; spec 011 FR-062):
 
@@ -263,7 +263,7 @@ finalise(finished: FinishedJob) -> bytes
 
 - The service calls it once, when it reaps a `succeeded`, `failed` or `cancelled` job. It skips an `interrupted` job.
 - It writes the bytes to `.benchhand/logs/jobs/<jobId>.result.json` by atomic rename, with the default file mode, then writes the journal's finish with `resultPath` and `resultSha256` in the same row (FR-051).
-- A finaliser or a write that raises leaves the job its final status with null `resultPath` and `resultSha256`. The row's `error` names only the exception's type, after the job's own error if there is one.
+- A finaliser or a write that raises leaves the job its final status with null `resultPath` and `resultSha256`. The row's `error` names only the exception's type, after the job's own error if there is one. The service doesn't retry a result write that failed: the job keeps its status, and its result fields stay null.
 - A later read serves the kept file for any of the three final outcomes. It reads the file as a regular file inside that folder and doesn't compare its sha256 with the journal's. The journal keeps the digest as written at finalisation (`bhn-mol-zg6.4`).
 - A file that is missing, isn't a regular file or can't be read gives `jobs.result_missing` and the recovery action of FR-032.
 - A worker output over the fixed 8 MiB cap isn't read, so a job that would have succeeded ends `failed` and is finalised with no output. A finalised result over it isn't kept. `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart (`bhn-mol-zg6.6`). The code checks the cap only on a read (Part 1).

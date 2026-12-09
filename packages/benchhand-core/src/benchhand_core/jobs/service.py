@@ -77,7 +77,7 @@ from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, CommandLauncher
 from benchhand_core.jobs.work import BoundedLog, JobWork, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
-from benchhand_core.storage.atomic import write_atomic
+from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
 TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
@@ -166,12 +166,13 @@ class StartReport:
 class _Job:
     """One job of this session. `entry` is its state, which every answer comes from; it is journaled when
     `journaled`. `output` is the file its worker writes its result to. `work` is the job's work until reaped.
-    `finaliser` turns it into its kept result when it is reaped (FR-057)."""
+    `finaliser` turns it into its kept result when it is reaped (FR-057); the reap detaches it for that one call,
+    so a reaped job holds none."""
 
     entry: JobJournalEntry
     output: Path
     journaled: bool
-    finaliser: ResultFinaliser
+    finaliser: ResultFinaliser | None
     progress: JobProgress = field(default_factory=lambda: JobProgress(fraction=None, message=None))
     work: JobWork | None = None
 
@@ -216,13 +217,13 @@ def _too_large(job_id: str) -> JobResultTooLarge:
     return JobResultTooLarge(f"job {job_id}'s result is over {RESULT_MAX_BYTES} bytes, so it isn't read")
 
 
-def _check_job_file_paths(**paths: str) -> None:
+def _check_job_file_paths(*paths: tuple[str, str]) -> None:
     """Refuse, before anything is recorded or spawned, a log or result path that the handle's JobFilePath
-    would refuse: over 512 characters, with a control character, or not I-JSON. The ContractRefusal names the
-    handle field and the rule, never the path."""
+    would refuse: over 512 characters, with a control character, or not I-JSON. Each path comes with the name of
+    the field that holds it. The ContractRefusal names that field and the rule, never the path."""
     found = [
         ContractViolation(JOB_HANDLE_SCHEMA, f"/{name}", violation.schema_path, _rule(violation))
-        for name, path in paths.items()
+        for name, path in paths
         for violation in violations(JOB_FILE_PATH_SCHEMA, path)
     ]
     if found:
@@ -442,7 +443,10 @@ class JobService:
         output = Path(spec.result_path) if spec.result_path is not None else logs / f"{job_id}.output.json"
         output = output.resolve()
         log_path = str(logs / f"{job_id}.log")
-        _check_job_file_paths(logPath=log_path, resultPath=str(output))
+        # The worker's output and the kept result are both a resultPath: the handle's and the row's.
+        _check_job_file_paths(
+            ("logPath", log_path), ("resultPath", str(output)), ("resultPath", str(self._kept_path(job_id)))
+        )
         # Deep copies: the entry is the journal's own, so a caller that edits its nested arguments or action
         # after the start can't change what a later write of this row serialises.
         arguments = copy.deepcopy(dict(start.arguments))
@@ -468,6 +472,10 @@ class JobService:
             finished_at=None,
         )
         return _Job(entry, output, journaled=False, finaliser=start.finaliser)
+
+    def _kept_path(self, job_id: str) -> Path:
+        """Where the job's kept result is written: .benchhand/logs/jobs/<jobId>.result.json (FR-051)."""
+        return self._layout.job_logs / f"{job_id}.result.json"
 
     def _commit_queued(self, job: _Job, start: JobStart, cwd: Path) -> JobHandle | None:
         """Commit the `queued` row and read it back (FR-050 steps 1 and 2), then mark the job journaled. Returns the
@@ -521,10 +529,15 @@ class JobService:
 
     def _spawn(self, job: _Job, launcher: WorkLauncher, cwd: Path) -> None:
         """Launch the job's work. The service owns the work once the launcher returns it, so an error after that,
-        closing the log or reading the identity, stops the work before the job is failed as a launch failure."""
+        closing the log or reading the identity, stops the work before the job is failed as a launch failure. A
+        file already at the output path is deleted first, so a reused path can't hand an earlier job's output to
+        this job's finaliser."""
         entry = job.entry
         try:
-            self._layout.job_logs.mkdir(parents=True, exist_ok=True)
+            make_dirs(self._layout.job_logs)
+            if not job.output.is_dir():  # a folder there is no result, and stays (see _worker_output)
+                with suppress(FileNotFoundError):
+                    job.output.unlink()
             with open(entry.log_path, "ab") as log:
                 job.work = launcher(
                     WorkLaunch(
@@ -733,8 +746,10 @@ class JobService:
         written to .benchhand/logs/jobs/<jobId>.result.json by atomic rename, and their sha256 goes in the row
         that records the final status. Bytes over RESULT_MAX_BYTES aren't kept: the row has their sha256 and no
         path (FR-049). A finaliser or a write that raises leaves the job its final status with no result, and the
-        error names the exception's type only, never its text (FR-053). An `interrupted` job isn't finalised."""
-        if entry.status not in FINISHED_STATUSES:
+        error names the exception's type only, never its text (FR-053). An `interrupted` job isn't finalised. The
+        finaliser is detached from the job here, so neither it nor anything it caches outlives this call."""
+        finaliser, job.finaliser = job.finaliser, None
+        if finaliser is None or entry.status not in FINISHED_STATUSES:
             return entry
         finished = FinishedJob(
             job_id=entry.job_id,
@@ -744,10 +759,10 @@ class JobService:
             output=_worker_output(job.output),
         )
         try:
-            result = job.finaliser.finalise(finished)
+            result = finaliser.finalise(finished)
             kept = None
             if len(result) <= RESULT_MAX_BYTES:
-                kept = self._layout.job_logs / f"{entry.job_id}.result.json"
+                kept = self._kept_path(entry.job_id)
                 write_atomic(kept, result)
         except Exception as error:  # noqa: BLE001 - the job keeps its final status
             return _revised(entry, error=_not_finalised(entry, error))

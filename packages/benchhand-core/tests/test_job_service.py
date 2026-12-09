@@ -338,6 +338,21 @@ def test_a_result_path_the_handle_refuses_starts_nothing(
     assert "result\n.json" not in str(refusal)
 
 
+def test_a_kept_result_path_over_the_bound_starts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project whose log path just fits the 512 characters but whose kept <jobId>.result.json doesn't is refused
+    at the start, before its row is committed or its worker spawned, even with a short output path."""
+    jobs_folder = len("/.benchhand/logs/jobs/") + service_module.JOB_ID_LENGTH
+    padding = 512 - len(".log") - jobs_folder - len(str(tmp_path.resolve())) - 1
+    folders = (padding - 1) // 201
+    name = ("p" * 200 + "/") * folders + "q" * (padding - 201 * folders)
+    root = tmp_path / name
+    assert len(str(root.resolve())) + jobs_folder + len(".log") == 512
+    refusal = _refused_start(root, monkeypatch, result_path=tmp_path / "out.json")
+    assert [violation.pointer for violation in refusal.violations] == ["/resultPath"]
+
+
 def test_a_job_needs_a_valid_kind_and_a_command(service: JobService, project: Path) -> None:
     with pytest.raises(ValueError, match="kind"):
         service.start(unkeyed(JobSpec("Render", python("pass"))))
