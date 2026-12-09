@@ -39,8 +39,9 @@ from benchhand_core.jobs.errors import (
     ProviderNotApproved,
     UnknownKind,
 )
+from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD
 from benchhand_core.jobs.process import CommandLauncher
-from benchhand_core.jobs.service import IDEMPOTENCY_KEY_FIELD, OWN_TOOL_KINDS, JobSpec, JobStart, WorkSpec
+from benchhand_core.jobs.service import OWN_TOOL_KINDS, JobSpec, JobStart, WorkSpec
 
 JOBS_START_TOOL = "jobs.start"
 # The variables of the service's environment that a kind's command gets (FR-054, security review S4).
