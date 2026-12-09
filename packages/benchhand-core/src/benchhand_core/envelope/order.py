@@ -18,12 +18,22 @@ SEVERITY_ORDER: tuple[Severity, ...] = (Severity.error, Severity.warning, Severi
 _RANK = {severity: rank for rank, severity in enumerate(SEVERITY_ORDER)}
 
 
+def _rank(severity: object) -> int:
+    """The place of ``severity`` in ``SEVERITY_ORDER``. A wire-valid string ranks as its enum member. Anything
+    else ranks after information findings, so ordering never raises and outbound validation still sees the
+    malformed finding."""
+    try:
+        return _RANK[Severity(severity)]
+    except (TypeError, ValueError):
+        return len(SEVERITY_ORDER)
+
+
 def order_findings[F: BenchhandFinding](findings: Iterable[F]) -> list[F]:
     """Copies of ``findings``, errors first, then warnings, then information findings. The sort is stable, so
     findings of one severity keep the producer's order. The copies are deep, so the result shares no finding
     with the caller."""
     return sorted(
-        (finding.model_copy(deep=True) for finding in findings), key=lambda finding: _RANK[finding.severity]
+        (finding.model_copy(deep=True) for finding in findings), key=lambda finding: _rank(finding.severity)
     )
 
 
@@ -34,6 +44,6 @@ def first_actionable_finding[F: BenchhandFinding](findings: Iterable[F]) -> F | 
     for (
         finding
     ) in findings:  # copy each new best as it is yielded, as order_findings does: at most three copies
-        if first is None or _RANK[finding.severity] < _RANK[first.severity]:
+        if first is None or _rank(finding.severity) < _rank(first.severity):
             first = finding.model_copy(deep=True)
     return first

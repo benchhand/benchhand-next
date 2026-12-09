@@ -653,3 +653,20 @@ def test_first_actionable_finding_copies_the_finding_when_it_is_yielded() -> Non
 
     first = first_actionable_finding(changing())
     assert first == finding("e1", ERROR)
+
+
+def test_order_ranks_a_wire_valid_severity_string_as_its_member() -> None:
+    """A finding whose severity is the wire string "info" ranks with the information findings, so an error a step
+    adds still comes first (bhn-lplr r1)."""
+    given = [Finding.model_construct(code="test.i", severity="info", subject="TST-i", message="i")]
+    given += [finding("e", ERROR)]
+    assert codes(order_findings(given)) == ["e", "i"]
+    assert first_actionable_finding(given) == finding("e", ERROR)
+
+
+def test_order_puts_a_malformed_severity_last_and_never_raises() -> None:
+    """A severity that is no member, even an unhashable one, ranks after every valid finding, so outbound
+    validation still sees the malformed finding (bhn-lplr r1)."""
+    bad = Finding.model_construct(code="test.bad", severity=[], subject="TST-bad", message="bad")
+    given = [bad, finding("i", INFO), finding("e", ERROR)]
+    assert codes(order_findings(given)) == ["e", "i", "bad"]
