@@ -497,11 +497,12 @@ class JobService:
 
     def _open(self) -> StartReport:
         # Staging is judged before the pruning, which deletes the rows of old final jobs: a folder whose row is
-        # pruned would otherwise be kept as having no entry, though its owner is gone (FR-033).
+        # pruned would otherwise be kept as having no entry, though its owner is gone (FR-033). The unfinished rows
+        # are judged before it too, so the rows written `interrupted` count under the row cap (FR-055).
         unjudged_staging = remove_stale_staging(self._layout, self._journal, self._jobs)
         with self._lock:
-            pruning = self._journal.open()
             judged_interrupted, unverifiable = self._judge_unfinished()
+            pruning = self._journal.open()
         for job_id in pruning.pruned:
             self._delete_job_files(job_id)
         runs = self._layout.machine / "runs"
@@ -879,6 +880,7 @@ class JobService:
             self._record(
                 job, _revised(entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now())
             )
+            self._prune_after_final()
             if isinstance(error, ValueError) or not isinstance(error, Exception):
                 raise  # a launcher's refusal of its input is a caller's bug (FR-051), and an interrupt stays one
             raise LaunchFailed(_handle_of(job), error) from error
@@ -902,8 +904,9 @@ class JobService:
             self._off_outcomes.add(entry.job_id)
 
     def _catch_up(self) -> None:
-        """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order. Then
-        resolve the unconfirmed starts."""
+        """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order, and prune
+        after them, as after any final write (FR-055). Then resolve the unconfirmed starts."""
+        deferred = bool(self._journal.queued_writes or self._unwritten)
         self._journal.flush()
         for job_id, entry in list(self._unwritten.items()):
             try:
@@ -913,6 +916,8 @@ class JobService:
             if written is JournalWrite.unavailable:
                 self._off_outcomes.add(job_id)
             del self._unwritten[job_id]
+        if deferred:
+            self._prune_after_final()
         self._resolve_unconfirmed()
 
     def _resolve_unconfirmed(self) -> None:
@@ -1115,17 +1120,17 @@ class JobService:
                 raise
             job.work = None
             self._record(job, self._finalised(job, _status_unread(job.entry, error)))
-            self._prune()
+            self._prune_after_final()
             return _handle_of(job)
         job.work = None
         self._record(job, self._finalised(job, _ended(job.entry, code, cancelled=cancelled)))
-        self._prune()
+        self._prune_after_final()
         return _handle_of(job)
 
-    def _prune(self) -> None:
-        """Prune the journal by `journal_retention_days` and `journal_max_rows` after a final write, so a long
-        session stays bounded (FR-055), and delete the pruned rows' files. A journal that is busy or off prunes
-        nothing here; the next final write or start tries again."""
+    def _prune_after_final(self) -> None:
+        """Prune the journal by `journal_retention_days` and `journal_max_rows` after a final write has committed,
+        outside any write transaction, so a long session stays bounded (FR-055), and delete the pruned rows' files.
+        A journal that is busy or off prunes nothing here; the next final write or start tries again."""
         try:
             pruning = self._journal.prune()
         except JournalError:

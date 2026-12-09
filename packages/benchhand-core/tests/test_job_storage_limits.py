@@ -9,20 +9,32 @@ after each final write, deleting the pruned rows' files."""
 from __future__ import annotations
 
 import itertools
-from datetime import datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from functools import partial
 from pathlib import Path
+from types import TracebackType
+from typing import Any
 
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobSettings, JobStatus
-from benchhand_core.jobs import Delivered, JobService, JobSpec, JobStart, job_result
+from benchhand_core.jobs import (
+    Delivered,
+    JobService,
+    JobSpec,
+    JobStart,
+    JobWork,
+    WorkLaunch,
+    WorkSpec,
+    job_result,
+)
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.finalise import FinishedJob, KeepOutput
 from benchhand_core.jobs.journal import JobJournal
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.middleware.digest import canonical_json
-from job_support import STARTUP_SECONDS, python, rows, wait_until
+from conftest import Pids
+from job_support import STARTUP_SECONDS, journal_row, python, rows, wait_until
 
 WRITES_OUTPUT = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"answer\": 42}')"
 OVER_CAP = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').write(b'7' * {RESULT_MAX_BYTES + 1})"
@@ -138,7 +150,7 @@ def test_a_row_that_passes_the_retention_during_a_session_is_pruned_at_the_next_
         assert not any(path.exists() for path in job_files(project, first))
 
 
-def test_a_running_job_is_never_pruned_after_a_final_write(
+def test_a_running_job_takes_no_place_under_the_row_cap_and_is_never_pruned(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     capped(monkeypatch, journal_max_rows=2)
@@ -148,9 +160,158 @@ def test_a_running_job_is_never_pruned_after_a_final_write(
         assert wait_until(lambda: service.status(running).status is JobStatus.running, STARTUP_SECONDS)
         done = [run_to_end(service, WRITES_OUTPUT) for _ in range(3)]
         kept = rows(project)
-        assert set(kept) == {running, done[2]}  # the table holds two rows, the running one among them
+        assert set(kept) == {running, *done[1:]}  # the cap of two counts the finished rows only
         assert kept[running]["status"] == "running"
+        assert all(path.exists() for job_id in done[1:] for path in job_files(project, job_id))
+        assert not any(path.exists() for path in job_files(project, done[0]))
         assert job_files(project, running)[0].exists()  # its log
+
+
+def frozen_with_ids(monkeypatch: pytest.MonkeyPatch, *job_ids: str) -> None:
+    """Freeze the service's clock, so every job finishes in the same second, and hand out `job_ids` in order."""
+    moment = datetime.now(UTC)
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return moment.astimezone(tz)
+
+    monkeypatch.setattr(service_module, "datetime", Frozen)
+    ids = iter(job_ids)
+    monkeypatch.setattr(JobService, "_new_job_id", lambda _self: next(ids))
+
+
+def test_a_tie_of_finished_at_keeps_the_job_that_finished_last(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two jobs finish in the same second, and the id of the one that finishes last sorts first: the cap of one
+    keeps it, by the order the rows turned final, not by id."""
+    capped(monkeypatch, journal_max_rows=1)
+    frozen_with_ids(monkeypatch, "b00000000001", "a00000000002")
+    with JobService(project, grace_seconds=0.5) as service:
+        first = run_to_end(service, WRITES_OUTPUT)
+        last = run_to_end(service, WRITES_OUTPUT)
+        assert (first, last) == ("b00000000001", "a00000000002")
+        assert set(rows(project)) == {last}
+        assert isinstance(job_result(service, last), Delivered)
+        assert not any(path.exists() for path in job_files(project, first))
+
+
+def test_a_tie_of_finished_at_is_broken_by_finish_order_not_start_order(
+    project: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Three jobs finish in the same second, the one started first finishing last with the lowest id: the cap of two
+    keeps the two that finished last."""
+    capped(monkeypatch, journal_max_rows=2)
+    frozen_with_ids(monkeypatch, "a00000000001", "c00000000002", "b00000000003")
+    release = tmp_path / "release"
+    waits = f"import pathlib, time\nwhile not pathlib.Path({str(release)!r}).exists(): time.sleep(0.05)\n"
+    with JobService(project, grace_seconds=0.5) as service:
+        last = service.start(start_of(waits + WRITES_OUTPUT)).job_id
+        assert wait_until(lambda: service.status(last).status is JobStatus.running, STARTUP_SECONDS)
+        first, second = (run_to_end(service, WRITES_OUTPUT) for _ in range(2))
+        release.touch()
+        assert wait_until(lambda: service.status(last).status in service_module.TERMINAL, STARTUP_SECONDS)
+        assert set(rows(project)) == {second, last}
+        assert not any(path.exists() for path in job_files(project, first))
+
+
+def test_repeated_launch_failures_stay_within_the_row_cap(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capped(monkeypatch, journal_max_rows=2)
+    launched: list[str] = []
+
+    def launch(launch: WorkLaunch) -> JobWork:
+        launched.append(launch.job_id)
+        raise FileNotFoundError("no provider")
+
+    with JobService(project, grace_seconds=0.5) as service:
+        for _ in range(4):
+            with pytest.raises(FileNotFoundError):
+                service.start(JobStart("jobs.start", {}, WorkSpec("provider/request", launch)))
+        kept = rows(project)
+    assert set(kept) == set(launched[2:])
+    assert all(row["error"] == service_module.LAUNCH_FAILED for row in kept.values())
+    assert not any(path.exists() for job_id in launched[:2] for path in job_files(project, job_id))
+
+
+def test_startup_prunes_after_it_writes_the_abandoned_rows_interrupted(
+    project: Path, monkeypatch: pytest.MonkeyPatch, pids: Pids
+) -> None:
+    capped(monkeypatch, journal_max_rows=1)
+    with JobService(project, grace_seconds=0.5) as service:
+        finished = run_to_end(service, WRITES_OUTPUT)
+    assert journal_row(project, pids)["status"] == "running"  # its owner ended
+    with JobService(project, grace_seconds=0.5) as service:
+        assert service.start_report.interrupted == ("stale0000001",)
+        assert service.start_report.pruned == (finished,)
+    assert set(rows(project)) == {"stale0000001"}
+
+
+# -- the bounded read of a worker output ---------------------------------------------------------------------------
+
+
+class ReadSpy:
+    """Stands in for the service module's `open`, recording the size of each read of a file it opened, and growing
+    the file by `grow` bytes just before the read, after the service's fstat."""
+
+    def __init__(self, path: Path, grow: int = 0) -> None:
+        self.path = path
+        self.grow = grow
+        self.reads: list[int] = []
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        stream = open(*args, **kwargs)  # noqa: SIM115 - the caller's with block closes it
+        spy = self
+
+        class Spied:
+            def __enter__(self) -> Spied:
+                stream.__enter__()
+                return self
+
+            def __exit__(
+                self,
+                exc_type: type[BaseException] | None,
+                exc: BaseException | None,
+                traceback: TracebackType | None,
+            ) -> None:
+                stream.__exit__(exc_type, exc, traceback)
+
+            def fileno(self) -> int:
+                return stream.fileno()
+
+            def read(self, size: int = -1) -> bytes:
+                spy.reads.append(size)
+                with spy.path.open("ab") as growing:
+                    growing.write(b"7" * spy.grow)
+                return stream.read(size)
+
+        return Spied()
+
+
+def test_a_worker_output_already_over_the_cap_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "output.json"
+    output.write_bytes(b"7" * (RESULT_MAX_BYTES + 1))
+    spy = ReadSpy(output)
+    monkeypatch.setattr(service_module, "open", spy, raising=False)
+    with pytest.raises(service_module._OutputOverCap):
+        service_module._worker_output(output)
+    assert spy.reads == []
+
+
+def test_a_worker_output_that_grows_past_the_cap_after_its_fstat_is_read_to_one_byte_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "output.json"
+    output.write_bytes(b"7" * RESULT_MAX_BYTES)
+    spy = ReadSpy(output, grow=RESULT_MAX_BYTES)
+    monkeypatch.setattr(service_module, "open", spy, raising=False)
+    with pytest.raises(service_module._OutputOverCap):
+        service_module._worker_output(output)
+    assert spy.reads == [RESULT_MAX_BYTES + 1]
 
 
 def test_a_pruned_rows_link_is_skipped_and_a_failed_delete_never_fails_the_prune(
