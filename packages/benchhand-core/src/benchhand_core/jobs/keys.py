@@ -77,7 +77,7 @@ class KeyConflict(JobError):
             f"the idempotency key {key} belongs to job {holder.job_id}, a {holder.tool} call with other inputs; "
             "a start with other inputs needs a key of its own"
         )
-        self.next_actions = (
+        self.next_actions: tuple[EnvelopeNextAction, ...] = (
             EnvelopeNextAction(
                 tool=JOBS_STATUS_TOOL,
                 arguments={"job_id": holder.job_id},
@@ -136,4 +136,6 @@ class JournalUnavailableRefusal(JobError):
             "it can run the work twice",
             needs_user=True,
         )
-        self.next_actions = (keyed, keyless) if held_job_id is None else (keyed, status, keyless)
+        self.next_actions: tuple[EnvelopeNextAction, ...] = (
+            (keyed, keyless) if held_job_id is None else (keyed, status, keyless)
+        )
