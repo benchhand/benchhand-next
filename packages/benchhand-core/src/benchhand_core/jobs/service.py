@@ -61,6 +61,8 @@ from benchhand_core.jobs.errors import (
     JobNotSucceeded,
     JobResultTooLarge,
     JobUnverifiable,
+    LaunchFailed,
+    OwnedElsewhere,
     RecordError,
     UnknownJob,
 )
@@ -413,6 +415,11 @@ class JobService:
         with self._lock:
             return self._journal.take_findings()
 
+    @property
+    def journal_off_reason(self) -> JournalOffReason | None:
+        """Why the journal is off for the session now, None while it is available (FR-007)."""
+        return self._journal.off_reason
+
     def _judge_unfinished(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Judge every unfinished row at the start (FR-011, research R6). Returns the ids written `interrupted` and
         those of unverifiable rows. A journal that is off or busy judges nothing here, and a row whose write fails
@@ -498,6 +505,20 @@ class JobService:
         same call, the same tool and arguments, answers that job's handle once it is spawned, whichever call spawned
         it, raises StartUndetermined again while the row still can't be read, and starts fresh once the start was
         dropped."""
+        try:
+            return self.start_or_replay(start)[0]
+        except LaunchFailed as failed:
+            launch_failed = failed
+        # Raised outside the handler, so the launch error keeps its own cause and context, as before LaunchFailed.
+        if launch_failed.launch_error is None:
+            return launch_failed.handle
+        raise launch_failed.launch_error
+
+    def start_or_replay(self, start: JobStart) -> tuple[JobHandle, bool]:
+        """`start`'s handle, and whether it is of a job an earlier call started: the replay of a keyed start, or the
+        job of an earlier unconfirmed start of the same call (data-model.md, StartOutcome). A launch that fails
+        raises LaunchFailed (`jobs.launch_failed`) with what the launch raised, and so does a retry whose earlier
+        unconfirmed start's job failed to launch (FR-050). Raises what `start` raises otherwise."""
         spec = start.spec
         if isinstance(spec, JobSpec) and not spec.argv:
             raise ValueError("a job needs a command")
@@ -516,14 +537,17 @@ class JobService:
             retry_of = self._unconfirmed_start_of(start)
             self._catch_up()
             if retry_of is not None and (retried := self._retried(retry_of, start)) is not None:
-                return retried
+                if retried.status is JobStatus.failed and retried.error == LAUNCH_FAILED:
+                    raise LaunchFailed(retried, None)
+                return retried, True
             job = self._queue(start)
             replayed = self._commit_queued(job, start, cwd)
             if replayed is not None:
-                return replayed
+                return replayed, True
             self._jobs[job.entry.job_id] = job
-            self._spawn(job, _launcher_of(spec), cwd)
-            return _handle_of(job)
+            launcher = _launcher_of(spec)
+            self._spawn(job, launcher, cwd)
+            return _handle_of(job), False
 
     def _unconfirmed_start_of(self, start: JobStart) -> str | None:
         """The job id of this session's unconfirmed or late-confirmed start of the same call, matched on the
@@ -683,8 +707,10 @@ class JobService:
         return _handle_of(job) if job is not None else _handle(holder)
 
     def _spawn(self, job: _Job, launcher: WorkLauncher, cwd: Path) -> None:
-        """Launch the job's work. The service owns the work once the launcher returns it, so an error after that,
-        closing the log or reading the identity, stops the work before the job is failed as a launch failure. A
+        """Launch the job's work and journal it running. The service owns the work once the launcher returns it, so an
+        error after that, closing the log, reading the identity or writing the running row, stops the work before the
+        job is failed as a launch failure: LaunchFailed, once the failed row is written. A launcher's ValueError is
+        raised as it is, after the same cleanup. A
         file already at the output path is deleted first, so a reused path can't hand an earlier job's output to
         this job's finaliser."""
         entry = job.entry
@@ -704,16 +730,22 @@ class JobService:
                     )
                 )
             identity = job.work.identity
-        except BaseException:
+            # The running row is part of the launch: work whose row can't say it runs is stopped, never left
+            # running behind an error that reads as nothing started.
+            self._record(job, _revised(entry, status=JobStatus.running, process=identity, started_at=_now()))
+        except BaseException as error:
             if job.work is not None:
                 with suppress(Exception):  # the launch error is the one raised
                     job.work.terminate(self.grace_seconds)
                 job.work = None
+            # A refused write of the failed row raises here, as itself: then nothing runs, and nothing claims the
+            # row says failed.
             self._record(
                 job, _revised(entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now())
             )
-            raise
-        self._record(job, _revised(entry, status=JobStatus.running, process=identity, started_at=_now()))
+            if isinstance(error, ValueError) or not isinstance(error, Exception):
+                raise  # a launcher's refusal of its input is a caller's bug (FR-051), and an interrupt stays one
+            raise LaunchFailed(_handle_of(job), error) from error
 
     # -- the journal ---------------------------------------------------------------------------
 
@@ -955,7 +987,8 @@ class JobService:
 
     def cancel(self, job_id: str) -> JobHandle:
         """Stop a job: SIGTERM to its process group, the grace period, then SIGKILL. A job that
-        already ended keeps its status. Raises JobError for a job another process owns. A stale job of another
+        already ended keeps its status. Raises OwnedElsewhere (`jobs.owned_elsewhere`) for a job another live
+        server owns. A stale job of another
         service is cancelled by its row alone, so a journal that went off before that write took it raises
         JournalUnavailable, and a write the journal only queued raises JournalBusy; the job stays as its row holds
         it, and the queued write is written at a later call (FR-008)."""
@@ -979,7 +1012,7 @@ class JobService:
             if self._journal.has_queued(entry.job_id):
                 raise JournalBusy()  # the outcome is a queued write, not yet the row's
             return _handle(entry)
-        raise JobError(f"job {entry.job_id} is owned by process {entry.owner.pid}, which still runs")
+        raise OwnedElsewhere(entry.job_id, entry.owner.pid)
 
     def close(self) -> None:
         """Stop every running job of this service. Each is stopped whatever its row holds, and one that fails does
