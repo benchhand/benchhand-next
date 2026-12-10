@@ -164,6 +164,21 @@ def test_an_assessment_of_other_inputs_is_stale_with_no_change_since(assessed: P
     assert finding.code == "selection.assessment_stale"
 
 
+def to_buy(data: dict[str, Any]) -> None:
+    """The part becomes bought to its drawing; its intent and route stay as they are."""
+    data.update(make_buy="buy", procurement={"mode": "catalog"})
+
+
+def test_a_sourcing_change_on_the_same_route_reopens_the_assessment(assessed: Path) -> None:
+    """FR-067: a made part that becomes a buy changes what the recommendation proposes (the prototype's
+    `make_buy becomes buy`), though its route is unchanged."""
+    before = current_digest(assessed)
+    part(assessed, to_buy)
+    record = load_record(assessed)
+    assert input_digest(record) != before
+    assert is_current(record) is False
+
+
 def test_a_transparency_change_reopens_the_assessment(assessed: Path) -> None:
     """FR-012: a see-through window and a translucent diffuser are eligible on different routes, so changing
     only a part's transparency makes the recorded assessment stale."""
@@ -247,6 +262,7 @@ SCOPE_EDITS: dict[str, Edit] = {
     ),
     "parts.*.material": lambda root: part(root, lambda d: d.update(material="changed")),
     "parts.*.intent": lambda root: part(root, lambda d: d["intent"].update(material_profile="changed")),
+    "parts.*.make_buy": lambda root: part(root, to_buy),
     "parts.*.transparency": lambda root: part(root, lambda d: d.update(transparency="translucent")),
     "assembly.occurrences.*.id": lambda root: document(
         root, "assembly.yaml", lambda d: d["occurrences"][0].update(id="ring-changed")
