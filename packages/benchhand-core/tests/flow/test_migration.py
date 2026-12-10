@@ -35,11 +35,13 @@ from benchhand_contracts.models.record.decision_schema import (
 )
 from benchhand_contracts.models.record.product_schema import BasisItem, Commitment
 from benchhand_core.flow import boundary as boundary_module
+from benchhand_core.flow import decisions
 from benchhand_core.flow import migration as migration_module
 from benchhand_core.flow.basis import approach_items, brief_items
 from benchhand_core.flow.boundary import CONFLICT, WriteBoundary
-from benchhand_core.flow.decisions import RecordStoreDecisionWriter
+from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
 from benchhand_core.flow.definition import Flow
+from benchhand_core.flow.findings import MIGRATED_GATE
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import (
     HYBRID,
@@ -690,6 +692,68 @@ def test_a_prototype_gate_decision_gives_its_approach_unconfirmed_and_nothing_mo
     assert read_decision(root, "DR-024-layout-freeze-on-v4.md").front == front  # the trace is only read
 
 
+def test_a_retitle_of_a_migrated_decision_keeps_its_trace_and_the_reader_still_finds_it(
+    prototype_migrated: Path, hybrid: Flow
+) -> None:
+    """FR-053: an update that keeps the trace succeeds. The retitled file holds the trace byte for byte, and the
+    preview's reader, which finds a migrated approval by its trace alone, gives the same commitment."""
+    root = prototype_migrated
+    trace = "migrated_gate:\n  from: layout\n  to: parts\n"
+    assert trace in (root / documents.DECISIONS_DIR / "DR-024-layout-freeze-on-v4.md").read_text(
+        encoding="utf-8"
+    )
+
+    outcome = update_decision(boundary(root), DecisionUpdate("DR-024", title="Layout freeze on v4, renamed"))
+
+    assert outcome.findings == () and outcome.decision is not None
+    assert not (root / documents.DECISIONS_DIR / "DR-024-layout-freeze-on-v4.md").exists()
+    moved = root / documents.DECISIONS_DIR / outcome.decision.file_name
+    assert trace in moved.read_text(encoding="utf-8")
+    shown = preview(root, hybrid, facts_of(root, gate_versions={"DR-024": "v4"}))
+    assert isinstance(shown.commitments, tuple)
+    assert [(c.kind, c.version, c.decision) for c in shown.commitments] == [
+        (CommitmentKind.approach, "v4", "DR-024")
+    ]
+
+
+def _without_trace(decision: Decision) -> Decision:
+    fields = decision.front.model_dump(exclude={"migrated_gate"}, exclude_unset=True)
+    return dataclasses.replace(decision, front=type(decision.front).model_construct(**fields))
+
+
+def _with_trace(decision: Decision, trace: MigratedGate) -> Decision:
+    return dataclasses.replace(decision, front=decision.front.model_copy(update={"migrated_gate": trace}))
+
+
+@pytest.mark.parametrize(
+    ("decision_id", "change"),
+    [
+        ("DR-003", lambda d: _with_trace(d, MigratedGate(from_=Stage.layout, to=Stage.parts))),
+        ("DR-024", lambda d: _with_trace(d, MigratedGate(from_=Stage.specify, to=Stage.concept))),
+        ("DR-024", _without_trace),
+    ],
+    ids=["added", "changed", "removed"],
+)
+def test_an_update_that_adds_changes_or_removes_the_trace_is_refused_and_writes_nothing(
+    decision_id: str, change: Any, prototype_migrated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A DecisionUpdate has no trace field, so `_updated` always carries the file's trace over; the refusal is
+    driven by an `_updated` that doesn't, as a bug in it would."""
+    real = decisions._updated
+    monkeypatch.setattr(decisions, "_updated", lambda *args: change(real(*args)))
+    before = record_files(prototype_migrated)
+
+    outcome = update_decision(
+        boundary(prototype_migrated), DecisionUpdate(decision_id, title="A title that changes the slug")
+    )
+
+    assert outcome.decision is None
+    [finding] = outcome.findings
+    assert (finding.code, finding.pointer) == (MIGRATED_GATE, "/migrated_gate")
+    assert finding.path is not None and finding.path.startswith(f"{documents.DECISIONS_DIR}/{decision_id}-")
+    assert record_files(prototype_migrated) == before
+
+
 def test_a_traced_approval_whose_version_the_facts_cant_supply_migrates_nothing(
     prototype_migrated: Path, hybrid: Flow
 ) -> None:
@@ -715,7 +779,9 @@ def test_an_accepted_trace_that_names_no_commitment_stays_as_it_is(
         migrated_gate=MigratedGate(from_=edge[0], to=edge[1]),
     )  # fmt: skip
     # the trace is what record migrate wrote, so the file is written as it does: the store refuses a save that adds one
-    path, text = render_new_decision(Decision(slug="a-prototype-gate", front=front, body="A prototype gate.\n"))
+    path, text = render_new_decision(
+        Decision(slug="a-prototype-gate", front=front, body="A prototype gate.\n")
+    )
     (lamp_arm / path).write_text(text, encoding="utf-8")
     shown = preview(lamp_arm, hybrid, facts_of(lamp_arm, gate_versions={"DR-011": "v1"}))
     assert shown.status is PreviewStatus.ready  # the preview stays available
