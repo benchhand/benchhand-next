@@ -207,6 +207,22 @@ def test_an_approved_decision_is_approved(lamp_arm: Path, flow: LoadedFlow) -> N
     assert (gate.state, gate.approved, gate.facts().approved) == ("approved", True, True)
 
 
+@pytest.mark.parametrize(("approved_first", "state"), [(False, "open"), (True, "approved")])
+def test_a_provisional_decision_on_a_single_human_gate_is_ignored(
+    lamp_arm: Path, shipped_flow: LoadedFlow, approved_first: bool, state: str
+) -> None:
+    sha = build(lamp_arm)
+    if approved_first:
+        _decide(lamp_arm, 11, "intent", "approved", version=None)
+    _decide(lamp_arm, 12, "intent", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+
+    # intent has no full step: its provisional decision on v1, with a passing full packet there, promotes nothing.
+    gate = _gates(lamp_arm, shipped_flow, None, "v1")["intent"]
+
+    assert gate.state == state
+
+
 def test_a_void_decision_is_void(lamp_arm: Path, flow: LoadedFlow) -> None:
     _decide(lamp_arm, 11, "layout_freeze", "approved")
     _decide(lamp_arm, 12, "layout_freeze", "void", supersedes=["DR-011"])

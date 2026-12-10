@@ -9,7 +9,8 @@ The record's gate decisions are replayed in id order. An effective decision (FR-
 `provisional` or `void`, and a VOID on gate G then reopens, as the gates stand at that moment, every other gate in
 G's stage and in each later stage for which the flow's `void_scope` holds. A superseded VOID still reopens at its
 place in the replay: superseding it replaces only G's own state. A reopened gate reads `open` until a later
-decision of its own: re-approving G restores no other gate. A failing full check or a MAJOR light-review
+decision of its own: re-approving G restores no other gate. A provisional decision on a single-human gate, which has
+no full step, is ignored: the gate reads what its other decisions give. A failing full check or a MAJOR light-review
 finding on the version of a provisional or approved staged gate is a pending VOID, which readers see as `void` from
 the moment the result exists (FR-017), and which reopens the same way. `decided_gates` stops there: a provisional
 gate reads `provisional` until `activation.gate_context` finds a passing full check on the same version and its full
@@ -158,6 +159,11 @@ def _reopen(
     }
 
 
+def _no_full_step(gate: DerivedGate, decision: GateDecision) -> bool:
+    """Whether `decision` is a provisional decision on a single-human gate, which has no full step to promote it."""
+    return decision.status is Status.provisional and gate.kind is not Kind.provisional_full_human
+
+
 def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, DerivedGate]:
     """Every gate of `flow`, by id in flow order, after replaying `record`'s gate decisions in id order: each
     effective one sets its gate's state, and every VOID, superseded or not, reopens at its place."""
@@ -167,7 +173,7 @@ def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, Derived
     }
     for decision, superseded in _gate_decisions(record):
         gate = gates.get(decision.gate)
-        if gate is None:
+        if gate is None or _no_full_step(gate, decision):
             continue
         decided = _from_decision(gate, decision)
         if not superseded:
