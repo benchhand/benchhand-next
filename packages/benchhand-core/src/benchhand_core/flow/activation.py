@@ -46,7 +46,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     UnconfirmedDecisions,
     VersionFacts,
 )
-from benchhand_contracts.models.flow.flow_schema import GateDecisionRequest, GateDecisionStatus
+from benchhand_contracts.models.flow.flow_schema import TransitionRequest
 from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.decision_schema import Status
 from pydantic import ValidationError
@@ -107,13 +107,15 @@ def bindings(activation: ContractModel) -> dict[str, object]:
     return activation.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-def answer_facts(request: GateDecisionRequest) -> AnswerFacts:
-    """The approval in a human step's request. Only an approval with the user's quoted words approves: an empty
-    answer (no quote), a blank one or a VOID reads `approved: false` (FR-012). The request contract already
-    refuses a blank quote; the strip keeps that true here too."""
-    quote = (request.quote or "").strip()
-    approved = request.status is GateDecisionStatus.approved and quote != ""
-    cites = [request.provisional] if request.provisional is not None else []
+def answer_facts(request: TransitionRequest, provisional: ProvisionalFacts | None) -> AnswerFacts:
+    """The approval in a human step's request. Only an approval with the user's quoted words approves: no
+    approval, a blank quote or a VOID reads `approved: false` (FR-012). The request contract already refuses a
+    blank quote; the strip keeps that true here too. The request names no provisional decision: it cites the one
+    the activation resolves by gate and version (spec 012, FR-010), and none when none resolves, so a human
+    requirement that needs it fails closed."""
+    quote = request.approval.quote.strip() if request.approval is not None else ""
+    approved = request.decision != "void" and quote != ""
+    cites = [provisional.id] if provisional is not None else []
     return AnswerFacts(present=True, approved=approved, cites=cites)
 
 
@@ -282,13 +284,14 @@ def gate_activation(
     context: GateContext,
     gate_id: str,
     sealed: SealedVersion | None = None,
-    request: GateDecisionRequest | None = None,
+    request: TransitionRequest | None = None,
 ) -> GateActivation:
     """What a requirement of `gate_id` sees, on `sealed` when the step is on a version. `request` is the human
     step's approval; the other steps have none."""
     derived = next(gate for gate in context.gates if gate.id == gate_id)
     label = sealed.version.label if sealed is not None else None
     light = context.facts.light_reviews(label) if label is not None else None
+    provisional = _provisional(context.flow, context.record, gate_id, label)
     return GateActivation(
         gate=GateFacts(id=derived.id, kind=derived.kind, stage=derived.stage),
         version=sealed.version if sealed is not None else None,
@@ -296,8 +299,8 @@ def gate_activation(
         light_review=light if light is not None else LightReviewFacts(),
         prev_human_gate=previous_human_gate(context.gates, gate_id),
         policy=context.policy.facts(gate_id),
-        answer=answer_facts(request) if request is not None else None,
-        provisional=_provisional(context.flow, context.record, gate_id, label),
+        answer=answer_facts(request, provisional) if request is not None else None,
+        provisional=provisional,
         decisions=_decision_facts(context.record),
         gates=gate_states(context.gates),
         record=record_facts(context.record, context.facts),

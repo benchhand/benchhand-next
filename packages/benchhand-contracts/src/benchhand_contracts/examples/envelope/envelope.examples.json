@@ -16,9 +16,9 @@
           "findings": [],
           "next_actions": [
             {
-              "tool": "flow.record_provisional",
+              "tool": "flow.transition",
               "arguments": {
-                "gate": "layout_freeze",
+                "to": "parts",
                 "version": "v3"
               },
               "reason": "v3 passed every fast check",
@@ -126,9 +126,9 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.record_provisional",
+                "tool": "flow.transition",
                 "arguments": {
-                  "gate": "layout_freeze",
+                  "to": "parts",
                   "version": "v3"
                 },
                 "reason": "v3 passed every fast check",
@@ -162,9 +162,9 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.record_provisional",
+                "tool": "flow.transition",
                 "arguments": {
-                  "gate": "layout_freeze",
+                  "to": "parts",
                   "version": "v3"
                 },
                 "reason": "v3 passed every fast check",
@@ -199,9 +199,9 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.record_provisional",
+                "tool": "flow.transition",
                 "arguments": {
-                  "gate": "layout_freeze",
+                  "to": "parts",
                   "version": "v3"
                 },
                 "reason": "v3 passed every fast check",

@@ -18,7 +18,7 @@ namespace Envelope.Envelope;
 /** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again */
 @summary("benchhand MCP tool result envelope, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.4.1")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -120,8 +120,8 @@ model EnvelopeNextAction {
     findings: #[],
     next_actions: #[
       #{
-        tool: "flow.record_provisional",
-        arguments: #{ gate: "layout_freeze", version: "v3" },
+        tool: "flow.transition",
+        arguments: #{ to: "parts", version: "v3" },
         reason: "v3 passed every fast check",
         needs_user: false,
       }
