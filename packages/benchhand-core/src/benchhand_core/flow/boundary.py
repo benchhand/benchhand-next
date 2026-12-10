@@ -71,6 +71,7 @@ from benchhand_core.record.store import (
     RecordTransaction,
     record_lock,
     settle_journal,
+    unreadable,
 )
 from benchhand_core.storage.lock import BUSY, ProjectLock
 
@@ -304,6 +305,8 @@ class WriteSession:
             mode = (root_path(self._boundary.root) / INDEX_PATH).lstat().st_mode
         except (FileNotFoundError, NotADirectoryError):
             return
+        except OSError as failure:
+            raise unreadable(INDEX_PATH, failure) from None
         if stat.S_ISLNK(mode):
             raise _IndexLinkedError
         if not stat.S_ISREG(mode):

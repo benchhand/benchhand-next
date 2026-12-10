@@ -9,7 +9,7 @@ the decision files the project holds and the decision the write brings; a decisi
 counts as its staged text. It is derived: a hand edit is overwritten by the next write, and the record never
 reads it as a decision, since only `DR-###-<slug>.md` files are decisions. The text is a function of the
 decisions alone, so the same decisions always give the same bytes. A title is plain text in its cell: the
-characters that Markdown would read as markup or a link are escaped.
+characters that Markdown would read as markup, a link, a character reference or strikethrough are escaped.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ _HEADER = (
     "| ID | Title | Status | Date |\n"
     "|---|---|---|---|\n"
 )
-_ESCAPED = {ord(mark): f"\\{mark}" for mark in "\\|`[]<>*_"}
+_ESCAPED = {ord(mark): f"\\{mark}" for mark in "\\|`[]<>*_&~"}
 
 
 class _Row(NamedTuple):
@@ -79,9 +79,9 @@ class DecisionIndex:
         changed = [
             path
             for path, digest in self.digests.items()
-            if (None if (data := read_confined(at, path)) is None else sha256_hex(data)) != digest
+            if (None if (data := _read(at, path)) is None else sha256_hex(data)) != digest
         ]
-        changed.extend(set(self.names).symmetric_difference(decision_files(at)))
+        changed.extend(set(self.names).symmetric_difference(_listing(at)))
         return changed
 
 

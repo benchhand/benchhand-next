@@ -349,10 +349,10 @@ def test_a_title_that_links_to_a_renamed_file_leaves_no_stale_link_in_the_index(
 
 
 def test_a_title_is_plain_text_in_its_cell(lamp_arm: Path) -> None:
-    commit_copy(lamp_arm, "`code` *a* _b_ <x> [l](u) \\ |")
+    commit_copy(lamp_arm, "`code` *a* _b_ <x> [l](u) \\ | R&amp;D ~~Draft~~")
 
-    assert (
-        index_rows(lamp_arm)[-1].split(" | ")[1] == "\\`code\\` \\*a\\* \\_b\\_ \\<x\\> \\[l\\](u) \\\\ \\|"
+    assert index_rows(lamp_arm)[-1].split(" | ")[1] == (
+        "\\`code\\` \\*a\\* \\_b\\_ \\<x\\> \\[l\\](u) \\\\ \\| R\\&amp;D \\~\\~Draft\\~\\~"
     )
 
 
@@ -417,23 +417,24 @@ def test_an_unreadable_decision_file_refuses_the_write_as_unreadable_instead_of_
     assert tree(lamp_arm) == before
 
 
-@pytest.mark.parametrize("taken", ["folder", "file past the byte cap"])
+@pytest.mark.parametrize("taken", ["folder", "file past the byte cap", "readable file with the same id"])
 def test_a_rename_to_a_taken_name_is_a_conflict_whatever_stands_there(lamp_arm: Path, taken: str) -> None:
-    """The name is judged by the transaction's no-replace check, before the index reads anything there."""
+    """`update_decision` judges the name by what stands there, before it reads anything at it."""
     target = lamp_arm / DECISIONS / NEW_PINS
     if taken == "folder":
         target.mkdir()
-    else:
+    elif taken == "file past the byte cap":
         target.write_bytes(b"x" * (store.MAX_DOCUMENT_BYTES.value + 1))
+    else:
+        target.write_bytes((lamp_arm / DECISIONS / PINS).read_bytes())
     before = tree(lamp_arm)
-    old_path = f"{DECISIONS}/{PINS}"
-    current = store.read_decision(lamp_arm, PINS)
-    renamed = Decision("pivot-pins", current.front, current.body)
 
-    with boundary(lamp_arm).write([old_path]) as session:
-        outcome = session.commit_update(old_path, renamed, {})
+    outcome = update_decision(boundary(lamp_arm), DecisionUpdate("DR-003", slug="pivot-pins"))
 
-    assert not outcome.written and [finding.code for finding in outcome.findings] == [CONFLICT]
+    assert outcome.decision is None
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        (CONFLICT, f"{DECISIONS}/{NEW_PINS}")
+    ]
     assert tree(lamp_arm) == before
 
 
@@ -450,4 +451,96 @@ def test_two_decision_files_with_one_id_refuse_the_write_naming_both_and_change_
     (finding,) = outcome.findings
     assert finding.code == "decision.duplicate"
     assert PINS in finding.message and finding.path == f"{DECISIONS}/{twin.name}"
+    assert tree(lamp_arm) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches any folder")
+def test_a_decisions_folder_that_cannot_be_searched_refuses_a_create_instead_of_raising(
+    lamp_arm: Path,
+) -> None:
+    decision = first_decision(lamp_arm)
+    folder = lamp_arm / DECISIONS
+    folder.chmod(0)
+    try:
+        with boundary(lamp_arm).write([PRODUCT]) as session:
+            outcome = session.commit(decision, {PRODUCT: "# effect\n"})
+    finally:
+        folder.chmod(0o755)
+
+    assert not outcome.written
+    assert [finding.code for finding in outcome.findings] == ["record.unreadable"]
+    assert all((finding.path or "").startswith(DECISIONS) for finding in outcome.findings)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches any folder")
+def test_a_decisions_folder_that_cannot_be_searched_refuses_an_update_instead_of_raising(
+    lamp_arm: Path,
+) -> None:
+    folder = lamp_arm / DECISIONS
+    folder.chmod(0)
+    try:
+        outcome = update_decision(boundary(lamp_arm), DecisionUpdate("DR-003", status="accepted"))
+    finally:
+        folder.chmod(0o755)
+
+    assert outcome.decision is None
+    assert [finding.code for finding in outcome.findings] == ["record.unreadable"]
+    assert all((finding.path or "").startswith(DECISIONS) for finding in outcome.findings)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_decision_that_becomes_unreadable_after_the_index_read_refuses_the_write_instead_of_raising(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locked = lamp_arm / DECISIONS / "DR-002-rebaseline-part-mass-targets-from-f3-references.md"
+    before = tree(lamp_arm)
+    real = store.RecordTransaction.write
+
+    def writing(self: store.RecordTransaction, path: str, text: str, *rest: Any) -> Any:
+        if path == INDEX_PATH:  # the index is made: the file stops being readable now
+            locked.chmod(0)
+        return real(self, path, text, *rest)
+
+    monkeypatch.setattr(store.RecordTransaction, "write", writing)
+    try:
+        outcome = create_outcome(lamp_arm)
+    finally:
+        locked.chmod(0o644)
+
+    assert not outcome.written
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("record.unreadable", f"{DECISIONS}/{locked.name}")
+    ]
+    assert tree(lamp_arm) == before
+
+
+def test_an_update_with_two_decision_files_of_one_id_names_both(lamp_arm: Path) -> None:
+    """The refusal of the index keeps the location of the files it came from, for an update as for a create."""
+    twin = lamp_arm / DECISIONS / "DR-003-twin.md"
+    twin.write_bytes((lamp_arm / DECISIONS / PINS).read_bytes())
+    before = tree(lamp_arm)
+
+    outcome = update_decision(boundary(lamp_arm), DecisionUpdate("DR-002", status="accepted"))
+
+    assert outcome.decision is None
+    (finding,) = outcome.findings
+    assert finding.code == "decision.duplicate"
+    assert finding.path == f"{DECISIONS}/{twin.name}" and PINS in finding.message
+    assert tree(lamp_arm) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_an_update_with_an_unreadable_unrelated_decision_names_that_file(lamp_arm: Path) -> None:
+    locked = lamp_arm / DECISIONS / PINS
+    before = tree(lamp_arm)
+    locked.chmod(0)
+    try:
+        outcome = update_decision(boundary(lamp_arm), DecisionUpdate("DR-002", status="accepted"))
+    finally:
+        locked.chmod(0o644)
+
+    assert outcome.decision is None
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("record.unreadable", f"{DECISIONS}/{PINS}")
+    ]
     assert tree(lamp_arm) == before
