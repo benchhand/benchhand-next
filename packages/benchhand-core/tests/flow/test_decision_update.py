@@ -102,8 +102,9 @@ def test_a_retitle_to_the_same_slug_rewrites_the_title_and_renames_nothing(lamp_
     assert outcome.findings == () and outcome.rewritten == ()
     after = tree(lamp_arm)
     assert set(after) == set(before)
-    assert {path for path in after if after[path] != before[path]} == {f"{DECISIONS}/{PINS}"}
+    assert {path for path in after if after[path] != before[path]} == {f"{DECISIONS}/{PINS}", INDEX}
     assert store.read_decision(lamp_arm, PINS).front.title == "Press-fit pivot pins!"
+    assert f"| [DR-003]({PINS}) | Press-fit pivot pins! | " in after[INDEX].decode()
 
 
 def test_a_status_change_to_superseded_writes_superseded_by_and_keeps_the_file(lamp_arm: Path) -> None:
@@ -119,7 +120,7 @@ def test_a_status_change_to_superseded_writes_superseded_by_and_keeps_the_file(l
     front = as_json(store.read_decision(lamp_arm, name).front)
     assert (front["status"], front["superseded_by"]) == ("superseded", ["DR-004"])
     after = tree(lamp_arm)
-    assert {path for path in after if after[path] != before.get(path)} == {f"{DECISIONS}/{name}"}
+    assert {path for path in after if after[path] != before.get(path)} == {f"{DECISIONS}/{name}", INDEX}
     assert store.read_decision(lamp_arm, name).body == body
     store.load_record(lamp_arm)
 

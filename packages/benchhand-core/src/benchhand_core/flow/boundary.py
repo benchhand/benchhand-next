@@ -19,10 +19,15 @@ project lock `.benchhand/lock` (spec 003, FR-069) once and holds it until the se
    renders the decision.
 5. **Re-check.** It then reads each file again, just before the transaction journals its targets; one whose
    sha256 changed, an editor's save, refuses the call with `flow.write.conflict` and nothing is written.
-6. **Write.** It writes the decision and every effect in one `RecordTransaction`, so after a crash its recovery
-   leaves both or neither, and never overwrites a file edited since (the journal's after-state check). The
+6. **Write.** It writes the decision, every effect and the regenerated decision index
+   (`design/decisions/index.md`, `flow.decision_index`) in one `RecordTransaction`, so after a crash its recovery
+   leaves all of them or none, and never overwrites a file edited since (the journal's after-state check). The
    decision file is created by a link that never replaces a file, so one at its new name gives
    `flow.write.conflict` too.
+
+An update of an existing decision, `WriteSession.commit_update`, runs the same steps: it keeps the decision's id,
+renames its file when the slug changes, rewrites the links to the old name in the record documents the call read,
+and regenerates the index, all in that one transaction.
 
 What step 1 did is reported apart from the call's own outcome, as `records`: an info for each journal restored.
 """
@@ -39,6 +44,7 @@ from typing import TYPE_CHECKING
 from benchhand_contracts import Finding
 from benchhand_contracts.models.record.decision_schema import DesignDecision
 
+from benchhand_core.flow.decision_index import INDEX_PATH, index_text
 from benchhand_core.flow.files import (
     FlowFileError,
     ProjectAnchor,
@@ -202,7 +208,8 @@ class WriteSession:
 
     def commit(self, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
         """Write `decision`, with the next decision id, and each effect's new text, by `effects`' project path, in
-        one record transaction. Each effect is a flow effect document the call read. A file the call read that
+        one record transaction, with the decision index regenerated in it. Each effect is a flow effect document
+        the call read. A file the call read that
         changed by the time the decision is rendered, or a file at the decision's new name, gives
         `flow.write.conflict`, and a design decision with a migrated_gate trace, which only
         record migrate writes, `flow.write.migrated_gate`; then nothing is written."""
@@ -216,7 +223,8 @@ class WriteSession:
 
     def commit_update(self, old_path: str, decision: Decision, rewrites: Mapping[str, str]) -> WriteOutcome:
         """Replace the decision file the call read at `old_path` with `decision` under its own id, and write
-        each text of `rewrites`, by project path, in one record transaction. `decision` renders at its own
+        each text of `rewrites`, by project path, in one record transaction, with the decision index regenerated
+        in it, after the rewrites, so that it overrides one. `decision` renders at its own
         name: a new slug creates that file and removes the old one, in the same transaction, and never
         replaces a file at the new name. Every path of `rewrites` is another file the call read. A file the
         call read that changed by the time the decision is rendered gives `flow.write.conflict`, as `commit`
@@ -280,6 +288,9 @@ class WriteSession:
                 transaction.remove(old_path)
             for target, new_text in rewrites.items():
                 transaction.write(target, new_text)
+            transaction.write(
+                INDEX_PATH, index_text(root, decision, (old_path, path))
+            )  # last: it overrides a rewrite
             self._refuse_link(old_path)  # last, as `_write` does, for the same reason
             self._refuse_changed()
         return decision.id
@@ -294,6 +305,7 @@ class WriteSession:
             transaction.create(path, text)
             for target, new_text in effects.items():
                 transaction.write(target, new_text)
+            transaction.write(INDEX_PATH, index_text(root, _with_id(decision, key), (path,)))
             # The re-check runs last, after the allocation and the rendering, just before the transaction's exit
             # takes its snapshot of each target's bytes into the journal: a save before this read is refused, and
             # one after it is in that snapshot. The short window between the two is an accepted gap (security

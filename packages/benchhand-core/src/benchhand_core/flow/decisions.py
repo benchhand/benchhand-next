@@ -21,8 +21,8 @@ alone (research R7). The decision keeps its id, so a citation by id needs no rew
 decision back from disk. A refused update changes nothing; an update committed but not verified by the read-back
 says so (`flow.decision.read_back`).
 
-Not here, because the main line has not built it: the regeneration of `design/decisions/index.md` (spec 012,
-FR-008, task `bhn-pu2`). An index that exists is a document like any other, so its links are rewritten.
+The boundary regenerates `design/decisions/index.md` in the same transaction (`flow.decision_index`, spec 012,
+FR-008), so the index cites the new file name; the link rewrite of an index that exists is overridden by it.
 """
 
 from __future__ import annotations
