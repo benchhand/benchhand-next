@@ -111,7 +111,7 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
         interfaces=Presence(present=True),
         selection=SelectionFacts(decision=Presence(present=_selection_decided(record))),
         concept=ConceptFacts(handoff=facts.concept_handoff()),
-        # STUB(bhn-bmzl-retarget): no BOM-to-assembly reconciliation or manufacturing-output completeness on main
+        # STUB(bhn-bdbzh): no BOM-to-assembly reconciliation or manufacturing-output completeness on main
         # yet, so both read false and a requirement on them fails closed.
         bom=BomFacts(reconciled=False),
         made_parts=[
@@ -119,7 +119,7 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
             for pn in made
         ],
         frozen=Presence(present=record.product.flow.frozen is not None),
-        # STUB(bhn-bmzl-retarget): the approved profile's settings and spec 005's profile-check findings.
+        # STUB(bhn-bdbzh): the approved profile's settings and spec 005's profile-check findings.
         flow=RecordFlowFacts(profile=[]),
         profile=ProfileFacts(findings=[]),
     )
@@ -169,7 +169,7 @@ def sealed_version(label: str, manifest_sha256: str, packets: Sequence[Packet]) 
         manifest_sha256=manifest_sha256,
         fast_checks=fast,
         drawings=[],
-        # STUB(bhn-bmzl-retarget): expected.match_expected fills failed, expected_checks and results, and the
+        # STUB(bhn-bdbzh): expected.match_expected fills failed, expected_checks and results, and the
         # provisional step's prerequisites fill provisional_checks; an absent provisional_checks fails closed.
         failed=[],
         outputs=[],
@@ -193,7 +193,7 @@ def read_sealed_version(root: Path, record: Record, label: str) -> SealedVersion
 
 
 def _decision_facts(record: Record) -> DecisionRecords:
-    # STUB(bhn-bmzl-retarget): no decision field says it accepts a sweep's unproved intervals yet; false fails
+    # STUB(bhn-bdbzh): no decision field says it accepts a sweep's unproved intervals yet; false fails
     # closed.
     items = [
         DecisionFacts(id=d.id, version=getattr(d.front, "version", None), accepts_unproved_intervals=False)
@@ -247,7 +247,7 @@ def gate_activation(
         decisions=_decision_facts(context.record),
         gates=gate_states(context.gates),
         record=record_facts(context.record, context.facts),
-        # STUB(bhn-bmzl-retarget): the commitment states and the unconfirmed decisions (FR-069).
+        # STUB(bhn-bdbzh): the commitment states and the unconfirmed decisions (FR-069).
         unconfirmed_decisions=UnconfirmedDecisions(items=[]),
         commitments=CommitmentStates(items=[]),
     )
