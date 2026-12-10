@@ -344,6 +344,20 @@ def test_a_packet_bound_to_another_build_counts_as_nothing(
     assert any("bound to another build" in f["message"] for f in result["findings"])
 
 
+def test_a_packet_whose_manifest_has_a_null_version_binding_reads_and_counts_as_nothing(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """bhn-ypzt: the prototype's publisher writes version_manifest_sha256 null for a bundle bound to no version.
+    The manifest reads under record/bundle-manifest 1.3.0; the bundle is bound to no build, so it counts for none."""
+    root, _ = built
+    write_packet(root, "cad", packet(root, {READBACK: "pass"}), None)
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    messages = [f["message"] for f in result["findings"]]
+    assert any("bound to another build" in message for message in messages)
+    assert not any("breaks its contract" in message for message in messages)
+
+
 def test_an_outcome_whose_inputs_changed_since_the_build_is_stale(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
