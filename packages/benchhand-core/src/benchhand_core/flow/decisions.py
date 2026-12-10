@@ -30,7 +30,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Protocol
@@ -71,8 +71,9 @@ _SLUG_TOO_LONG = "the slug is past the length a file name takes here; name a sho
 _VANISHED = "the decision file was moved or removed after the call listed it"
 _READ_BACK = "the update was committed, but the decision file read back differs from what it wrote"
 _REFUSED_UPDATE = "the decision update was refused"
-# The message of each refusal code an update takes from the record store, fixed so that a finding never quotes the
-# rejected value (spec 005, FR-082); a code not here gets `_REFUSED_UPDATE`.
+# The message of each refusal code an update takes from the record store or its transaction, fixed so that a
+# finding never quotes the rejected value or a file name made from it (spec 005, FR-082); a code not here gets
+# `_REFUSED_UPDATE`.
 _FIXED_MESSAGES = {
     "record.schema": "a field of the decision doesn't match its contract",
     "record.unreadable": "the decision file can't be read",
@@ -81,7 +82,11 @@ _FIXED_MESSAGES = {
     "decision.file_name": "a decision file is named DR-###-<slug>.md, the slug lowercase words joined by -",
     "decision.id_mismatch": "the front matter id doesn't match the file name",
     "decision.reference": _SELF_OR_MISSING,
+    "record.transaction_too_large": "the update's journal would pass the record's fixed cap, so nothing was written",
+    "record.commit_unconfirmed": "the update is in place, but its commit isn't known to be on disk; check the record",
+    "record.path_refused": "a file of the update can't be written where it is: it is a link, or another file has its name",
 }
+_LIMIT_CODES = ("record.too_large",)  # the findings that keep their `subject`, the name of the work limit
 
 
 class DecisionWriter(Protocol):
@@ -142,9 +147,12 @@ def slug_of(title: str) -> str:
     return slug
 
 
+_QUOTE_MARKERS = re.compile(r"(?: {0,3}>[ \t]?)*")
 _FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r" {0,3}(`+|~+)[ \t]*\r?\n?")
-_CODE_SPAN = re.compile(r"(`+).+?\1")
+# A code span is a whole run of backticks, then text up to a run of the same length. The possessive run is never
+# given back, so a long run with no closer is scanned once, not once per shorter run.
+_CODE_SPAN = re.compile(r"(?<!`)(`++).+?(?<!`)\1(?!`)")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _INLINE_LINK = re.compile(r"(?P<lead>\]\(\s*<?)(?P<path>[^()\s<>#?]*)(?=[#?)>\s])")
 _LINK_DEFINITION = re.compile(r"^(?P<lead> {0,3}\[[^\]]+\]:\s*<?)(?P<path>[^\s<>#?]*)(?=[#?>\s]|$)")
@@ -156,14 +164,16 @@ def rewrite_links(text: str, citing_path: str, old_path: str, new_path: str) -> 
     definition `[x]: path/old.md`. Its folder form and its `#fragment` are kept. Only a relative link that resolves
     from the folder of `citing_path` to `old_path` changes; a link with a scheme or a host, an absolute link, and
     one to a file of another folder with the same name stay. Text in a code span or a fenced block is left alone.
-    A fenced block ends at a line of the opening fence's character, at least as long as the opening one."""
+    A fenced block ends at a line of the opening fence's character, at least as long as the opening one; the
+    fence lines of a block quote are read after their `>` markers."""
     rewrite = _link_rewriter(citing_path, old_path, PurePosixPath(new_path).name)
     fence: str | None = None
     lines = []
     for line in text.splitlines(keepends=True):
+        inner = _QUOTE_MARKERS.sub("", line, count=1)
         if fence is not None:
-            fence = None if _closes(fence, line) else fence
-        elif opening := _FENCE_OPEN.match(line):
+            fence = None if _closes(fence, inner) else fence
+        elif opening := _FENCE_OPEN.match(inner):
             fence = opening[1]
         else:
             line = _outside_code_spans(line, rewrite)
@@ -183,7 +193,8 @@ def _link_rewriter(citing_path: str, old_path: str, new_name: str) -> Callable[[
     def swap(found: re.Match[str]) -> str:
         target = found["path"]
         local = not (target.startswith("/") or _SCHEME.match(target))
-        if local and posixpath.normpath(posixpath.join(folder, target)) == old_path:
+        named = target.rpartition("/")[2] == old_name  # `old.md/` names a folder, not the file
+        if local and named and posixpath.normpath(posixpath.join(folder, target)) == old_path:
             return found["lead"] + target[: -len(old_name)] + new_name
         return found[0]
 
@@ -327,20 +338,24 @@ def _finding(refusal: RecordError | FlowFileError | RecordTooLargeError) -> tupl
     return (refusal.finding(),) if isinstance(refusal, FlowFileError) else tuple(refusal.findings())
 
 
-def _fixed_findings(refusal: RecordError, path: str) -> tuple[Finding, ...]:
-    """The findings of `refusal` of the update of the decision file `path`, each with the fixed message of its
-    code and on `path`, so that none quotes a value of the update or of the file, nor a file name made from one;
-    the code and the field location stay."""
+def _fixed_findings(findings: Iterable[Finding], path: str) -> tuple[Finding, ...]:
+    """`findings` of a refused update of the decision file `path`, each with the fixed message of its code and on
+    `path`, so that none quotes a value of the update or of the file, nor a file name made from one; the code and
+    the field location stay, and so does the name of a work limit. A `flow.write.conflict` finding is fixed text
+    that names the file that changed, so it stays as it is."""
     return tuple(
-        error(
+        found
+        if found.code == CONFLICT
+        else error(
             found.code,
             path,
             _FIXED_MESSAGES.get(found.code, _REFUSED_UPDATE),
             pointer=found.pointer,
             line=found.line,
             column=found.column,
+            subject=found.subject if found.code in _LIMIT_CODES else None,
         )
-        for found in refusal.findings()
+        for found in findings
     )
 
 
@@ -348,6 +363,20 @@ def _committed_unverified(updated: Decision, rewrites: Mapping[str, str]) -> Upd
     """The outcome of an update that was committed, when its read-back failed: the decision as written."""
     finding = error(READ_BACK, documents.decision_path(updated.file_name), _READ_BACK)
     return UpdateOutcome(updated, (finding,), tuple(rewrites))
+
+
+def _verified(
+    boundary: WriteBoundary, updated: Decision, old_path: str, rewrites: Mapping[str, str]
+) -> UpdateOutcome:
+    """The outcome of an update that was committed: the decision read back from disk, or as written, with
+    `flow.decision.read_back`, when the read-back fails or finds something else."""
+    try:
+        read = _read_back(boundary, updated, old_path)
+    except (RecordError, FlowFileError, OSError):
+        return _committed_unverified(updated, rewrites)
+    if read is None:
+        return _committed_unverified(updated, rewrites)
+    return UpdateOutcome(read, (), tuple(rewrites))
 
 
 def _update(boundary: WriteBoundary, session: WriteSession, update: DecisionUpdate) -> UpdateOutcome:
@@ -365,20 +394,15 @@ def _update(boundary: WriteBoundary, session: WriteSession, update: DecisionUpda
         current = decision_from_text(old_name, decoded_text(old_path, data))
         updated = _updated(current, update, _readable_replacements(files, held, update))
     except RecordError as refusal:
-        return UpdateOutcome(None, _fixed_findings(refusal, old_path))
-    moved = updated.file_name != old_name
+        return UpdateOutcome(None, _fixed_findings(refusal.findings(), old_path))
     new_path = documents.decision_path(updated.file_name)
-    rewrites = _rewrites(files, old_path, new_path) if moved else {}
+    rewrites = _rewrites(files, old_path, new_path) if new_path != old_path else {}
     outcome = session.commit_update(old_path, updated, rewrites)
+    if outcome.committed:  # written, its commit sync failed: the decision as written, and the finding
+        return UpdateOutcome(updated, _fixed_findings(outcome.findings, new_path), tuple(rewrites))
     if not outcome.written:
-        return UpdateOutcome(None, outcome.findings)
-    try:
-        read = _read_back(boundary, updated, old_path)
-    except (RecordError, FlowFileError):
-        return _committed_unverified(updated, rewrites)
-    if read is None:
-        return _committed_unverified(updated, rewrites)
-    return UpdateOutcome(read, (), tuple(rewrites))
+        return UpdateOutcome(None, _fixed_findings(outcome.findings, old_path))
+    return _verified(boundary, updated, old_path, rewrites)
 
 
 def _renames(paths: list[str], update: DecisionUpdate) -> bool:

@@ -45,6 +45,7 @@ from benchhand_core.flow.files import (
     Root,
     project_anchor,
     read_confined,
+    root_path,
     sha256_hex,
 )
 from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
@@ -54,6 +55,7 @@ from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import (
+    COMMIT_UNCONFIRMED,
     DECISION_FILE,
     FLOW_EFFECT_DOCUMENTS,
     RecordTargetExistsError,
@@ -67,6 +69,7 @@ if TYPE_CHECKING:  # flow.decisions imports this module for its update operation
     from benchhand_core.flow.decisions import DecisionWriter
 
 _CHANGED = "this file changed after the call read it"
+_LINKED = "this decision file is a link, and an update neither renames nor replaces what a link points to"
 _TAKEN = "a file appeared at the decision's new name while the call wrote it"
 _MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
 # a file the boundary may not read: one outside the project, one that isn't regular, or one past its work bound
@@ -78,11 +81,13 @@ def _refused(failure: FlowFileError | RecordTooLargeError) -> tuple[Finding, ...
 
 
 class _ConflictError(Exception):
-    """The re-check found `paths`, files the call read, changed since: the transaction's body stops."""
+    """The re-check found `paths`, files the call read, changed since, or a link where it read a decision file
+    (`message`): the transaction's body stops."""
 
-    def __init__(self, paths: list[str]) -> None:
+    def __init__(self, paths: list[str], message: str = _CHANGED) -> None:
         super().__init__("a file the flow write read changed since")
         self.paths = paths
+        self.message = message
 
 
 @dataclass(frozen=True)
@@ -98,10 +103,13 @@ class ReadState:
 
 @dataclass(frozen=True)
 class WriteOutcome:
-    """The decision id the call wrote, or None with the findings that refused it."""
+    """The decision id the call wrote, or None with the findings that refused it. `committed` is True for a
+    write whose files are all in place but whose commit sync failed (`record.commit_unconfirmed`): its findings
+    say so, and `decision_id` is None, since the call can't say the commit is on disk."""
 
     decision_id: str | None
     findings: tuple[Finding, ...] = ()
+    committed: bool = False
 
     @property
     def written(self) -> bool:
@@ -206,7 +214,9 @@ class WriteSession:
         name: a new slug creates that file and removes the old one, in the same transaction, and never
         replaces a file at the new name. Every path of `rewrites` is another file the call read. A file the
         call read that changed by the time the decision is rendered gives `flow.write.conflict`, as `commit`
-        does; then nothing is written."""
+        does, and so does a link at `old_path`, before the writes are staged and again before the commit, since a
+        removal there would remove the file it points to; then nothing is written. A commit whose sync failed
+        after every file was written is `WriteOutcome.committed`."""
         if not self._open:
             raise RuntimeError("a write session commits once, while its lock is held")
         self._open = False
@@ -221,14 +231,14 @@ class WriteSession:
             return WriteOutcome(write())
         except _ConflictError as conflict:  # raised in the transaction's body: nothing is written
             return WriteOutcome(
-                None, tuple(error(CONFLICT, safe_path(path), _CHANGED) for path in conflict.paths)
+                None, tuple(error(CONFLICT, safe_path(path), conflict.message) for path in conflict.paths)
             )
         except RecordTargetExistsError as taken:  # the decision's name was taken: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(taken.path), _TAKEN),))
         except _REFUSED as failure:  # before the transaction's writes: nothing is written
             return WriteOutcome(None, _refused(failure))
         except RecordError as failure:  # the transaction's own refusal, such as record.transaction_too_large
-            return WriteOutcome(None, tuple(failure.findings()))
+            return WriteOutcome(None, tuple(failure.findings()), committed=failure.code == COMMIT_UNCONFIRMED)
 
     def _changed(self) -> list[str]:
         root = self._boundary.root
@@ -243,9 +253,15 @@ class WriteSession:
         if changed:
             raise _ConflictError(changed)
 
+    def _refuse_link(self, path: str) -> None:
+        """A link at the decision file `path`: a removal or a write there would reach the file it points to."""
+        if (root_path(self._boundary.root) / path).is_symlink():
+            raise _ConflictError([path], _LINKED)
+
     def _write_update(self, old_path: str, decision: Decision, rewrites: Mapping[str, str]) -> str:
         root = self._boundary.root
         at = root.path if isinstance(root, ProjectAnchor) else root
+        self._refuse_link(old_path)
         with RecordTransaction(at, lock=self.lock) as transaction:
             path, text = self._boundary.writer.render(decision)
             _check_decision_path(path, decision.id)
@@ -256,7 +272,8 @@ class WriteSession:
                 transaction.remove(old_path)
             for target, new_text in rewrites.items():
                 transaction.write(target, new_text)
-            self._refuse_changed()  # last, as `_write` does, for the same reason
+            self._refuse_link(old_path)  # last, as `_write` does, for the same reason
+            self._refuse_changed()
         return decision.id
 
     def _write(self, decision: Decision, effects: Mapping[str, str]) -> str:
