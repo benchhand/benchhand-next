@@ -147,13 +147,19 @@ class RecordMigratedGateError(RecordError):
 
     code = "decision.migrated_gate"
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, unreadable: bool = False) -> None:
         super().__init__(
             path, "only record migrate writes a migrated_gate trace, so a save leaves it as the file has it"
         )
+        self.unreadable = unreadable
 
     def findings(self) -> list[Finding]:
-        action = "Save the decision with the migrated_gate trace the file already has; nothing was written."
+        action = (
+            "Repair or restore the decision file so its front matter reads as a mapping, then save again;"
+            " nothing was written."
+            if self.unreadable
+            else "Save the decision with the migrated_gate trace the file already has; nothing was written."
+        )
         return [
             Finding(
                 code=self.code,

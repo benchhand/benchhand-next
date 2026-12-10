@@ -935,9 +935,11 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
     except (RecordError, FormatError):
         # An existing file that can't be read may hold a trace, so a save over it is refused rather than
         # treating it as new and dropping that trace (FR-053).
-        raise RecordMigratedGateError(path) from None
-    if current_front is not None and not isinstance(current_front, dict):
-        raise RecordMigratedGateError(path)
+        raise RecordMigratedGateError(path, unreadable=True) from None
+    if current_body is not None and not isinstance(
+        current_front, dict
+    ):  # a file that is there: null front too
+        raise RecordMigratedGateError(path, unreadable=True)
     if current_body == decision.body and same(front, current_front):
         return path, None
     if front.get("migrated_gate") != (current_front or {}).get("migrated_gate"):

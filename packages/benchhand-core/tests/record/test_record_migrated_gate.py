@@ -147,6 +147,7 @@ def test_a_migrated_decision_changed_in_another_field_keeps_its_trace_byte_equal
     [
         pytest.param(lambda text: text.encode() + b"\n\xff\xfe broken\n", id="unreadable"),
         pytest.param(lambda text: b"---\n- draft\n---\n# A list, not a mapping\n", id="not-a-mapping"),
+        pytest.param(lambda text: b"---\nnull\n---\n# Null front matter\n", id="null-front-matter"),
     ],
 )
 def test_a_save_without_a_trace_over_a_damaged_traced_file_is_refused_and_writes_nothing(
@@ -162,6 +163,7 @@ def test_a_save_without_a_trace_over_a_damaged_traced_file_is_refused_and_writes
     with pytest.raises(RecordError) as raised:
         store.save_decision(migrated, decision)
     assert refused(raised) == ("decision.migrated_gate", f"{DECISIONS}/{TRACED}", "/migrated_gate")
+    assert "Repair or restore" in (raised.value.findings()[0].action or "")
     assert tree(migrated) == before
 
 
