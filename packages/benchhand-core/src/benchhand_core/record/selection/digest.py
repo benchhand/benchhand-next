@@ -36,6 +36,7 @@ DIGEST_SCOPE = (
     "manufacturing.selection",
     "parts.*.material",
     "parts.*.intent",
+    "parts.*.transparency",  # an optical requirement's eligibility differs for translucent and transparent (FR-012)
     # The occurrence-to-part bindings the occurrence resolver reads (FR-053): each explicit occurrence's id and
     # part, and the parts a subassembly lists, which are implicit occurrences.
     "assembly.occurrences.*.id",

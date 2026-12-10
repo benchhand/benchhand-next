@@ -152,11 +152,26 @@ def test_a_recorded_assessment_goes_stale_when_its_inputs_change(assessed: Path)
 
 
 def test_an_assessment_of_other_inputs_is_stale_with_no_change_since(assessed: Path) -> None:
-    """A recorded digest that never matched these inputs: the oracle's `digest="0" * 64` case."""
+    """A recorded digest that never matched these inputs: the oracle's `digest="0" * 64` case. The recorded
+    digest is no input, so editing it alone leaves input_digest() unchanged (FR-075)."""
+    before = current_digest(assessed)
     selection_yaml(assessed, lambda data: data["assessment"].update(input_sha256="0" * 64))
     record = load_record(assessed)
+    assert input_digest(record) == before
     assert is_current(record) is False
-    assert assessment_stale(record) is not None
+    finding = assessment_stale(record)
+    assert finding is not None
+    assert finding.code == "selection.assessment_stale"
+
+
+def test_a_transparency_change_reopens_the_assessment(assessed: Path) -> None:
+    """FR-012: a see-through window and a translucent diffuser are eligible on different routes, so changing
+    only a part's transparency makes the recorded assessment stale."""
+    before = current_digest(assessed)
+    part(assessed, lambda data: data.update(transparency="translucent"))
+    record = load_record(assessed)
+    assert input_digest(record) != before
+    assert is_current(record) is False
 
 
 def test_changing_only_an_occurrence_binding_makes_the_old_assessment_not_current(assessed: Path) -> None:
@@ -232,6 +247,7 @@ SCOPE_EDITS: dict[str, Edit] = {
     ),
     "parts.*.material": lambda root: part(root, lambda d: d.update(material="changed")),
     "parts.*.intent": lambda root: part(root, lambda d: d["intent"].update(material_profile="changed")),
+    "parts.*.transparency": lambda root: part(root, lambda d: d.update(transparency="translucent")),
     "assembly.occurrences.*.id": lambda root: document(
         root, "assembly.yaml", lambda d: d["occurrences"][0].update(id="ring-changed")
     ),
