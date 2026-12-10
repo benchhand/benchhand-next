@@ -1,0 +1,195 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The typed-record reader and the shared occurrence resolver (spec 013 FR-014, FR-025; IR-068, IR-080).
+
+Each test edits the lamp-arm record on disk, as a user's change would, and reads it back through `read_typed`.
+The record places LMP-0011 three times, at @ring-base, @ring-elbow and @ring-head, and every other part once.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import yaml
+from benchhand_core.record.finding import Severity
+from benchhand_core.record.rules.assembly import Occurrence
+from benchhand_core.record.selection.occurrences import (
+    OCCURRENCE_UNRESOLVED,
+    RequirementParts,
+    occurrence_of,
+    placement,
+    requirement_parts,
+)
+from benchhand_core.record.selection.reader import read_typed
+
+RING = "LMP-0011"
+REQUIREMENTS = "design/requirements.yaml"
+SELECTION = "design/manufacturing/selection.yaml"
+
+
+def edit_yaml(path: Path, change: Callable[[Any], None]) -> None:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(data)
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def requirement(root: Path, number: int, change: Callable[[dict[str, Any]], None]) -> None:
+    edit_yaml(root / REQUIREMENTS, lambda data: change(data["requirements"][number]))
+
+
+def parts_of(root: Path) -> RequirementParts:
+    read = read_typed(root)
+    assert read.record is not None, read.findings
+    record = read.record
+    return requirement_parts(record.requirements, placement(record))
+
+
+def test_a_requirement_on_an_occurrence_keeps_its_requirement(lamp_arm: Path) -> None:
+    """IR-068, selection side: a subject that names a part by occurrence still puts its requirement on the part."""
+    requirement(lamp_arm, 0, lambda item: item.update(subjects=[{"PN": RING, "occurrence": "@ring-elbow"}]))
+    requirement(lamp_arm, 1, lambda item: item.update(subjects=[{"PN": "LMP-0002"}]))
+
+    found = parts_of(lamp_arm)
+
+    assert found.findings == ()
+    assert found.parts["REQ-001"] == (RING,)
+    assert found.parts["REQ-002"] == ("LMP-0002",)
+    assert found.parts["REQ-003"] == ()
+
+
+def test_a_preference_on_an_occurrence_keeps_its_part(lamp_arm: Path) -> None:
+    preference = {
+        "id": "PRF-001",
+        "text": "Prefer the lighter ring",
+        "source": {"kind": "user", "reference": "owner brief", "origin": "owner"},
+        "weight": 1,
+        "subjects": [{"PN": RING, "occurrence": "@ring-head"}],
+    }
+    edit_yaml(lamp_arm / REQUIREMENTS, lambda data: data.update(preferences=[preference]))
+
+    found = parts_of(lamp_arm)
+
+    assert found.findings == ()
+    assert found.parts["PRF-001"] == (RING,)
+
+
+def test_a_visibility_binding_resolves_its_occurrences_to_parts(lamp_arm: Path) -> None:
+    binding = {"view": "iso", "window": ["@ring-base"], "targets": ["LMP-0001", "@ring-head"]}
+    requirement(lamp_arm, 2, lambda item: item.update(visibility=[binding]))
+
+    found = parts_of(lamp_arm)
+
+    assert found.findings == ()
+    assert found.parts["REQ-003"] == ("LMP-0001", RING)
+
+
+def test_an_unresolvable_occurrence_gives_one_named_finding(lamp_arm: Path) -> None:
+    requirement(lamp_arm, 0, lambda item: item.update(subjects=[{"PN": RING, "occurrence": "@ring-gone"}]))
+
+    found = parts_of(lamp_arm)
+
+    [finding] = found.findings
+    assert finding.code == OCCURRENCE_UNRESOLVED
+    assert finding.severity is Severity.error
+    assert finding.path == REQUIREMENTS
+    assert finding.pointer == "/requirements/0/subjects/0/occurrence"
+    assert finding.subject == "@ring-gone"
+    assert "@ring-gone" in finding.message
+    assert found.parts["REQ-001"] == ()
+
+
+def test_an_occurrence_of_another_part_gives_one_finding(lamp_arm: Path) -> None:
+    requirement(
+        lamp_arm, 0, lambda item: item.update(subjects=[{"PN": "LMP-0001", "occurrence": "@ring-elbow"}])
+    )
+
+    [finding] = parts_of(lamp_arm).findings
+
+    assert finding.code == OCCURRENCE_UNRESOLVED
+    assert finding.message == f"@ring-elbow is an occurrence of {RING}, not LMP-0001"
+
+
+def test_a_bare_part_placed_three_times_names_its_occurrences(lamp_arm: Path) -> None:
+    binding = {"view": "iso", "window": [RING], "targets": ["LMP-0001"]}
+    requirement(lamp_arm, 2, lambda item: item.update(visibility=[binding]))
+
+    [finding] = parts_of(lamp_arm).findings
+
+    assert finding.pointer == "/requirements/2/visibility/0/window/0"
+    assert f"{RING} is placed 3 times" in finding.message
+    assert "@ring-base" in finding.message
+
+
+def test_the_resolver_returns_the_inventory_occurrence(lamp_arm: Path) -> None:
+    record = read_typed(lamp_arm).record
+    assert record is not None
+    placed = placement(record)
+
+    found = occurrence_of(placed, "@ring-elbow", "/x")
+
+    assert found == placed.resolve("@ring-elbow")
+    assert isinstance(found, Occurrence)
+    assert found.pn == RING
+
+
+def test_a_list_valued_primary_role_is_a_schema_finding_and_no_crash(lamp_arm: Path) -> None:
+    """IR-080: `recommendation.primary` is one id; a list in it, beside an assessed candidate, is a finding."""
+
+    def write(data: dict[str, Any]) -> None:
+        data.update(
+            status="assessed",
+            assessment={"input_sha256": "0" * 64, "method": "selection 1", "date": "2026-12-10"},
+            candidates=[
+                {
+                    "id": "printed",
+                    "title": "Printed lamp arm",
+                    "architecture": "printed PETG links",
+                    "parts": [
+                        {
+                            "PN": "LMP-0001",
+                            "material_profile": "petg",
+                            "route": [{"kind": "fdm", "capability": "h2d"}],
+                        }
+                    ],
+                    "evaluations": [],
+                    "pros": ["cheap"],
+                    "cons": ["creep unknown"],
+                    "tradeoffs": ["speed against evidence"],
+                }
+            ],
+            recommendation={
+                "status": "conditional",
+                "primary": ["printed", "machined"],
+                "reasons": ["only candidate"],
+                "limits": ["no creep evidence"],
+                "what_would_change": ["a stiffer material"],
+            },
+        )
+
+    edit_yaml(lamp_arm / SELECTION, write)
+
+    result = read_typed(lamp_arm)
+
+    assert result.record is None
+    [finding] = result.findings
+    assert finding.code == "record.schema"
+    assert finding.path == SELECTION
+    assert finding.pointer == "/recommendation/primary"
+
+
+def test_a_project_without_a_record_gives_a_finding(tmp_path: Path) -> None:
+    result = read_typed(tmp_path)
+
+    assert result.record is None
+    assert [finding.code for finding in result.findings] == ["record.missing"]
+
+
+def test_a_valid_record_reads_with_no_findings(lamp_arm: Path) -> None:
+    result = read_typed(lamp_arm)
+
+    assert result.findings == ()
+    assert result.record is not None

@@ -333,7 +333,8 @@ the stamp.
   MUST NOT be a dependency. (Source: `test_impact.py` `record_derived_obligations_are_recomputed_never_stale`,
   `the_evidence_ledger_is_never_a_dependency`.)
 - **FR-025**: An occurrence reference MUST resolve to its part in one resolver that selection and impact both
-  read, through spec 006's assembly inventory, so no requirement or fingerprint is dropped. (Source: IR-068;
+  read, through spec 006's assembly inventory, so no requirement or fingerprint is dropped. A reference that
+  resolves to no occurrence MUST give one `selection.occurrence_unresolved` finding that names it. (Source: IR-068;
   `docs/specs/record-validation.md`, deferred to selection-assessment.)
 - **FR-026**: Impact MUST propose the earliest stage whose checks must run again as a recheck threshold. The
   proposal MUST NOT be later than the recorded `recheck_from`. Impact MUST NOT write `recheck_from` and MUST
