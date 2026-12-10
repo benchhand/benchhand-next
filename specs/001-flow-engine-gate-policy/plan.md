@@ -174,7 +174,7 @@ packages/benchhand-core/src/benchhand_core/flow/
 ├── definition.py                    # LoadedFlow, the checked in-process view of one flow
 ├── boundary.py                      # the write boundary, on one record transaction (FR-061; security cut S13)
 ├── files.py                         # contained file access: the plain read path (FR-062; security cut S13)
-├── legacy_settle.py                 # settles an earlier release's flow commits once (FR-061; S12, S13)
+├── legacy_settle.py                 # deleted by security cut S26 (bhn-5wqf.26); History: settled an earlier release's flow commits once (FR-061; S12, S13)
 ├── policy.py                        # PolicyService: effective modes, the key-gate rule, set()
 ├── decisions.py                     # DecisionWriter protocol and the record-service writer (swap: spec 16)
 ├── facts.py                         # FactReader: the late facts' read interface (FR-060; swap: Phase 4)
@@ -196,7 +196,7 @@ packages/benchhand-core/tests/flow/
 ├── test_shipped_flow.py             # FR-002, SC-002
 ├── test_policy.py                   # US5
 ├── test_flow_write.py               # FR-061, SC-012 (security cut S13)
-├── test_legacy_settle.py            # FR-061: the saved trees of an earlier release's flow state
+├── test_legacy_settle.py            # deleted by security cut S26 (bhn-5wqf.26); History: FR-061, the saved trees of an earlier release's flow state
 ├── test_transition.py               # US1, US3
 ├── test_transition_integration.py   # the public transition over next actions, obligations and the merge
 ├── test_obligations.py              # US4
@@ -213,7 +213,8 @@ docs/contract/flow.md, policy.md, versioning.md          # the contract changes 
 ```
 
 *Superseded by security cut S13:* `files.py` holds the confined file access, as the plain contained read.
-`test_flow_write.py` tests the boundary. `test_legacy_settle.py` tests the settler on saved trees.
+`test_flow_write.py` tests the boundary. Superseded by security cut S26 (bead bhn-5wqf.26): the settler and `test_legacy_settle.py` are deleted.
+History: `test_legacy_settle.py` tests the settler on saved trees.
 
 History: `boundary.py  # the write boundary and confined file access (FR-061, FR-062)` and
 `test_write_boundary.py  # FR-061, FR-062, SC-012`.

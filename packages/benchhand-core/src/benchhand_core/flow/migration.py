@@ -38,8 +38,7 @@ migration and stays as it is.
 
 A preview is bound to its project: it carries a digest of the record's product id and the identity of the folder
 it read through, so a preview of one copy never authorizes another. `migrate` opens the project once, and every
-read it judges from goes through that folder, never by reopening its path. `preview` and `migrate` both settle an
-earlier release's flow state first (security cut S13), so each reads the record as it stands.
+read it judges from goes through that folder, never by reopening its path.
 
 Known limits:
 
@@ -95,7 +94,6 @@ from benchhand_core.flow.boundary import (
     WriteBoundary,
     WriteOutcome,
     WriteSession,
-    settle_legacy_state,
 )
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.files import (
@@ -284,9 +282,6 @@ class MigrationPreview:
     # The digest of the project the preview judged: its product id and the identity of the folder it read through,
     # so a preview of one copy never authorizes the migration of another (None when no section is shown).
     project: str | None = None
-    # The notices of a legacy flow settle the preview ran first, apart from what it judged: no part of the preview's
-    # comparison or its digest.
-    records: tuple[Finding, ...] = dataclasses.field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -298,7 +293,7 @@ class MigrationOutcome:
     findings: tuple[Finding, ...] = ()
     records: tuple[Finding, ...] = ()
     """What the write session's settles found, `record.transaction_recovered` when it restored a journal (spec 005,
-    FR-081) and the legacy settle's notices, reported apart from the call's own findings."""
+    FR-081), reported apart from the call's own findings."""
 
     @property
     def written(self) -> bool:
@@ -683,18 +678,8 @@ def _judged_snapshot(at: ProjectAnchor, flow: Flow, facts: MigrationFacts) -> Mi
 
 def preview(root: Path, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     """The read-only preview of the migration of the project at `root` to `flow`, the loaded hybrid profile. It
-    writes nothing and takes no lock, except to settle an earlier release's flow state first
-    (`settle_legacy_state`), whose refusal refuses the preview, and whose notices the preview carries as
-    `records`, whatever it judged. The whole record must meet its contracts, and the judgment reads product.yaml
+    writes nothing and takes no lock. The whole record must meet its contracts, and the judgment reads product.yaml
     and the decisions through the one anchored folder, as one committed state (`_judged_snapshot`)."""
-    try:
-        notices = settle_legacy_state(root)
-    except RecordError as refusal:
-        return _closed(PreviewStatus.refused, tuple(refusal.findings()))
-    return dataclasses.replace(_settled_preview(root, flow, facts), records=notices)
-
-
-def _settled_preview(root: Path, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     try:
         with project_anchor(root) as at:
             judged = _judged_snapshot(at, flow, facts)
@@ -778,13 +763,13 @@ def migrate(
     """Move the project to `flow`, the loaded hybrid profile, through `boundary` in one commit, dated `today`.
 
     It opens the project once and does every read through that folder. In one write session, under the flock, it
-    settles legacy flow state and a record journal, then lists the decision files, reads product.yaml and every
+    settles a record journal, then lists the decision files, reads product.yaml and every
     decision file, and judges the preview again from those bytes. It refuses, writing nothing, unless that preview is `previewed`, the one its caller
     showed of this same project, or passes `previewed` when it is a `PreviewCheck`, every section is available, and
     the whole record still meets its contracts. A record that already runs under the hybrid profile
     gives no write and no finding. Every outcome carries what the session's settles found (`records`), and its
     write is the session's own commit, so it says whether the call wrote. A settle that refuses, `storage.busy`,
-    `flow.legacy_state_unresolved` or the journal recovery's own refusal, is the call's one result, with a refused preview, before any decision file is listed, any file is read or the preview is judged
+    or the journal recovery's own refusal, is the call's one result, with a refused preview, before any decision file is listed, any file is read or the preview is judged
     (PR #184 review r4, P1). A file the session's read refuses, such as a folder named like a decision file, is a
     refused outcome that still carries the settles' notices (S13 review r2)."""
     check = _same_as(previewed) if isinstance(previewed, MigrationPreview) else previewed

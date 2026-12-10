@@ -1134,9 +1134,6 @@ TXN_GENERATION = f"{TXN_FOLDER}/generation"
 TXN_JOURNAL = f"{TXN_FOLDER}/journal"
 TXN_FOLDER_MODE = 0o700  # recovery state of this user only
 FLOW_COMMITS = ProjectLayout(Path("/")).flow_commit("DR-001").parent.relative_to("/").as_posix()
-# STUB(bhn-5wqf.26): the one file under `.benchhand/` a record transaction writes, for `flow/legacy_settle.py` only,
-# so its settled texts and this marker commit or roll back together. S26 deletes it with the settler.
-FLOW_SETTLED_MARKER = ".benchhand/flow/legacy-settled"
 
 BUSY = "record.busy"
 TRANSACTION_OPEN = "record.transaction_open"
@@ -1264,7 +1261,7 @@ class RecordTransaction:
 
     def _stage(self, path: str, text: str, resolve: Callable[[Path, str], str]) -> str:
         self._held()
-        if not (_is_record_path(path) or path == FLOW_SETTLED_MARKER):
+        if not _is_record_path(path):
             raise ValueError("a record transaction writes record files only")
         destination = resolve(self.root, path)
         named = self._named.setdefault(destination, path)
@@ -1335,8 +1332,7 @@ def _destination(root: Path, path: str) -> str:
     `record.path_refused`, so a record write never replaces project state. The state folder is refused both where
     it is named and where it resolves to, as through a link to another folder of the project, which is where the
     lock is opened. A path that resolves into the prototype's sealed trees, `hw/versions/` and `hw/checks/`, is
-    refused the same way, so a link from the record can't rewrite a sealed snapshot or check bundle. The one
-    exception is `FLOW_SETTLED_MARKER`, named and resolving as itself."""
+    refused the same way, so a link from the record can't rewrite a sealed snapshot or check bundle."""
     return _contained(root, path, _target(root, path))
 
 
@@ -1351,8 +1347,6 @@ def _contained(root: Path, path: str, resolved: Path) -> str:
     """`resolved`, the record path `path` resolved under `root`, as a project-relative path, refused as
     `_destination` says."""
     top = root.resolve()
-    if path == FLOW_SETTLED_MARKER and resolved == top / FLOW_SETTLED_MARKER:
-        return path
     state = ProjectLayout(top).machine
     if resolved == top or resolved.is_relative_to(state) or resolved.is_relative_to(state.resolve()):
         raise _path_refused(path, "resolves to the project folder or into its state folder .benchhand/")

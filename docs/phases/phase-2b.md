@@ -92,6 +92,8 @@ Since rc.2:
 
 S18 (`bhn-5wqf.18`, delete `storage/paths.py` and `storage/limits.py`) and S26 (`bhn-5wqf.26`, delete the legacy settler) are open, so rc.3 ships the cut as far as #270.
 
+Superseded by security cut S26 (bead bhn-5wqf.26): the legacy settler rows S12 and S13 above describe is deleted from `main`. The rc.2 and rc.3 tags still carry it.
+
 ## What was left out and why
 
 - **The registered `jobs.*` tools.** Phase 3 registers `jobs.status`, `jobs.result` and `jobs.cancel`, and Phase 4 registers `jobs.start`. Both gate runs and `rc3` use a synthetic tool that stands in for `jobs.start`.

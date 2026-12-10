@@ -51,12 +51,16 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
 
    > Protect against crashes, bad inputs and ordinary concurrent edits. Use simple containment, bounded I/O and waits, child cleanup, and keep credentials out of diagnostics. Don't require special permissions or prove that local files, Git or the supply chain were never modified.
 
-5. **The upgrade rule.** Processes of the previous release don't honour `.benchhand/lock`. Stop every benchhand process of the previous release before the first run of a build that contains the project lock (slice S5). The release notes say so. The legacy flow-state settler also takes the old `.benchhand/flow/.lock` without waiting, and refuses with `storage.busy` while an old process holds it.
+5. **The upgrade rule.** Processes of the previous release don't honour `.benchhand/lock`. Stop every benchhand process of the previous release before the first run of a build that contains the project lock (slice S5). The release notes say so. Superseded by security cut S26 (bead bhn-5wqf.26): the legacy flow-state settler is deleted, so a build no longer takes the old `.benchhand/flow/.lock`.
+   History: The legacy flow-state settler also takes the old `.benchhand/flow/.lock` without waiting, and refuses with `storage.busy` while an old process holds it.
 6. **Binding cuts.** These settle the points left open in the cut plan's review.
    1. Provider authority stays. Runnable providers come only from installed plugins and the user's `providers.manifests`. A project's file narrows the set with `providers.select` and authorizes nothing. All other settings follow plain precedence.
    2. `benchhand provider trust` and the pins go. A pinned entry is read as its path, and `settings.provider_pin_ignored` is reported once per process. The notice writes no marker file, so `doctor` leaves `HOME` unchanged (009 SC-003). Slice S20 removed the command, the `provider.trust` tool and the `config/trust` contract.
-   3. Coherent reads use the generation check, not a shared lock. Ordinary readers stay lock-free and work on read-only clones; the legacy settler of cut 4 is the one locked step a flow read can trigger.
-   4. Legacy flow state under `.benchhand/flow/commits/` is settled automatically, under the lock, on the first flow read or write. A state the settler can't decide refuses with `flow.legacy_state_unresolved` and a manual fix. The settler is deleted one release later.
+   3. Coherent reads use the generation check, not a shared lock. Ordinary readers stay lock-free and work on read-only clones.
+      Superseded by security cut S26 (bead bhn-5wqf.26): no flow read takes a lock now that the settler is deleted.
+      History: Ordinary readers stay lock-free and work on read-only clones; the legacy settler of cut 4 is the one locked step a flow read can trigger.
+   4. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. A flow read or write no longer looks at `.benchhand/flow/commits/`, and `flow.legacy_state_unresolved` and the two `flow.legacy_settled.*` notices are gone. A project written by a build older than 0.3.0-rc.2 is settled by running rc.2 or rc.3 once.
+      History: Legacy flow state under `.benchhand/flow/commits/` is settled automatically, under the lock, on the first flow read or write. A state the settler can't decide refuses with `flow.legacy_state_unresolved` and a manual fix. The settler is deleted one release later.
    5. The lock path is `.benchhand/lock` (decision 5).
    6. GC skips an unreferenced object younger than 24 hours. That replaces pins and leases.
    7. A corrupt state database is moved aside, never deleted. A schema change never drops `jobs`.
