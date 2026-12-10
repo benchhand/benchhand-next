@@ -550,3 +550,27 @@ def test_a_rejected_property_name_is_refused_at_the_member_without_quoting_the_k
     found = violations(profiles, {"profiles": {"Bad Name": {}}})
     named = [violation for violation in found if violation.schema_path.endswith("/propertyNames/pattern")]
     assert [(violation.pointer, violation.quote) for violation in named] == [("/profiles/Bad Name", None)]
+
+
+def test_a_relative_reference_resolves_against_its_own_base_through_the_string_guard() -> None:
+    """PR #315 review r3: the guard looked the document up, then resolved the relative ref again from the
+    document's own URI, which named a different document."""
+    choice = {"type": "string"}
+    registry = Registry().with_resources(
+        [
+            (
+                "https://example.test/root.json",
+                Resource.from_contents(
+                    {"$schema": "https://json-schema.org/draft/2020-12/schema", "$defs": {}}
+                ),
+            ),
+            (
+                "https://example.test/nested/branch.json",
+                Resource.from_contents(
+                    {"$schema": "https://json-schema.org/draft/2020-12/schema", "$defs": {"Choice": choice}}
+                ),
+            ),
+        ]
+    )
+    resolver = registry.resolver("https://example.test/root.json")
+    assert validation._look_up(resolver, "nested/branch.json#/$defs/Choice").contents == choice

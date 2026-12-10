@@ -21,7 +21,7 @@ import copy
 import json
 import math
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from importlib.resources import files
@@ -119,15 +119,16 @@ def _look_up(resolver: Resolver, ref: str) -> Any:
     """``resolver.lookup(ref)``, refusing a pointer that steps through a string. ``referencing`` indexes a
     string as a sequence, so ``…/required/0/0`` would give the first character of a name (PR #315 review r1).
     It walks the pointer as ``referencing`` does (the fragment of a ``#…`` ref taken verbatim, decoded before it
-    is split) over the document one lookup gives, then resolves ``ref`` through that lookup's resolver, so a
-    retrieving registry fetches the document once (review r2)."""
+    is split) over the document one lookup gives, then applies the fragment through that lookup's resolver, so
+    a retrieving registry fetches the document once and a relative ref keeps its base (reviews r2, r3)."""
     head, sep, raw = ref.partition("#")
     fragment = raw if not head else urldefrag(ref).fragment
     if not sep or not fragment.startswith("/"):
         return resolver.lookup(ref)
     document = resolver.lookup(f"{head}#")
     _refuse_a_step_through_a_string(document.contents, fragment, ref)
-    return document.resolver.lookup(ref)
+    # The document's resolver has its URI as base, so the fragment alone points into the same document.
+    return document.resolver.lookup(f"#{fragment}")
 
 
 def _refuse_a_step_through_a_string(contents: Any, fragment: str, ref: str) -> None:
@@ -135,7 +136,7 @@ def _refuse_a_step_through_a_string(contents: Any, fragment: str, ref: str) -> N
         if isinstance(contents, str):
             raise Unresolvable(ref=ref)
         try:
-            if isinstance(contents, list):
+            if isinstance(contents, Sequence):
                 contents = contents[int(segment)]
             else:
                 contents = contents[segment.replace("~1", "/").replace("~0", "~")]
