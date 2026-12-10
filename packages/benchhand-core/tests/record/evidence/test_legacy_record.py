@@ -13,6 +13,7 @@ prototype tree is refused with storage.path_refused.
 
 from __future__ import annotations
 
+import csv
 import os
 import shutil
 import sys
@@ -65,6 +66,16 @@ def _frozen(root: Path) -> Path:
     return root
 
 
+def _cite(root: Path, evidence: str) -> None:
+    """The first row of design/verification.csv with its evidence cell naming `evidence`."""
+    matrix = root / "design/verification.csv"
+    with matrix.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.reader(stream))
+    rows[1][rows[0].index("evidence")] = evidence
+    with matrix.open("w", encoding="utf-8", newline="") as stream:
+        csv.writer(stream, lineterminator="\n").writerows(rows)
+
+
 def _sealed_hashes(root: Path) -> dict[str, str]:
     """The sha256 of every file under hw/versions/, hw/checks/ and hw/releases/."""
     found = {}
@@ -112,9 +123,11 @@ def test_legacy_record_on_verifies_the_prototype_history_where_it_lies_and_chang
 
 
 def test_legacy_record_off_opens_no_hw_file(lamp_arm: Path, hw_opens: list[str]) -> None:
-    """With the flag off the frozen version reads as not built, its anchor fails closed, and no path under hw/ is
-    opened or listed: the reader never opens the project anchor, so no relative open from a held folder either."""
+    """With the flag off the frozen version reads as not built, its anchor fails closed, a verification row citing
+    a file under hw/ has the finding of a missing file, and no path under hw/ is opened or listed: the reader never
+    opens the project anchor, so no relative open from a held folder either."""
     root = _frozen(lamp_arm)
+    _cite(root, "hw/checks/v1/cad/result.json")
     record = load_record(root)
     hw = str(root.resolve() / "hw")
     hw_opens.clear()
@@ -122,8 +135,11 @@ def test_legacy_record_off_opens_no_hw_file(lamp_arm: Path, hw_opens: list[str])
         read_built_version(root, record, "v1", shipped_guidelines=None)
     with pytest.raises(BuiltVersionError):
         version_digest(root, record, "v1")
-    [anchor] = [f for f in validate(root) if f.code == EVIDENCE_ANCHOR]
+    findings = validate(root)
+    [anchor] = [f for f in findings if f.code == EVIDENCE_ANCHOR]
     assert anchor.message == UNBUILT
+    [cited] = [f for f in findings if f.path == "design/verification.csv" and "hw/checks" in f.message]
+    assert cited.code == "verification.evidence_missing"
     # the legacy root is walked as "hw" from the project anchor, and a held folder is listed by its handle
     opened = [
         path for path in hw_opens if path.startswith((hw, str(root / "hw"))) or path in ("hw", "checks")

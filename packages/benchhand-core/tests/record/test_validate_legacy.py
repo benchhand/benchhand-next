@@ -19,14 +19,14 @@ from pathlib import Path
 import yaml
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.evidence.reader import read_built_version, version_digest
 from benchhand_core.record.finding import Finding
-from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR
-from benchhand_core.record.store import load_record
+from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, LEGACY_UNCHECKED
+from benchhand_core.record.store import load_record, read_record
 from benchhand_core.record.validate import validate
 
 from .evidence.conftest import write_yaml
-from .evidence.digest_case import write_case
+from .evidence.digest_case import build_version, write_case
 
 
 def _tree(root: Path) -> dict[str, str]:
@@ -118,3 +118,42 @@ def test_validate_legacy_record_frozen_hw_only_record_refuses_its_anchor(
     shutil.copytree(lamp_arm / "design", legacy_project / "hw", dirs_exist_ok=True)
     [anchor] = [f for f in validate(legacy_project, legacy_record=True) if f.code == EVIDENCE_ANCHOR]
     assert (anchor.severity.value, anchor.path) == ("error", "hw/product.yaml")
+
+
+def test_validate_legacy_record_frozen_hw_only_record_with_a_matching_anchor_is_refused(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    """STUB(bhn-kcveq): a complete frozen prototype record under hw/ that cites no design/ artifact forms a digest,
+    and its anchor holds that digest, yet validation refuses the anchor: it can't be checked yet, never a pass."""
+    part = lamp_arm / "design/parts/LMP-0010/part.yaml"
+    data = yaml.safe_load(part.read_text(encoding="utf-8"))
+    specification = data["procurement"]["specification"]
+    del specification["artifact"]
+    specification["url"] = "https://example.com/lmp-0010-insert-requirement.pdf"
+    write_yaml(part, data)
+    build_version(lamp_arm, "design", 3)
+    legacy_project = tmp_path / "legacy"
+    shutil.copytree(lamp_arm / "hw", legacy_project / "hw")
+    shutil.copytree(lamp_arm / "design", legacy_project / "hw", dirs_exist_ok=True)
+    read = read_record(legacy_project, from_legacy=True)
+    assert read.errors == []
+    digest = version_digest(legacy_project, read.record(), "v1", legacy_record=True).digest
+    assert digest is not None
+    product = legacy_project / "hw" / "product.yaml"
+    data = yaml.safe_load(product.read_text(encoding="utf-8"))
+    manifest = legacy_project / "hw/versions/v1/manifest.json"
+    data["flow"]["frozen"] = {
+        "version": "v1",
+        "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        "decision": "DR-001",
+        "evidence_sha256": digest,
+    }
+    write_yaml(product, data)
+    frozen = read_record(legacy_project, from_legacy=True).record()
+    assert version_digest(legacy_project, frozen, "v1", legacy_record=True).digest == digest
+    [anchor] = [f for f in validate(legacy_project, legacy_record=True) if f.code == EVIDENCE_ANCHOR]
+    assert (anchor.severity.value, anchor.path, anchor.message) == (
+        "error",
+        "hw/product.yaml",
+        LEGACY_UNCHECKED,
+    )

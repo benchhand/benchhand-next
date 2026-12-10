@@ -73,13 +73,15 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     return placed, findings + nested + joints(read.assembly, placed) + steps
 
 
-def _verification(root: Path, matrix: VerificationMatrix, requirements: Requirements | None) -> list[Finding]:
+def _verification(
+    root: Path, matrix: VerificationMatrix, requirements: Requirements | None, legacy_record: bool
+) -> list[Finding]:
     """The matrix's skips, then, when requirements.yaml read, the matrix against it, then its evidence cells."""
     findings = verification.contract_skips(matrix)
     if requirements is not None:
         findings.extend(verification.check(matrix, requirements))
         findings.extend(criteria_drift.check(matrix, requirements))
-    findings.extend(evidence_cells.check(root, matrix))
+    findings.extend(evidence_cells.check(root, matrix, legacy_record=legacy_record))
     return findings
 
 
@@ -130,11 +132,17 @@ def validate(
     if legacy is None or not legacy.is_dir():
         return RecordMissingError(documents.DESIGN, "the project has no design/ directory").findings()
     read = read_record(root, from_legacy=True)
-    return [_at_legacy(finding) for finding in _validated(root, read, stage_outputs, legacy_record)]
+    validated = _validated(root, read, stage_outputs, legacy_record, from_legacy=True)
+    return [_at_legacy(finding) for finding in validated]
 
 
 def _validated(
-    root: Path, read: RecordRead, stage_outputs: StageOutputs | None, legacy_record: bool
+    root: Path,
+    read: RecordRead,
+    stage_outputs: StageOutputs | None,
+    legacy_record: bool,
+    *,
+    from_legacy: bool = False,
 ) -> list[Finding]:
     unsettled = [found for found in read.errors if isinstance(found, RecordTransactionError)]
     if unsettled:  # an open, interrupted or changing transaction: the record is not judged, and never valid
@@ -143,14 +151,16 @@ def _validated(
     findings.extend(decisions.check(read))
     findings.extend(_part_rules(read))
     if read.matrix is not None:
-        findings.extend(_verification(root, read.matrix, read.requirements))
+        findings.extend(_verification(root, read.matrix, read.requirements, legacy_record))
         findings.extend(
             verification.decision_references(read.matrix, read.decisions, read.unreadable_decisions)
         )
     if read.product is not None:
         findings.extend(commitments.check(read.product))
         findings.extend(drawing.check(read.product, read.parts))
-        findings.extend(evidence_anchor.check(root, read, legacy_record=legacy_record))
+        findings.extend(
+            evidence_anchor.check(root, read, legacy_record=legacy_record, from_legacy=from_legacy)
+        )
     if read.trials is not None:
         # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
         known = read.decisions.keys() | read.refused_decisions

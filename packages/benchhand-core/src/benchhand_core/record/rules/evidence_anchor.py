@@ -70,6 +70,9 @@ REFUSALS = {
     ),
 }
 UNBUILT = CANNOT_CHECK + "the frozen version is not built or its manifest does not read"
+LEGACY_UNCHECKED = (
+    CANNOT_CHECK + "the frozen record is the prototype record under hw/, whose anchor can't be checked yet"
+)
 CHANGED = (
     "flow/frozen/evidence_sha256 is not the acceptance digest of the frozen version as it stands: the evidence, "
     "dispositions, verification, relied-on bundles or sources changed after the freeze"
@@ -99,10 +102,13 @@ def _refused(refusal: DigestRefusal, missing: tuple[str, ...]) -> Finding:
     return _anchor_error(message, action)
 
 
-def check(root: Path, read: RecordRead, *, legacy_record: bool = False) -> list[Finding]:
+def check(
+    root: Path, read: RecordRead, *, legacy_record: bool = False, from_legacy: bool = False
+) -> list[Finding]:
     """The anchor finding of the project at `root`, whose record `read` holds: none without a frozen, anchored
     product.yaml. A product.yaml that did not read has its own finding and is not read again (FR-026). The frozen
-    version's sealed history under hw/ is read only with `legacy_record`; with it off the version is not built."""
+    version's sealed history under hw/ is read only with `legacy_record`; with it off the version is not built.
+    A frozen record read `from_legacy`, the prototype record under hw/ with no design/, is refused."""
     from benchhand_core.record.evidence.reader import (
         BuiltVersionError,
         version_digest,
@@ -111,13 +117,15 @@ def check(root: Path, read: RecordRead, *, legacy_record: bool = False) -> list[
     frozen = read.product.flow.frozen if read.product is not None else None
     if frozen is None or frozen.evidence_sha256 is None:
         return []  # a release refuses a freeze without an anchor
+    if from_legacy:
+        # STUB(bhn-kcveq): the digest reads the ledger files and sources at their design/ paths, so it can't be
+        # formed over a prototype record read from hw/ until design/ reads alias hw/; refused, never a pass.
+        return [_anchor_error(LEGACY_UNCHECKED, "Check the anchor once the record lies under design/.")]
     try:
         record = read.record()
     except RecordError:
         return [_unassessed()]
     try:
-        # STUB(bhn-kcveq): the digest reads the ledger files and sources at their design/ paths, so a frozen
-        # prototype record read from hw/ with no design/ refuses here, never a pass, until design/ reads alias hw/.
         result = version_digest(root, record, frozen.version, legacy_record=legacy_record)
     except AssemblyTooLargeError:
         return [_unassessed()]  # FR-055: the size budget refuses the record; it is never read as empty
