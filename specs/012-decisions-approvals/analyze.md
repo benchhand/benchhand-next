@@ -128,6 +128,26 @@ checklist approvals CHK015 and CHK016. FR-061's live text took "MUST" in place o
 Task beads changed, each with an "Analyze r1 2026-12-10" paragraph after the old text: `bhn-e8i`, `bhn-pah5n`,
 `bhn-xuc`, `bhn-3jc`, `bhn-gtik9`, `bhn-cy7`, `bhn-s500q`, `bhn-0mn` and `bhn-pl62`. No task or edge was added.
 
+## Review r2 (PR #330)
+
+A second independent review, on 2026-12-10 at `947718b0`, returned BLOCK with 5 P1 findings and closed eight of the
+13 r1 findings. The lead ruled each one, and the fixes follow those rulings, under the same resilience-only rule as
+r1.
+
+| Finding | Ruling | FR or row changed |
+| --- | --- | --- |
+| P1, spec 001's release action fails request validation before it can be refused | The request accepts spec 001's release marker `decision: {gate: release, status: approved}` (001 `spec.md:519`). FR-062 keeps the release target, but the approval still needs `listing_sha256`. A release approval without it is refused with `approval.view_stale` and the fresh `gate_view`, so one replay follows, the 0.x break FR-073 states | FR-062 step 1, FR-001 superseded, FR-073; data-model `decision`; plan contract deltas and B1 and B9 rows; quickstart sections 1 and 6. Tests: the exact action passes request validation in `bhn-e8i`, and its refusal and replay in `bhn-3jc` |
+| P1, recorded-step priority can't tell a retry from the next gate's first call | A provisional request without `to` is ambiguous when it can be a retry of a step recorded on this version or the first call for another outgoing gate. It must carry `to`, and without it is refused with `flow.transition.target_ambiguous`, naming both candidate edges and writing nothing. With `to`, recorded-step priority applies as r1 ruled | FR-062 step 2 (a `to` for another stage now goes to step 3), FR-072; data-model `to`; plan B5 row; quickstart section 4. Test in `bhn-xuc`: after `layout → parts`, `to: parts` returns the old decision, `to: detail` starts the new step, and no `to` is refused |
+| P1, `GateView` can't represent the whole card | Four typed sections that match the card: `items` (status `changed`, `added`, `removed` or `unreadable`, no `baseline` on `added`, the rendered diff inline under a per-item cap with `truncated`), `migrated_decisions`, `evidence_blockers` and `incomplete_scope`. `listing_sha256` is the sha256 of the canonical JSON of the whole view | FR-065 and FR-073; data-model `GateView` and gate listing; plan `GateView` delta and B1 and B9 rows. Tests: the shape in `bhn-e8i`; an added item hashing with no baseline and a change to the migrated decisions alone changing the digest in `bhn-3jc` |
+| P1, the evidence and selector rules conflict on one reread | The evidence-digest mismatch itself changes no item's state. FR-067 still decides the selector's additions, and both can come from the same reread | FR-068; plan B7 row; quickstart section 5. Test of both on one reread in `bhn-s500q` |
+| P1, the tool-boundary tests are assigned before the tool exists | The request, `GateView` and service tests stay in B1 and B9. Publishing `TransitionPayload.gate_view` and the real chain tests are spec 001 B11's, in bead `bhn-mol-g7o.16`, which the lead filed. The lead also moved r1's four `flow.transition` shape-error cases there, and B1 keeps them as a request-contract test | FR-072, FR-073; plan `TransitionPayload` delta owner and B1 and B9 rows; quickstart sections 1 and 6; For other specs. `bhn-e8i` and `bhn-3jc` drop the chain tests, and `bhn-mol-g7o.16` gains the four shape-error cases |
+
+Changed in place, all new in this PR: FR-062, FR-065, FR-068, FR-072 and FR-073. Superseded, with the old text under
+History: FR-001's `decision`. No new FR.
+
+Task beads changed, each with an "Analyze r2 2026-12-10" paragraph after the old text: `bhn-e8i`, `bhn-xuc`,
+`bhn-3jc` and `bhn-s500q`, and spec 001's `bhn-mol-g7o.16`. No task or edge was added.
+
 ## Checklists
 
 | | Before | After |
@@ -150,11 +170,16 @@ Task beads changed, each with an "Analyze r1 2026-12-10" paragraph after the old
   interpreter's write boundary calls this spec's view rebuild inside its lock span (FR-065). Callers change: an
   approval that omits `listing_sha256` is refused with `approval.view_stale`, and the refusal gives the digest. So
   the existing approval-only caller, the release next action of the stage check included, needs one replay. This is
-  a 0.x break of the provisional request (FR-073).
-- **Spec 001 follow-up, for the lead to file (review r1)**: spec 001's `flow/transition` `TransitionPayload` gains
-  an optional `gate_view`, a `GateView` from `flow/flow`, and its human-gate next action carries `listing_sha256`
-  in `arguments`. The `approval.view_stale` refusal carries the fresh view in `gate_view` and a replay next action
-  with the fresh digest (FR-073). The plan's contract deltas list the field with owner B1.
+  a 0.x break of the provisional request (FR-073). The request accepts the release action's `decision: {gate:
+  release, status: approved}` unchanged, and an ambiguous provisional request without `to` is refused with
+  `flow.transition.target_ambiguous` (FR-062, review r2).
+- **Spec 001, `bhn-mol-g7o.16`** (filed by the lead, review r2, under spec 001's B11): spec 001's `flow/transition`
+  `TransitionPayload` gains an optional `gate_view`, a `GateView` from `flow/flow` (B1), and its human-gate next
+  action carries `listing_sha256` in `arguments`. The `approval.view_stale` refusal carries the fresh view in
+  `gate_view` and a replay next action with the fresh digest (FR-073). The bead owns the chain tests through the real
+  `flow.transition` tool: the view, a stale edit, the refusal and the replay, and spec 011's
+  `chain.validation.argument_invalid` for channel `form`, channel `auto`, a blank `by` and a blank `quote` (FR-072).
+  The plan's contract deltas name it as the field's owner.
 - **Spec 007**: until it files the concept, envelope and joint subjects task that `bhn-og48l` waits on, records
   holding those kinds can't get a human-gate approval (FR-069). The lead still has to file that task, as the tasks
   step reported.

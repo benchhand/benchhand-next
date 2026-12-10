@@ -15,9 +15,9 @@ contracts.
 
 | Field | Meaning | Rule |
 | --- | --- | --- |
-| `to` | the stage the step moves to | `release` for the edgeless release gate, its one exception; for a recorded step of a staged gate, the recorded transition's `to` or absent; otherwise optional only when one declared edge leaves the current stage (FR-062) |
+| `to` | the stage the step moves to | `release` for the edgeless release gate, its one exception; for a recorded step of a staged gate, the recorded transition's `to`, or absent unless the provisional request is ambiguous (`flow.transition.target_ambiguous`); otherwise optional only when one declared edge leaves the current stage (FR-062) |
 | `version` | the built version the step decides on | required for a provisional step (FR-020) |
-| `decision` | `void`, a VOID the user names | needs `approval` and a provisional to withdraw (FR-010) |
+| `decision` | `void`, a VOID the user names, or spec 001's release marker `{gate: release, status: approved}` | a VOID needs `approval` and a provisional to withdraw (FR-010); the release marker goes with `to: release`, and its approval still needs `listing_sha256` (FR-062) |
 | `approval` | `{channel, by, quote}` | channel `chat` or `app`; `by` and `quote` non-blank; never `form` or `auto` (FR-002) |
 | `listing_sha256` | the digest of the gate view the user saw | required on a request that approves a human gate; the human-gate next action carries it in `arguments`; rechecked inside the write boundary (FR-065, FR-073) |
 
@@ -69,20 +69,22 @@ scope, also when `change.items` is empty.
 
 ### Gate view (`flow/flow`, B1) and its carrier (spec 001's `flow/transition`)
 
-`GateView` is `{gate, transition?, version, entries, incomplete_scope, evidence_sha256?, listing_sha256}`
-(FR-065, FR-073):
+`GateView` is `{gate, transition?, version, items, migrated_decisions, evidence_blockers, incomplete_scope,
+evidence_sha256?, listing_sha256}` (FR-065, FR-073). Its four sections match the card:
 
 | Field | Meaning |
 | --- | --- |
 | `gate`, `transition`, `version` | the gate, its resolved edge `{from, to}` (none on the edgeless release gate) and the version |
-| `entries` | every listed entry: its kind, id and state, its baseline decision id and its diff identity (the baseline's version and fingerprint, and the current fingerprint); an `unreadable` or `removed` entry has no fingerprint field |
+| `items` | `{kind, id, status, baseline?, fingerprint?, diff, truncated}`, with status `changed`, `added`, `removed` or `unreadable`. `baseline` is `{decision, version, fingerprint}` (FR-066), absent on an `added` item and never filled in for one. `fingerprint` is the current one, absent on a `removed` or `unreadable` item. `diff` is the rendered diff as text, cut at a constant per-item cap, and `truncated` is true when it was cut |
+| `migrated_decisions` | each unconfirmed migrated decision, by its id and its gate-key trace (FR-040, FR-042) |
+| `evidence_blockers` | each evidence blocker, by the decision it names and that decision's stored `evidence_sha256` (FR-068) |
 | `incomplete_scope` | `{kind, id, path?}` for each never-approved item that can't be fingerprinted; an approval is refused while it isn't empty (FR-069) |
 | `evidence_sha256` | the current evidence digest; absent when spec 007 gives none, and an approval is then refused with `approval.evidence_unavailable` (FR-068) |
-| `listing_sha256` | `digest()` over the canonical view: all the fields above |
+| `listing_sha256` | the sha256 of the canonical JSON of the whole view, every section above included (FR-025's `digest()`) |
 
 Spec 001's `TransitionPayload` gains an optional `gate_view`: the view the human-gate next action offers, and the
 fresh view of an `approval.view_stale` refusal, whose replay next action carries the fresh `listing_sha256` in
-`arguments`. `common/finding` doesn't change.
+`arguments`. That field is spec 001's, in bead `bhn-mol-g7o.16`. `common/finding` doesn't change.
 
 ## In-process entities, which are not wire shapes
 
@@ -96,7 +98,9 @@ fresh view of an `approval.view_stale` refusal, whose replay next action carries
 - **Gate listing**: what each human gate shows, built in process and published as the `GateView` above, with its
   `listing_sha256` (FR-065). It holds the changed items with their diffs against their baselines, the additions, the
   removals, the unreadable items, the incomplete scope, the evidence blockers and, in its "migrated decisions"
-  section, the unconfirmed migrated decisions (FR-040, FR-064). The `gate-packet` capability renders it.
+  section, the unconfirmed migrated decisions (FR-040, FR-064). The view's `items`, `migrated_decisions`,
+  `evidence_blockers` and `incomplete_scope` sections carry them, each item with its diff inline. The `gate-packet`
+  capability renders it.
 
 ## State of one approved item
 

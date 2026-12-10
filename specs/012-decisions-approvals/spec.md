@@ -321,8 +321,11 @@ equal, and run the migrate reference test.
 
 - **FR-001**: The flow contract MUST publish `TransitionRequest`, `{to?, version?, decision?, approval?,
   listing_sha256?}`, as the request of `flow.transition`, and MUST remove `GateDecisionRequest`. `to` names the stage,
-  `version` the built version, `decision` a `void`, `approval` the human channel, who decided and their words, and
+  `version` the built version, `decision` a `void` or spec 001's release marker (FR-062), `approval` the human
+  channel, who decided and their words, and
   `listing_sha256` the gate listing the user saw (FR-065). The generated files and the reference pages MUST follow.
+  Superseded by FR-062 (bead `bhn-px53.speckit.analyze`, review r2 of PR #330): `decision` also takes spec 001's
+  release marker `{gate: release, status: approved}`. History: "`decision` a `void`".
   Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-001): the request gains `listing_sha256`. History: the
   request was `{to?, version?, decision?, approval?}`.
   The removal is breaking, so the breaking-change check reports it and `docs/contract/versioning.md` announces it
@@ -668,23 +671,38 @@ equal, and run the migrate reference test.
 **Analyze 2026-12-10**
 
 - **FR-062**: The engine MUST resolve a request's target in this order. Source: critique C2, checklist API CHK002,
-  review r1 of PR #330.
+  reviews r1 and r2 of PR #330.
   1. **The release gate.** The edgeless release gate (FR-054) is the one target that sits on no edge, and the one
      exception to edge selection. A request with `to: release` at stage `release` MUST run as spec 001's release step
-     (spec 001 FR-057) and never go through edge selection. Spec 001's release next action and its replay with the
-     user's approval (`specs/001-flow-engine-gate-policy/spec.md:215`, its FR-057) stay as they are.
+     (spec 001 FR-057) and never go through edge selection. The request MUST accept spec 001's release marker,
+     `decision: {gate: release, status: approved}`, the one `decision` value besides `void`, so spec 001's release
+     next action passes request validation unchanged (`specs/001-flow-engine-gate-policy/spec.md:215`, `:519`).
+     FR-062 keeps the release target, not the old one-call approval: the release approval needs `listing_sha256`
+     like every human-gate approval (FR-065). A release approval without it MUST be refused with
+     `approval.view_stale` and the fresh `gate_view`, so the caller replays once (FR-073). A test MUST send the exact
+     action of spec 001: it passes request validation, is refused with the fresh view, and its replay with the fresh
+     digest passes.
   2. **A recorded step.** An approval of a staged gate's human step, a repeat of its provisional step (FR-023) and
      a user-named VOID (FR-010) MUST resolve against the recorded gate, transition and version first, when the gate's
-     provisional decision on the request's `version` is recorded and has already advanced the stage. A `to`, when
-     given, MUST equal the recorded transition's `to`, and a request whose `to` differs MUST be refused
-     with `decision.transition_undeclared`. In the hybrid fixture, once `layout_freeze`'s provisional step has moved
+     provisional decision on the request's `version` is recorded and has already advanced the stage. A request whose
+     `to` equals the recorded transition's `to` resolves to that step. A request whose `to` names another stage has
+     no recorded step and goes to step 3. In the hybrid fixture, once `layout_freeze`'s provisional step has moved
      `layout → parts`, its approval, its repeat and its VOID resolve to `layout_freeze` and `layout → parts`, not to
      the edge that leaves `parts`, which belongs to another gate.
+
+     A provisional request without `to` is ambiguous when it can mean either of two things: a repeat of a step
+     already recorded on this version, or the first call for a gate on an edge that leaves the current stage. An
+     ambiguous request MUST carry `to`. Without it, the request MUST be refused with
+     `flow.transition.target_ambiguous`, naming both candidate edges and writing nothing. Once `to` is given, the
+     recorded step comes first as above. In the hybrid fixture, after `layout → parts` on version `v3`, a provisional
+     request for `v3` with `to: parts` returns the existing `layout_freeze` decision and writes nothing. One with
+     `to: detail` starts the `parts` gate's step on `parts → detail`, and one without `to` is refused. B5 tests the
+     three requests.
   3. **Outgoing-edge selection**, only for a request with no recorded step. The candidates are the flow's declared
      edges that leave the current stage. With one candidate, `to` MAY be omitted and selects it. With two or more,
      `to` MUST name one, and a request without it MUST be refused with `decision.target_ambiguous`, writing nothing,
-     with one `next_actions` entry per candidate stage. A `to` that names no candidate MUST be refused with
-     `decision.transition_undeclared` (FR-016).
+     with one `next_actions` entry per candidate stage. A `to` that names neither the recorded step nor a candidate
+     MUST be refused with `decision.transition_undeclared` (FR-016).
 
   A test MUST cover each recorded-step call after the stage advanced, on the hybrid fixture's `layout_freeze`: the
   approval (B9), the repeat (B5) and the VOID (B2).
@@ -704,19 +722,32 @@ equal, and run the migrate reference test.
   (FR-068). The gate card's "migrated decisions" section holds the migrated decisions alone (FR-040). A decision
   through channel `auto` confirms nothing, and every entry stays listed for the next gate with a person's approval. Source: critique C1, checklist approvals CHK013
   and CHK014.
-- **FR-065**: The gate listing of FR-034, published as a `GateView` (FR-073), MUST carry `listing_sha256`:
-  `digest()` (FR-025) over the canonical gate view the user sees. The view holds the gate id, the resolved transition
-  `{from, to}` (none on the edgeless release gate), the version, every listed entry, the `incomplete_scope` entries
-  (FR-069) and the evidence digest (FR-068). Each listed entry holds its kind, id and state, its baseline decision id
-  (FR-066) and its diff identity: the baseline's version and fingerprint and the current fingerprint, which fix the
-  diff shown. An entry with no fingerprint is encoded by its status, `unreadable` or `removed`, with no fingerprint
-  field, and no value is made up for it. A request that approves a human gate MUST carry the `listing_sha256` of the
+- **FR-065**: The gate listing of FR-034, published as a `GateView` (FR-073), MUST carry `listing_sha256`, the
+  sha256 of the canonical JSON (FR-025's `digest()`) of the whole view the user sees, every section included, with
+  only `listing_sha256` itself left out. The view holds the gate id, the resolved transition `{from, to}` (none on
+  the edgeless release gate), the version, the evidence digest (FR-068) and four typed sections that match the card:
+  - `items`: each item `{kind, id, status, baseline?, fingerprint?, diff, truncated}`, with status `changed`,
+    `added`, `removed` or `unreadable`. `baseline` is `{decision, version, fingerprint}`, the item's baseline
+    decision (FR-066) with its version and fingerprint. It is present on a `changed`, `removed` and `unreadable`
+    item and absent on an `added` one, which has no baseline, and no value is ever made up for it. `fingerprint` is
+    the current fingerprint, absent on a `removed` or `unreadable` item. `diff` is the item's rendered diff as text,
+    inline, so the caller needs no other source: baseline values against current values, an added or removed item
+    against nothing, and for an `unreadable` item the file that doesn't read. Each `diff` is cut at a per-item cap
+    that is a constant, so one record gives one view and one digest, and `truncated` is true when it was cut.
+  - `migrated_decisions`: each unconfirmed migrated decision (FR-040, FR-042), by its id and its gate-key trace.
+  - `evidence_blockers`: each evidence blocker (FR-068), by the decision it names and that decision's stored
+    `evidence_sha256`.
+  - `incomplete_scope`: each never-approved item that can't be fingerprinted (FR-069).
+
+  A request that approves a human gate MUST carry the `listing_sha256` of the
   view the user saw. Inside the write boundary's lock span the engine MUST rebuild the view from the record as read
   there and compare the two digests. A request without it, or with one that differs, MUST be refused with
   `approval.view_stale`, writing nothing, and the refusal carries the fresh view and its digest (FR-073). Tests MUST
   cover an edit of an approved item after the view and before the request, a newly removed item, a newly listed
-  migrated decision, a request for another edge through the same gate, and a baseline that changed while the item's
-  current fingerprint stayed the same. Source: security review SEC-001, review r1 of PR #330.
+  migrated decision, a request for another edge through the same gate, a baseline that changed while the item's
+  current fingerprint stayed the same, an `added` item that hashes with no baseline, and a change to the
+  `migrated_decisions` list alone that changes the digest. Source: security review SEC-001, reviews r1 and r2 of
+  PR #330.
 - **FR-066**: An effective decision is a gate decision with status `approved` that no `void` withdraws, or a design
   decision with status `accepted`. Only an effective gate decision with a person's approval (channel `chat` or
   `app`), or an accepted design decision, confirms anything. Its `scope`, `removes` and `confirms` count. Those of a
@@ -745,14 +776,17 @@ equal, and run the migrate reference test.
   `evidence_sha256` of the highest-numbered effective decision with a person's approval no longer matches the
   assessment's canonical digest after a reread, FR-033 applies, and the unconfirmed-items service MUST list an
   evidence blocker, `approval.evidence_changed`, naming the decision, whether or not an item's fingerprint changed.
-  Items whose fingerprints changed are `changed_since_approval` by FR-028, no other item changes state, and the stage
-  stays (FR-029). A freeze and the release refusal MUST refuse while the blocker is listed. The next human gate lists
+  Items whose fingerprints changed are `changed_since_approval` by FR-028, and the stage stays (FR-029). The evidence
+  mismatch itself changes no item's state. FR-067 still governs the selector's additions, and both can come from the
+  same reread: an item the selector picks on that reread is `changed_since_approval` by FR-067, and the blocker is
+  listed by this FR. A test MUST cover both on one reread. A freeze and the release refusal MUST refuse while the
+  blocker is listed. The next human gate lists
   it, and that gate's approval, which records the current digest, clears it (FR-064). When spec 007 gives no current
   digest, as for a failed read (spec 007 FR-041 and FR-044: no partial digest), an approval MUST be refused with
   `approval.evidence_unavailable`, writing nothing, and the gate view has no `evidence_sha256`. Two cases stay apart:
   a decision with no stored `evidence_sha256`, a legacy one in the 2.0.0 shape, is accepted with FR-063's warning and
   gives no blocker; a decision whose stored digest was checked and matched gives no blocker and no warning. Source:
-  security review SEC-002, checklist approvals CHK008, review r1 of PR #330.
+  security review SEC-002, checklist approvals CHK008, reviews r1 and r2 of PR #330.
 - **FR-069**: An item the record holds whose fingerprint can't be computed, because a file it relies on doesn't
   read or its kind has no evidence subject yet (FR-048, bead `bhn-og48l`), MUST NOT be left out, or read as
   `approved` or as `removed`, and it gets the finding `approval.item_unreadable` naming the item and the path. An
@@ -794,29 +828,36 @@ equal, and run the migrate reference test.
   `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_checks_unknown`,
   `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and
   `approval.item_unreadable` (FR-069), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042),
-  `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068) and `approval.selector_failed` (FR-067).
-  Each boundary has its test in the row that owns it: a tool-boundary test of the shape errors in B1, and each
-  writer, validate or engine code in its own row. Source: checklist API CHK006, review r1 of PR #330.
+  `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068), `approval.selector_failed` (FR-067) and
+  `flow.transition.target_ambiguous` (FR-062, an ambiguous provisional request).
+  Each boundary has its test in the row that owns it. B1's request-contract test refuses the four shape errors
+  against the `TransitionRequest` schema that spec 011's validation applies. The real `flow.transition` chain test
+  of those four cases is spec 001's, in bead `bhn-mol-g7o.16` under spec 001's B11, which creates the tool. Each
+  writer, validate or engine code has its test in its own row. Source: checklist API CHK006, reviews r1 and r2 of
+  PR #330.
 - **FR-073**: The gate view MUST reach the caller through named contract surfaces. B1 adds `GateView` to `flow/flow`,
-  `{gate, transition?, version, entries, incomplete_scope, evidence_sha256?, listing_sha256}`, and spec 001's
-  `TransitionPayload` gains an optional `gate_view`, a `GateView`. That field is a spec 001 follow-up, and
-  `common/finding` doesn't change. Spec 001's human-gate next action, the `flow.transition` call with `needs_user`
-  true that already names the transition to replay, MUST carry the view's `listing_sha256` in its `arguments`. The
-  `flow.transition` result that offers it MUST carry the view in `gate_view`. The `approval.view_stale` refusal MUST
-  carry the fresh view in `gate_view` and a replay next action whose `arguments` hold the fresh `listing_sha256`, so a
-  chat caller can show the view again and replay it in one more call. This is a 0.x break of the provisional
-  `flow/flow` request, which `docs/contract/versioning.md` announces with B1's bump. An approval that omits the digest
-  is refused, and the refusal gives the digest. So a caller that sends only the approval, as spec 001's callers do
-  today (spec 001 FR-013, FR-057), needs one replay. That includes the release next action of the stage check, which
-  carries no view. An end-to-end test through `flow.transition` MUST show the view, an edit after it, the refusal
-  with the fresh view, the replay with the fresh digest, and the approval passing. Source: review r1 of PR #330.
+  `{gate, transition?, version, items, migrated_decisions, evidence_blockers, incomplete_scope, evidence_sha256?,
+  listing_sha256}` (FR-065), and spec 001's `TransitionPayload` gains an optional `gate_view`, a `GateView`. That
+  field is spec 001's, in bead `bhn-mol-g7o.16`, and `common/finding` doesn't change. Spec 001's human-gate next
+  action, the `flow.transition` call with `needs_user` true that already names the transition to replay, MUST carry
+  the view's `listing_sha256` in its `arguments`. The `flow.transition` result that offers it MUST carry the view in
+  `gate_view`. The `approval.view_stale` refusal MUST carry the fresh view in `gate_view` and a replay next action
+  whose `arguments` hold the fresh `listing_sha256`, so a chat caller can show the view again and replay it in one
+  more call. This is a 0.x break of the provisional `flow/flow` request, which `docs/contract/versioning.md`
+  announces with B1's bump. An approval that omits the digest is refused, and the refusal gives the digest. So a
+  caller that sends only the approval, as spec 001's callers do today (spec 001 FR-013, FR-057), needs one replay.
+  That includes the release next action of the stage check, which carries no view (FR-062 step 1). B9's service
+  test MUST show the view, an edit after it, the refusal with the fresh view, the replay with the fresh digest, and
+  the approval passing. The same sequence through the real `flow.transition` tool, with the view in
+  `TransitionPayload.gate_view`, is bead `bhn-mol-g7o.16`'s test. Source: reviews r1 and r2 of PR #330.
 
 ### Key Entities
 
 - **Decision record**: one `hw/decisions/DR-###-<slug>.md` file; a gate decision or a design decision. Its number is
   its identity and never changes; its slug follows its title.
 - **Decision index**: `hw/decisions/index.md`, derived from the decisions on every write; never read as a decision.
-- **Transition request**: what `flow.transition` takes: target stage, version, an optional `void`, and the approval.
+- **Transition request**: what `flow.transition` takes: target stage, version, an optional `void` or spec 001's
+  release marker (FR-062), the approval and the listing digest (FR-065).
 - **Approval**: channel (`chat`, `app` or `auto`), who decided and the quoted words.
 - **Transition**: the `from` and `to` stages of a declared flow edge that a gate decision approves.
 - **Approval scope**: the approved items of a human-gate decision, each with kind, id and fingerprint: every item of
