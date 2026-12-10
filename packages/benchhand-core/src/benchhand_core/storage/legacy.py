@@ -41,14 +41,20 @@ class LegacyPathRefusedError(OSError):
 
 
 class LegacyTree:
-    """The folder `hw/` at `path`, held open, or an absent one (`root` None), from which every read finds nothing."""
+    """The folder `hw/` at `path`, held open, or an absent one (`root` None), from which every read finds nothing.
+    `unopened` keeps why a `hw/` that exists could not be opened, for a caller that must not read it as absent."""
 
     def __init__(
-        self, root: SafeRoot | None, path: Path | None = None, refused: PathRefusal | None = None
+        self,
+        root: SafeRoot | None,
+        path: Path | None = None,
+        refused: PathRefusal | None = None,
+        unopened: OSError | None = None,
     ) -> None:
         self._root = root
         self._path = path
         self._refused = refused  # `hw/` itself was refused: every read raises it
+        self.unopened = unopened
 
     def _inner(self, rel: str) -> str | None:
         """`rel` below `hw/`, None for `hw` itself; a path elsewhere is a programming error."""
@@ -142,23 +148,30 @@ class LegacyTree:
             return sorted(os.listdir(held.fd))
 
 
+def _unopened(failure: OSError) -> LegacyTree:
+    """The empty tree of a `hw/` that could not be opened, keeping `failure` unless `hw/` is absent."""
+    absent = isinstance(failure, (FileNotFoundError, NotADirectoryError))
+    return LegacyTree(None, unopened=None if absent else failure)
+
+
 @contextmanager
 def legacy_tree(layout: ProjectLayout) -> Iterator[LegacyTree | None]:
     """The prototype record `hw/` of `layout`, held for the block; None with `legacy_record` off, and then
-    nothing under `hw/` is opened. A project with no `hw/`, or whose folder can't be opened, reads as empty."""
+    nothing under `hw/` is opened. A project with no `hw/`, or whose folder can't be opened, reads as empty;
+    the tree's `unopened` tells the second apart."""
     if layout.legacy_root is None:
         yield None
         return
     try:
         anchor = ProjectAnchor.open(layout)
-    except OSError:
-        yield LegacyTree(None)
+    except OSError as failure:
+        yield _unopened(failure)
         return
     with anchor:
         try:
             root = anchor.root(RootName.legacy)
-        except OSError:
-            yield LegacyTree(None)
+        except OSError as failure:
+            yield _unopened(failure)
             return
         if isinstance(root, PathRefusal):
             yield LegacyTree(None, refused=root)
