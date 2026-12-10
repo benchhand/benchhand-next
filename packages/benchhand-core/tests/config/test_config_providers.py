@@ -874,12 +874,12 @@ def test_what_the_loader_hands_on_passes_the_published_schema(tmp_path: Path, pr
 # --- The schema reference: the loader finds the selection under every spelling the validator takes (r2, P1) ---
 
 
-def _spellings(root: str) -> dict[str, str]:
-    """Every way to spell ``root`` that the validator resolves to that contract's root, as
-    ``benchhand_contracts.validation.root_schema_id`` lists them."""
+def _aliases(root: str) -> dict[str, str]:
+    """Every way but ``root`` itself to spell it that the validator resolves to that contract's root, as
+    ``benchhand_contracts.validation.root_schema_id`` lists them. Each one fails if the loader keys the selection
+    by the reference as written: the canonical ``$id`` is a control that passes either way, so it is not here."""
     scheme, rest = root.split(":", 1)
     return {
-        "the-id": root,
         "a-trailing-hash": root + "#",
         "an-upper-case-scheme": scheme.upper() + ":" + rest + "#",
         "an-empty-query": root + "?#",
@@ -909,7 +909,10 @@ CONTRACTS = {
 SPELLED = [
     pytest.param(contract, spelling, id=f"{contract}-{label}")
     for contract, (root, *_) in CONTRACTS.items()
-    for label, spelling in _spellings(root).items()
+    for label, spelling in _aliases(root).items()
+]
+CANONICAL = [
+    pytest.param(contract, root, id=f"{contract}-the-id") for contract, (root, *_) in CONTRACTS.items()
 ]
 
 
@@ -920,14 +923,7 @@ def _selected(loaded: LoadedConfig[Any]) -> list[str] | None:
     return _selected_in_config(loaded)
 
 
-@pytest.mark.parametrize(("contract", "spelling"), SPELLED)
-def test_a_refused_project_select_selects_none_under_every_spelling_of_the_contract(
-    tmp_path: Path, contract: str, spelling: str
-) -> None:
-    """PR #213 review r2, P1: the validator takes a contract's ``$id`` in more than one spelling, and the loader
-    found the selection by the exact string, so with a trailing ``#`` a refused project ``select`` let the user's
-    list show through in the merged config, and the standalone handoff said no selection, which is all authorized.
-    Under each spelling both outputs select none."""
+def _assert_a_refused_project_select_selects_none(tmp_path: Path, contract: str, spelling: str) -> None:
     _, model, user, project = CONTRACTS[contract]
 
     loaded = load_config(_paths(tmp_path, user=user, project=project), schema_id=spelling, model=model)
@@ -935,6 +931,26 @@ def test_a_refused_project_select_selects_none_under_every_spelling_of_the_contr
     assert [finding.code for finding in loaded.findings] == [SETTINGS_INVALID_VALUE]
     assert _selected(loaded) == []
     assert loaded.providers.selected == frozenset()
+
+
+@pytest.mark.parametrize(("contract", "spelling"), SPELLED)
+def test_a_refused_project_select_selects_none_under_every_alias_of_the_contract(
+    tmp_path: Path, contract: str, spelling: str
+) -> None:
+    """PR #213 review r2, P1: the validator takes a contract's ``$id`` in more than one spelling, and the loader
+    found the selection by the exact string, so with a trailing ``#`` a refused project ``select`` let the user's
+    list show through in the merged config, and the standalone handoff said no selection, which is all authorized.
+    Under each alias both outputs select none."""
+    _assert_a_refused_project_select_selects_none(tmp_path, contract, spelling)
+
+
+@pytest.mark.parametrize(("contract", "spelling"), CANONICAL)
+def test_a_refused_project_select_selects_none_under_the_canonical_id(
+    tmp_path: Path, contract: str, spelling: str
+) -> None:
+    """The control for the aliases above: the canonical ``$id`` passed before the canonicalisation too, so a
+    failure here is not about it."""
+    _assert_a_refused_project_select_selects_none(tmp_path, contract, spelling)
 
 
 UNRECOGNISED = {

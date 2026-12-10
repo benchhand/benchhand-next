@@ -21,12 +21,13 @@ import copy
 import json
 import math
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from typing import Any
+from urllib.parse import unquote, urldefrag
 
 import attrs
 import regress
@@ -108,11 +109,47 @@ def root_schema_id(schema_id: str) -> str | None:
     return found if root is node else None
 
 
+# What ``referencing`` raises for a reference that points at nothing. A non-numeric index into an array, or a
+# malformed $id on the way, is a ValueError. A pointer through a scalar is a TypeError below a boolean and an
+# AttributeError below other scalars or a schema whose $id is no string.
+_LOOKUP_FAILURES = (Unresolvable, ValueError, TypeError, AttributeError)
+
+
+def _look_up(resolver: Resolver, ref: str) -> Any:
+    """``resolver.lookup(ref)``, refusing a pointer that steps through a string. ``referencing`` indexes a
+    string as a sequence, so ``…/required/0/0`` would give the first character of a name (PR #315 review r1).
+    It walks the pointer as ``referencing`` does (the fragment of a ``#…`` ref taken verbatim, decoded before it
+    is split) over the document one lookup gives, then applies the fragment through that lookup's resolver, so
+    a retrieving registry fetches the document once and a relative ref keeps its base (reviews r2, r3)."""
+    head, sep, raw = ref.partition("#")
+    fragment = raw if not head else urldefrag(ref).fragment
+    if not sep or not fragment.startswith("/"):
+        return resolver.lookup(ref)
+    document = resolver.lookup(f"{head}#")
+    _refuse_a_step_through_a_string(document.contents, fragment, ref)
+    # The document's resolver has its URI as base, so the fragment alone points into the same document.
+    return document.resolver.lookup(f"#{fragment}")
+
+
+def _refuse_a_step_through_a_string(contents: Any, fragment: str, ref: str) -> None:
+    for segment in unquote(fragment[1:]).split("/"):
+        if isinstance(contents, str):
+            raise Unresolvable(ref=ref)
+        try:
+            if isinstance(contents, Sequence):
+                contents = contents[int(segment)]
+            else:
+                contents = contents[segment.replace("~1", "/").replace("~0", "~")]
+        except (LookupError, ValueError, TypeError):
+            return  # The lookup itself refuses the ref.
+
+
 def _resolved(schema_id: str) -> Any:
     """The packaged schema at ``schema_id`` itself, not a copy, by the resolver the validator uses."""
+    resolver = _registry().resolver()
     try:
-        return _registry().resolver().lookup(schema_id).contents
-    except (Unresolvable, ValueError) as error:  # A non-numeric index into an array is a ValueError.
+        return _look_up(resolver, schema_id).contents
+    except _LOOKUP_FAILURES as error:
         raise UnknownSchemaError(schema_id) from error
 
 
@@ -307,8 +344,8 @@ def _validator(schema_id: str) -> Any:
 
 def _validator_in(registry: Registry, schema_id: str) -> Any:
     try:
-        registry.resolver().lookup(schema_id)
-    except Unresolvable as error:
+        _look_up(registry.resolver(), schema_id)
+    except _LOOKUP_FAILURES as error:
         raise UnknownSchemaError(schema_id) from error
     return ContractValidator({"$ref": schema_id}, registry=registry)
 
@@ -434,10 +471,8 @@ _Node = tuple[Any, Resolver]
 
 def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     try:
-        resolved = resolver.lookup(ref)
-    # A non-numeric index into an array, or a malformed $id on the way, is a ValueError; a pointer through a
-    # scalar, or through a schema whose $id is no string, is an AttributeError in referencing.
-    except (Unresolvable, ValueError, AttributeError):
+        resolved = _look_up(resolver, ref)
+    except _LOOKUP_FAILURES:
         return []
     return [(resolved.contents, resolved.resolver)]
 
