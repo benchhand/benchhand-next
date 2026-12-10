@@ -43,6 +43,7 @@ direction: right
     label: "recovered_seal  «type»"
     shape: sql_table
     "version": "version" { constraint: "req" }
+    "completed": "recovery_step = claim|carried_checks|managed_files|staging_…" { constraint: "req" }
   }
 }
 
