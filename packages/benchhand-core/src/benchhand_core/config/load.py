@@ -102,7 +102,7 @@ RETIRED_KEYS: dict[KeyPath, str] = {
     ("cel", "max_source_bytes"): "a rule-list source is read up to the fixed 4 MiB text-read cap",
     ("cel", "max_artifact_bytes"): "a bundle, manifest or descriptor set is bounded at a fixed 4 MiB",
     ("cel", "max_json_depth"): "CEL JSON nesting is bounded at a fixed 64 levels",
-    ("cel", "max_expression_depth"): "CEL expression nesting is bounded at a fixed 64 levels",
+    ("cel", "max_expression_depth"): "CEL expression nesting is bounded at the CEL parser's fixed 32 levels",
     ("cel", "compile_timeout_seconds"): "a compile may run for a fixed 10 seconds",
     ("cel", "max_output_bytes"): "a compile's output is bounded at a fixed 1 MiB",
     ("cel", "max_error_bytes"): "a compile's error stream is bounded at a fixed 64 KiB",

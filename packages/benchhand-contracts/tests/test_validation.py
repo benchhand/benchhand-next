@@ -321,8 +321,30 @@ def test_root_schema_id_refuses_each_spelling_the_validator_refuses(spelling: st
 
 
 def test_root_schema_id_of_a_part_of_a_contract_is_none() -> None:
+    assert validation.root_schema_id(f"{SETTINGS_ID}#/$defs/PinnedManifest/required/0") is None
     assert validation.root_schema_id(f"{CONTRACTS}config/benchhand.schema.json#/properties/providers") is None
     assert validation.root_schema_id(f"{SETTINGS_ID}#/$defs/PinnedManifest") is None
+
+
+BELOW_A_SCALAR = {
+    "a-boolean": "#/$defs/PinnedManifest/additionalProperties/x",
+    "an-array-item": "#/$defs/PinnedManifest/required/0/x",
+    "a-character-of-a-string": "#/$defs/PinnedManifest/required/0/0",
+    "a-character-through-an-encoded-slash": "#/$defs/PinnedManifest/required/0%2F0",
+}
+
+
+@pytest.mark.parametrize("fragment", BELOW_A_SCALAR.values(), ids=BELOW_A_SCALAR.keys())
+def test_a_pointer_below_a_scalar_is_an_unknown_schema_not_a_type_error(fragment: str) -> None:
+    """PR #213 round-3 review: ``referencing`` raises a TypeError below a boolean schema, which escaped the
+    documented ``UnknownSchemaError`` of every function that takes a reference."""
+    spelling = SETTINGS_ID + fragment
+    with pytest.raises(UnknownSchemaError):
+        validation.root_schema_id(spelling)
+    with pytest.raises(UnknownSchemaError):
+        schema_at(spelling)
+    with pytest.raises(UnknownSchemaError):
+        violations(spelling, {})
 
 
 # A recursive YAML alias builds a list or mapping that holds itself. No JSON text can write one, so the walk
@@ -528,3 +550,27 @@ def test_a_rejected_property_name_is_refused_at_the_member_without_quoting_the_k
     found = violations(profiles, {"profiles": {"Bad Name": {}}})
     named = [violation for violation in found if violation.schema_path.endswith("/propertyNames/pattern")]
     assert [(violation.pointer, violation.quote) for violation in named] == [("/profiles/Bad Name", None)]
+
+
+def test_a_relative_reference_resolves_against_its_own_base_through_the_string_guard() -> None:
+    """PR #315 review r3: the guard looked the document up, then resolved the relative ref again from the
+    document's own URI, which named a different document."""
+    choice = {"type": "string"}
+    registry = Registry().with_resources(
+        [
+            (
+                "https://example.test/root.json",
+                Resource.from_contents(
+                    {"$schema": "https://json-schema.org/draft/2020-12/schema", "$defs": {}}
+                ),
+            ),
+            (
+                "https://example.test/nested/branch.json",
+                Resource.from_contents(
+                    {"$schema": "https://json-schema.org/draft/2020-12/schema", "$defs": {"Choice": choice}}
+                ),
+            ),
+        ]
+    )
+    resolver = registry.resolver("https://example.test/root.json")
+    assert validation._look_up(resolver, "nested/branch.json#/$defs/Choice").contents == choice

@@ -604,7 +604,9 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   - a rule-list source: the fixed 4 MiB text-read cap, shared with record and flow reads;
   - a bundle, manifest or descriptor set: a fixed 4 MiB. The cap stops the read. For an oversized project bundle, FR-045 governs the recovery and the cache is rebuilt once; for an oversized benchhand or provider bundle, manifest or descriptor set, the load refuses with `cel.limit.exceeded`;
   - the JSON nesting depth: a fixed 64;
-  - the expression nesting depth: a fixed 64;
+  - the expression nesting depth: a fixed 32, the limit of cel-expr-python's parser, which the host reports as
+    `cel.limit.exceeded` (bead bhn-ronp). History: this was a fixed 64, which the parser's limit of 32 made
+    unreachable;
   - a compile's time: a fixed 10 seconds;
   - the tool's output: a fixed 1 MiB;
   - the tool's error stream: a fixed 64 KiB.
