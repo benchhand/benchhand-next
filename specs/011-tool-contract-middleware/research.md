@@ -125,8 +125,9 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 - **Decision**: the digest is the sha256 of the validated arguments, less the descriptor's idempotency key field,
   serialised as RFC 8785 (JCS) canonical JSON (FR-049, ledger 004-Q5). `digest.py` lands in B1, so that specs 003
-  and 004 reuse it without waiting on spec 008 (ledger 004-M4, 003-M10). Spec 007's `canonical_sha` in
-  `record/evidence/digest.py` is sorted-key JSON, not JCS, and that is spec 007's item.
+  and 004 reuse it without waiting on spec 008 (ledger 004-M4, 003-M10). Spec 007's evidence digest
+  (`fingerprints.digest`, once `canonical_sha` in `record/evidence/digest.py`, merged by bhn-aebo) is sorted-key
+  JSON, not JCS, and that is spec 007's item.
 - **Package**: the `rfc8785` package from PyPI, which is pure Python and Apache-2.0 licensed. That is a fact
   from memory, untested here, and the implementation task checks the licence and pins the package. A test checks
   the RFC 8785 test vectors.

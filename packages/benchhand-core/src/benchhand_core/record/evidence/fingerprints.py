@@ -133,8 +133,12 @@ def subject_key(subject: Mapping[str, Any]) -> str:
 
 
 def digest(value: Any) -> str:
-    """sha256 of `value` as canonical JSON: sorted keys, no whitespace (impact.py:172)."""
-    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    """sha256 of `value` as canonical JSON: sorted keys, no whitespace, UTF-8 (impact.py:172). The one canonical
+    JSON of record evidence: the acceptance digest and every fingerprint go through it. NaN and Infinity raise
+    ValueError (layout.py:767); any other value JSON can't hold is written as its `str`."""
+    text = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str
+    )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
