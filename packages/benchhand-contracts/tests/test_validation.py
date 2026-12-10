@@ -330,6 +330,7 @@ BELOW_A_SCALAR = {
     "a-boolean": "#/$defs/PinnedManifest/additionalProperties/x",
     "an-array-item": "#/$defs/PinnedManifest/required/0/x",
     "a-character-of-a-string": "#/$defs/PinnedManifest/required/0/0",
+    "a-character-through-an-encoded-slash": "#/$defs/PinnedManifest/required/0%2F0",
 }
 
 

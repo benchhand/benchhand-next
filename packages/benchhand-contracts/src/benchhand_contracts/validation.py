@@ -27,7 +27,7 @@ from functools import cache, lru_cache
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from typing import Any
-from urllib.parse import urldefrag
+from urllib.parse import unquote, urldefrag
 
 import attrs
 import regress
@@ -117,16 +117,30 @@ _LOOKUP_FAILURES = (Unresolvable, ValueError, TypeError, AttributeError)
 
 def _look_up(resolver: Resolver, ref: str) -> Any:
     """``resolver.lookup(ref)``, refusing a pointer that steps through a string. ``referencing`` indexes a
-    string as a sequence, so ``…/required/0/0`` would give the first character of a name (PR #315 review r1)."""
-    resolved = resolver.lookup(ref)
-    fragment = urldefrag(ref).fragment
-    if fragment.startswith("/"):
-        head = ref.partition("#")[0]
-        steps = fragment[1:].split("/")
-        for depth in range(1, len(steps)):
-            if isinstance(resolver.lookup(f"{head}#/{'/'.join(steps[:depth])}").contents, str):
-                raise Unresolvable(ref=ref)
-    return resolved
+    string as a sequence, so ``…/required/0/0`` would give the first character of a name (PR #315 review r1).
+    It walks the pointer as ``referencing`` does (the fragment of a ``#…`` ref taken verbatim, decoded before it
+    is split) over the document one lookup gives, then resolves ``ref`` through that lookup's resolver, so a
+    retrieving registry fetches the document once (review r2)."""
+    head, sep, raw = ref.partition("#")
+    fragment = raw if not head else urldefrag(ref).fragment
+    if not sep or not fragment.startswith("/"):
+        return resolver.lookup(ref)
+    document = resolver.lookup(f"{head}#")
+    _refuse_a_step_through_a_string(document.contents, fragment, ref)
+    return document.resolver.lookup(ref)
+
+
+def _refuse_a_step_through_a_string(contents: Any, fragment: str, ref: str) -> None:
+    for segment in unquote(fragment[1:]).split("/"):
+        if isinstance(contents, str):
+            raise Unresolvable(ref=ref)
+        try:
+            if isinstance(contents, list):
+                contents = contents[int(segment)]
+            else:
+                contents = contents[segment.replace("~1", "/").replace("~0", "~")]
+        except (LookupError, ValueError, TypeError):
+            return  # The lookup itself refuses the ref.
 
 
 def _resolved(schema_id: str) -> Any:
