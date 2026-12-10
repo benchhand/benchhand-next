@@ -199,7 +199,15 @@ scalar sealed_check_path extends string;
     managed_files_restored: #[".benchhand/.gitignore"],
     staging_removed: #["build-01JDQ3", "build-01JDQ2"],
     staging_retained_bytes: 1048576,
-    recovered: #{ version: "v3", completed: #["claim", "carried_checks", "managed_files", "staging_cleanup"] },
+    recovered: #{
+      version: "v3",
+      completed: #[
+        "claim",
+        "carried_checks",
+        "managed_files",
+        "staging_cleanup"
+      ],
+    },
   }
 );
 @@example(
