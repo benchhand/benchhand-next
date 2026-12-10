@@ -234,6 +234,19 @@ def with_cited_files(record: RecordView, files: Mapping[str, FileState]) -> Reco
     )
 
 
+def citations_as_read(value: Any, cited_files: Mapping[str, str]) -> Any:
+    """`value` with the sha256 beside each `artifact` it cites replaced by the state in `cited_files`
+    (`with_cited_files`), or ABSENT: a file that matches its citation leaves `value` as it was."""
+    if isinstance(value, Mapping):
+        found = {key: citations_as_read(child, cited_files) for key, child in value.items()}
+        if isinstance(value.get("artifact"), str) and "sha256" in value:
+            found["sha256"] = cited_files.get(value["artifact"], ABSENT)
+        return found
+    if isinstance(value, list):
+        return [citations_as_read(child, cited_files) for child in value]
+    return value
+
+
 class _Values:
     """The values each domain of a subject depends on (impact.py:263 `_Record`)."""
 
@@ -487,7 +500,10 @@ class _Values:
         members = {pn: self.part_values(pn) for pn in self.members(key)}
         combined: dict[str, Any] = {d: {pn: v.get(d) for pn, v in members.items()} for d in DOMAINS}
         combined["use_case"] = _without(self.use_case, "status", "decision")
-        combined.update(self._subject_view(key, combined))
+        own = self._subject_view(key, combined)
+        # the subject's own criterion and operation cite files directly, not only through its member parts
+        cited = self.record.cited_files
+        combined.update(own if cited is None else citations_as_read(own, cited))
         combined.pop("lot", None)
         for domain in OPT_IN:
             combined.pop(domain, None)

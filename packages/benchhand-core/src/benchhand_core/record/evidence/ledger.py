@@ -213,6 +213,11 @@ def _cited(entry: JsonMap) -> dict[str, object]:
     bundle = entry.get("bundle")
     if isinstance(bundle, Mapping):
         claimed[f"{bundle.get('path')}/{MANIFEST}"] = bundle.get("manifest_sha256")
+    # the entry's source and its criterion's source cite a file below design/ (paths.py `_structured`)
+    for source in (entry.get("source"), mapping(entry.get("criterion")).get("source")):
+        artifact = mapping(source).get("artifact")
+        if isinstance(artifact, str):
+            claimed[f"{documents.DESIGN}/{artifact}"] = mapping(source).get("sha256")
     return {str(path): sha for path, sha in claimed.items()}
 
 

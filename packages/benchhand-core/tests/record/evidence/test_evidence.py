@@ -689,6 +689,57 @@ def test_a_bought_part_s_cited_specification_edited_alone_makes_its_rows_stale(
     assert (result["acceptance"]["status"] == "refused") is (edit == "removed")
 
 
+# IF-004 joins no part of the record, so its acceptance row relies on its own criterion's citation alone; it is
+# made critical, which an interface must be to need acceptance evidence
+CLEARANCE_SOURCE = "manufacturing/sources/if-004-clearance.md"
+CLEARANCE = "interface.acceptance.cad_valid@IF-004#clearance"
+
+
+def cite_in_an_interface_criterion(root: Path) -> Path:
+    """Give IF-004 an acceptance criterion whose source cites a file by artifact."""
+    cited = root / "design" / CLEARANCE_SOURCE
+    cited.parent.mkdir(parents=True, exist_ok=True)
+    cited.write_text("IF-004 mounting clearance, 0.5 mm minimum\n", encoding="utf-8")
+    path = root / "design/interfaces.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    [interface] = [i for i in document["interfaces"] if i["id"] == "IF-004"]
+    source = {"kind": "test", "reference": "TST", "artifact": CLEARANCE_SOURCE, "sha256": sha256(cited)}
+    criterion = {"id": "clearance", "property": "clearance", "operator": ">=", "value": 0.5, "units": "mm"}
+    verification = {"method": "I", "evidence_required": ["cad_valid"], "stage": "layout"}
+    interface["functional"]["critical"] = {
+        "status": "known",
+        "value": True,
+        "sources": [{"kind": "user", "reference": "TST", "origin": "TST"}],
+        "basis": "user_declared",
+    }
+    interface["functional"]["acceptance"] = [
+        {"criterion": {**criterion, "source": source}, "verification": verification}
+    ]
+    write_yaml(path, document)
+    return cited
+
+
+@pytest.mark.parametrize("edit", ["removed", "changed"])
+def test_a_file_an_interface_criterion_cites_edited_alone_makes_its_acceptance_row_stale(
+    lamp_arm: Path, write_packet: WritePacket, edit: str
+) -> None:
+    """#338 r1 P0: an interface's own acceptance criterion takes its cited file as read, not the sha256 the
+    record names; the file removed or changed with no record edit makes the sealed acceptance pass stale."""
+    cited = cite_in_an_interface_criterion(lamp_arm)
+    version_sha = build(lamp_arm)
+    scope = [{"interface": "IF-004"}]
+    write_packet(lamp_arm, "interface", packet(lamp_arm, {CLEARANCE: "pass"}, scope=scope), version_sha)
+    assert statuses(run(lamp_arm))[CLEARANCE]["result"] == "pass"
+    edit_with_no_record_edit(cited, edit)
+    result = run(lamp_arm)
+    assert statuses(result)[CLEARANCE]["result"] == "stale"
+    assert (
+        statuses(result)[CLEARANCE]["reasons"][0]
+        == "its inputs changed since the version was built: interface, criterion"
+    )
+    assert (result["acceptance"]["status"] == "refused") is (edit == "removed")
+
+
 # The ledger
 
 
@@ -747,6 +798,36 @@ def test_current_qualified_evidence_passes(built: tuple[Path, str]) -> None:
     found = statuses(run(root))
     assert found[READBACK]["result"] == "pass"
     assert found[READBACK]["sources"] == ["EV-001"]
+
+
+@pytest.mark.parametrize("edit", ["removed", "changed"])
+@pytest.mark.parametrize("holder", ["criterion", "entry"])
+def test_a_file_a_ledger_source_cites_edited_alone_credits_no_pass(
+    built: tuple[Path, str], holder: str, edit: str
+) -> None:
+    """#338 r1 P0: a qualified pass whose report and subject fingerprints are unchanged credits nothing once the
+    file its criterion's source, or its own source, cites is removed or changed."""
+    root, version_sha = built
+    cited = root / "design/manufacturing/sources/readback-method.md"
+    cited.parent.mkdir(parents=True, exist_ok=True)
+    cited.write_text("readback method\n", encoding="utf-8")
+    source = {
+        "kind": "test",
+        "reference": "TST",
+        "artifact": "manufacturing/sources/readback-method.md",
+        "sha256": sha256(cited),
+    }
+    entry = ledger_entry(root, version_sha)
+    if holder == "criterion":
+        entry["criterion"]["source"] = source
+    else:
+        entry["source"] = source
+    write_ledger(root, entry)
+    assert statuses(run(root))[READBACK]["result"] == "pass"
+    edit_with_no_record_edit(cited, edit)
+    found = statuses(run(root))[READBACK]
+    assert found["result"] == "stale"
+    assert found["reasons"][0] == f"stale: EV-001 cites {cited.relative_to(root).as_posix()}, which changed"
 
 
 @pytest.mark.parametrize("result", ["planned", "unknown"])
