@@ -6,7 +6,15 @@ Read these before you install a build over an earlier one. Each note names the c
 
 The settler for legacy flow state is deleted. A build after `rc/v0.3.0-rc.3` doesn't read `.benchhand/flow/commits/`, doesn't settle anything, and refuses an interrupted settle's journal entry as `record.transaction_unrecoverable`.
 
-**If a record has legacy `.benchhand/flow/commits/` state, or an earlier settle was interrupted, complete one successful flow write or read under `rc/v0.3.0-rc.3` before you upgrade past rc.3.** Only rc.3 settles it. The settler landed with S13 (#263, `a7c0061b`), which is in rc.3 and not in rc.2, so running rc.2 doesn't help. Keep the older build's files as they are; a leftover `.benchhand/flow/commits/` folder has no effect on a newer build.
+**If a record has legacy `.benchhand/flow/commits/` state, or an earlier settle was interrupted, settle it under `rc/v0.3.0-rc.3` before you upgrade past rc.3.** Only rc.3 settles it. The settler landed with S13 (#263, `a7c0061b`), which is in rc.3 and not in rc.2, so running rc.2 doesn't help.
+
+rc.3 has no CLI or MCP command that reaches the settler, so run its Python entry point on the record, from a directory holding the rc.3 wheels (see [Install a candidate](candidates.md#install-a-candidate)). In fish:
+
+```fish
+uvx --python 3.12 --from ./benchhand-0.3.0rc3-py3-none-any.whl --with ./benchhand_core-0.3.0rc3-py3-none-any.whl --with ./benchhand_contracts-0.3.0rc3-py3-none-any.whl --with ./benchhand_provider-0.3.0rc3-py3-none-any.whl python -c 'import sys; from pathlib import Path; from benchhand_core.flow.records import read_evaluation_record; print(read_evaluation_record(Path(sys.argv[1])))' ~/path/to/project
+```
+
+A rolled-back journal entry is undone first, and then the settle runs and retires the folder. Before you upgrade, check that neither `.benchhand/record-txn/journal` nor `.benchhand/flow/` is left in the project.
 
 Superseded by security cut S26 (bead bhn-5wqf.26): history of the settler is in [ADR-0026](../adr/0026-threat-model.md), decision 6.4.
 
