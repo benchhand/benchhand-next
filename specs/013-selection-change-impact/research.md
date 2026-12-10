@@ -119,8 +119,9 @@ Each entry states the decision, the reason and the alternatives considered. All 
 
 - **Decision**: the proposal is the earliest stage whose table entry names a changed domain, never later than the
   recorded `recheck_from` (FR-026). Spec 001's engine applies it (FR-043). By the lead's ruling on D1, the table
-  is a data field on each stage in `flow.yaml`, `recheck_domains`, which spec 001 adds to `FlowStage` and fills
-  from the prototype's table.
+  is a data field on each stage of the new profile revision, `recheck_domains`, which spec 001 adds to
+  `FlowStage` and fills from the prototype's table. The legacy `flow.yaml` doesn't change (FR-078). Superseded
+  by FR-078 (bead bhn-h0b4.speckit.analyze). History: "a data field on each stage in `flow.yaml`".
 - **Rationale**: the stage outputs in `flow.yaml` cover three stages only (ground, specify, layout), so they can't
   give `detail` for an orientation change. The table is part of the stage graph, which constitution IV puts in
   `flow.yaml`. It holds no condition, so ADR-0014's CEL rule doesn't call for a rule list.
@@ -152,14 +153,17 @@ Each entry states the decision, the reason and the alternatives considered. All 
 ## R11. The recheck stamp (D2)
 
 - **Decision**: the stamp holds the stage, the gate, the decision id, the version and its manifest digest, a
-  manifest of the staged record files with its digest (FR-048), and spec 007's expected-obligation digest
-  (`assess.py:432`). It binds to the
+  manifest of the staged record files, each with its `blob` id and `sha256` (FR-048, FR-079), and spec 007's
+  expected-obligation digest (`assess.py:432`). It binds to the
   gate decision and never to a date (RULE-35, IR-087). Verify reads the decision and the profile from the tree
-  it judges, the index in staged mode and HEAD in committed mode, and compares the stamp's record digest with
-  that tree's digest (FR-035).
+  it judges, the index in staged mode and HEAD in committed mode, and compares the manifest's `blob` values with
+  that tree's blob ids (FR-035, FR-079). Superseded by FR-079 (bead bhn-h0b4.speckit.analyze). History: "a
+  manifest of the staged record files with its digest (FR-048)" and "compares the stamp's record digest with
+  that tree's digest (FR-035)."
 - **git**: one snapshot per call, read by object id (FR-060), with the read limits of FR-061, through
   `env.probe.run_probe` as `storage/git.py` does. git missing or failing gives one named finding. Staged capture
-  reads HEAD, the index, then HEAD again, and an unborn HEAD has no baseline (FR-073). The entry cap holds while
+  reads HEAD, the index, then HEAD again, and an unborn HEAD has no baseline (FR-073). A committed verify on an
+  unborn HEAD refuses with `recheck.no_target` (FR-077). The entry cap holds while
   Git lists (FR-072), and the stamp's assessment reads the pinned blobs (FR-071). Superseded by FR-060 and
   FR-073 (bead bhn-h0b4.speckit.analyze; SEC-001, SEC-003). History: "through `git -C <root>` as
   `record/evidence/path_judge.py:46` does: `git show :<path>` for the index, `git show HEAD:<path>` for HEAD,
@@ -171,7 +175,8 @@ Each entry states the decision, the reason and the alternatives considered. All 
 - **Rationale**: the stamp is written by a tool, and spec 003 FR-001 keeps generated output out of `design/`.
   The prototype's stamp sat in `hw/.cad/`, which ADR-0023 also moves into machine data. Because `.benchhand/`
   is ignored by default (003 FR-027), the stamp isn't in git, so verify binds the stamp to the index or HEAD
-  tree by its record digest instead of reading the stamp from git.
+  tree by its manifest's blob ids instead of reading the stamp from git (FR-079). Superseded by FR-079 (bead
+  bhn-h0b4.speckit.analyze). History: "by its record digest".
 - **Alternatives**: `design/recheck.json` (generated output in the record, against 003 FR-001);
   `.benchhand/sealed/` (immutable bundles, and a stamp is replaced at each commit); a git note (not pushed by
   default).

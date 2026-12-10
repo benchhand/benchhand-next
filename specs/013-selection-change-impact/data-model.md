@@ -40,7 +40,7 @@ The payload of `flow.impact`. It is computed and never stored.
 | `since` | `{version?, manifest_sha256?}` | the earlier side; absent for an in-process comparison |
 | `status` | `"unchanged"`, `"impact"` or `"incomplete"` | `unchanged` only when both sides were read in full and no domain, addition, removal or selection input changed; `incomplete` when a side couldn't be read (FR-020, FR-057, FR-070). Superseded by FR-070 (bead bhn-h0b4.speckit.analyze). History: "`"unchanged"` or `"impact"`" |
 | `incomplete` | list of `{input, subjects[]}` | each unread input by project-relative path, with the subject keys it might affect; empty unless `status` is `incomplete` (FR-070) |
-| `recheck` | `{status, stages[]}` | `status` is `complete` or `incomplete`; `stages` is the window a gate treats as not passed (FR-070) |
+| `recheck` | `{status, stages[]}` | `status` is `complete` or `incomplete`; `stages` is the window a gate treats as not passed (FR-070). An unreadable selection side, earlier or current, puts every stage whose gate reads the selection in the window (FR-076) |
 | `changed` | map of subject key to a list of domains | the change set (FR-027); keys are `fingerprints.subject_key` values (FR-057) |
 | `additions` | list of subject keys | new parts, joints, interfaces and requirements (FR-027) |
 | `removals` | list of subject keys | subjects only on the earlier side (FR-057) |
@@ -69,8 +69,7 @@ the project lock (`.benchhand/lock`; superseded by ADR-0026: spec 001's flow loc
 | `decision` | `Common.decision` | the gate decision; the stamp binds to it, never to a date (RULE-35) |
 | `transition` | `{from, to}`, optional | added when list item 16's gate decision states its transition |
 | `version` and `manifest_sha256` | `Common.version`, `Common.sha256` | the built version the evidence judged |
-| `record_sha256` | `Common.sha256` | the digest of `manifest` (FR-048) |
-| `manifest` | map of project-relative path to `Common.sha256` | each tracked record file of the stamped snapshot (FR-060); at most `RECHECK_MAX_MANIFEST_ENTRIES`, and a larger tree is refused (FR-048, FR-061) |
+| `manifest` | map of project-relative path to `{blob, sha256}`: `blob` is the Git object id in the repository's own hash algorithm, and `sha256` is `Common.sha256` of the file's raw bytes (FR-079) | each tracked record file of the stamped snapshot (FR-060); at most `RECHECK_MAX_MANIFEST_ENTRIES`, and a larger tree is refused (FR-048, FR-061). Verify compares `blob` values only (FR-079). Superseded by FR-079 (bead bhn-h0b4.speckit.analyze). History: the type was "map of project-relative path to `Common.sha256`", and a `record_sha256` row, "the digest of `manifest` (FR-048)", came before this one |
 | `expected_sha256` | `Common.sha256` | spec 007's expected-obligation digest |
 | `assessment_sha256` | `Common.sha256` | the digest of spec 007's evidence assessment the stamp checked |
 
@@ -110,11 +109,11 @@ and `not_required`, and `fail` for `fail` (FR-064).
 
 | Entity | Holds | Notes |
 | --- | --- | --- |
-| `DIGEST_SCOPE` | the record paths the selection rules read, including the occurrence bindings its resolver reads (FR-053), and the metadata left out by name: `status`, `recommendation` and `assessment` (FR-067) | one constant; a test checks both lists. The rules-layer test shows a field outside it leaves `input_sha256` and the rule outputs unchanged. The display-layer test shows the named metadata changes only `recorded`, `selection.choice_eliminated` and `report_sha256` (FR-067). Superseded by FR-067 (bead bhn-h0b4.speckit.analyze). History: "the record paths the selection reads"; "a second shows a field outside it leaves the report unchanged" |
+| `DIGEST_SCOPE` | the record paths the selection rules read, including the occurrence bindings its resolver reads (FR-053), and the metadata left out by name: `status`, `recommendation` and `assessment` (FR-067) | one constant; a test checks both lists. The rules-layer test shows a field outside it leaves `input_sha256` and the rule outputs unchanged. The display-layer test shows the named metadata changes only `recorded`, `selection.choice_eliminated`, `selection.assessment_stale` and `report_sha256`, and a recorded digest changed from matching to mismatching leaves `input_sha256` unchanged and adds `selection.assessment_stale` (FR-067, FR-075). Superseded by FR-067 (bead bhn-h0b4.speckit.analyze). History: "the record paths the selection reads"; "a second shows a field outside it leaves the report unchanged". Superseded by FR-075 (bead bhn-h0b4.speckit.analyze). History: "changes only `recorded`, `selection.choice_eliminated` and `report_sha256`" |
 | `RefreshPlan` | `unchanged`, `assessed` with the new `assessment` and `status`, `reopened` with its finding, or `absent` | from `SelectionRefresh.plan(record)`; `apply(plan)` writes it |
 | `OccurrenceResolution` | the part, the occurrence, or the unresolved reference's finding | over spec 006's `Inventory` |
 | `RecordSide` | a `Record`, its geometry map and its guideline catalog | a sealed version or the current record |
-| `StageTable` | for each stage, the domains that reopen it | read from each stage's `recheck_domains` in `flow.yaml` (D1) |
+| `StageTable` | for each stage, the domains that reopen it | read from each stage's `recheck_domains` in the new profile revision (D1, FR-078). Superseded by FR-078 (bead bhn-h0b4.speckit.analyze). History: "in `flow.yaml`" |
 
 ## State of the selection
 

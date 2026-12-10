@@ -64,6 +64,8 @@ Expected: the ported impact and guideline cases pass. Among them:
 - unchanged evidence is a carry-forward candidate only, and no change gives `unchanged`;
 - a refused guideline file gives `incomplete`, never `unchanged`, and withholds carry-forward for the parts whose
   route resolves to its profile (FR-070);
+- an unreadable earlier or current selection side gives `incomplete` with a window over every stage whose gate
+  reads the selection, and the gate over it doesn't pass (FR-076);
 - a materials change since a sealed version writes nothing.
 
 ## 5. What a change reopens (B5; US4; FR-026 to FR-028, FR-043)
@@ -91,8 +93,11 @@ Expected: the ported cases pass. Among them:
   00:01 against the unchanged index passes (IR-087, FR-047);
 - malformed input gives one named finding in an `error` envelope (FR-037, FR-064);
 - an edited staged input makes the stamp stale, and the finding lists the changed inputs;
-- a branch switch during capture gives `recheck.snapshot_moved`, and a first commit has no baseline in staged
-  and committed mode (FR-073).
+- a branch switch during capture gives `recheck.snapshot_moved`. A first commit has no baseline in staged and
+  committed mode, and a committed verify on an unborn HEAD refuses with `recheck.no_target` and no verdict
+  (FR-073, FR-077);
+- verify compares the manifest's `blob` ids, in a SHA-1 repository and, when Git supports it, a SHA-256 one
+  (FR-079).
 
 ## 7. Contracts and the catalogue (B7; FR-039, FR-041, FR-042)
 
