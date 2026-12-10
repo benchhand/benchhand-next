@@ -21,8 +21,8 @@ alone (research R7). The decision keeps its id, so a citation by id needs no rew
 decision back from disk. A refused update changes nothing; an update committed but not verified by the read-back
 says so (`flow.decision.read_back`).
 
-Not here, because the main line has not built it: the regeneration of `design/decisions/index.md` (spec 012,
-FR-008, task `bhn-pu2`). An index that exists is a document like any other, so its links are rewritten.
+The boundary regenerates `design/decisions/index.md` in the same transaction (`flow.decision_index`, spec 012,
+FR-008), so the index cites the new file name; the link rewrite of an index that exists is overridden by it.
 """
 
 from __future__ import annotations
@@ -54,9 +54,11 @@ from benchhand_core.record.formats import join_front_matter
 from benchhand_core.record.model import Decision, as_json
 from benchhand_core.record.store import (
     DECISION_FILE,
+    RecordTargetExistsError,
     decision_from_text,
     decoded_text,
     render_new_decision,
+    unreadable,
 )
 
 MAX_LINKED_FILES = WorkLimit("record.link_files", 2000, "files")
@@ -69,6 +71,7 @@ _UNKNOWN = "no decision file holds this id"
 _NO_SLUG = "the title has no letter or digit a file name can take; name the slug"
 _SELF_OR_MISSING = "superseded_by names the decision itself or one no readable decision file holds"
 _SLUG_TOO_LONG = "the slug is past the length a file name takes here; name a shorter one"
+_TAKEN_NAME = "a file or folder already stands at the decision's new name, so the update writes nothing"
 _VANISHED = "the decision file was moved or removed after the call listed it"
 _READ_BACK = "the update was committed, but the decision file read back differs from what it wrote"
 _REFUSED_UPDATE = "the decision update was refused"
@@ -87,6 +90,7 @@ _FIXED_MESSAGES = {
     "record.commit_unconfirmed": "the update is in place, but its commit isn't known to be on disk; check the record",
     "record.path_refused": "a file of the update can't be written where it is: it is a link, or another file has its name",
 }
+_DUPLICATE = "decision.duplicate"
 _LIMIT_CODES = ("record.too_large",)  # the findings that keep their `subject`, the name of the work limit
 
 
@@ -389,19 +393,41 @@ def _finding(refusal: RecordError | FlowFileError | RecordTooLargeError) -> tupl
     return (refusal.finding(),) if isinstance(refusal, FlowFileError) else tuple(refusal.findings())
 
 
+def _is_other_decision(path: str, decision_path: str) -> bool:
+    """Whether `path` is a decision file of the project with another id than the decision file `decision_path`:
+    one the update's own values never name."""
+    folder, _, name = path.rpartition("/")
+    found = DECISION_FILE.fullmatch(name)
+    own = DECISION_FILE.fullmatch(PurePosixPath(decision_path).name)
+    return (
+        folder == documents.DECISIONS_DIR
+        and found is not None
+        and own is not None
+        and found["id"] != own["id"]
+    )
+
+
 def _fixed_findings(findings: Iterable[Finding], path: str, kept: Iterable[str] = ()) -> tuple[Finding, ...]:
     """`findings` of a refused update of the decision file `path`, each with the fixed message of its code and on
     `path`, so that none quotes a value of the update or of the file, nor a file name made from one; the code and
     the field location stay, and so does the name of a work limit. A `flow.write.conflict` finding is fixed text
     that names the file that changed, so it stays as it is. A finding on one of the `kept` files, the documents whose
-    links the update rewrites, stays on that file: their names come from the project, not from the update."""
-    kept = frozenset(kept)
+    links the update rewrites, or on a decision file of another id, stays on that file, since the project made its
+    name, not the update: a `decision.duplicate` finding keeps its message too, which names the two files that
+    carry one id."""
+    kept = frozenset(kept) | {documents.decision_path("index.md"), documents.DECISIONS_DIR}
+
+    def located(found: Finding) -> str | None:
+        if found.path is not None and (found.path in kept or _is_other_decision(found.path, path)):
+            return found.path
+        return None
+
     return tuple(
         found
-        if found.code == CONFLICT
+        if found.code == CONFLICT or (found.code == _DUPLICATE and located(found))
         else error(
             found.code,
-            found.path if found.path in kept else path,
+            located(found) or path,
             _FIXED_MESSAGES.get(found.code, _REFUSED_UPDATE),
             pointer=found.pointer,
             line=found.line,
@@ -469,12 +495,44 @@ def _renames(paths: list[str], update: DecisionUpdate) -> bool:
         return False
 
 
+def _stands_at(at: ProjectAnchor, path: str) -> bool:
+    """Whether anything, a file, a folder or a link, stands at the project path `path`; it is not followed."""
+    try:
+        (root_path(at) / path).lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as failure:
+        raise unreadable(path, failure) from None
+    return True
+
+
+def _refuse_taken_name(at: ProjectAnchor, held: Mapping[str, list[str]], update: DecisionUpdate) -> None:
+    """Raise `RecordTargetExistsError` when `update` names a new file name for the decision and something other
+    than the decision's own file stands there, judged by its name alone, before anything reads it: a folder, a
+    file past the byte cap or a readable file with the decision's id all refuse the update the same way."""
+    if update.title is None and update.slug is None:
+        return
+    try:
+        new_name = f"{update.decision_id}-{_new_slug('', update)}.md"
+    except RecordError:  # the update reads the same refusal again, and gives it
+        return
+    new_path = documents.decision_path(new_name)
+    own = held.get(update.decision_id, [])
+    if DECISION_FILE.fullmatch(new_name) is not None and own != [new_path] and _stands_at(at, new_path):
+        raise RecordTargetExistsError(new_path)
+
+
 def _listing(update: DecisionUpdate) -> Callable[[ProjectAnchor], list[str]]:
     """The files `update` reads: the decision and each replacement it names, and, only when the slug changes,
-    every `.md` and `.yaml` file of `design/`, whose links are rewritten."""
+    every `.md` and `.yaml` file of `design/`, whose links are rewritten. A name for the decision's file that
+    something else already holds is refused here, before any file is read."""
 
     def listing(at: ProjectAnchor) -> list[str]:
-        held = _decision_paths(dict.fromkeys(decision_files(at)))
+        try:
+            held = _decision_paths(dict.fromkeys(decision_files(at)))
+        except OSError as failure:
+            raise unreadable(documents.DECISIONS_DIR, failure) from None
+        _refuse_taken_name(at, held, update)
         named = dict.fromkeys((update.decision_id, *(update.superseded_by or ())))
         paths = [path for key in named for path in held.get(key, [])]
         if _renames(held.get(update.decision_id, []), update):
@@ -521,5 +579,7 @@ def update_decision(boundary: WriteBoundary, update: DecisionUpdate) -> UpdateOu
         if not isinstance(failure.failure, (FlowFileError, RecordTooLargeError)):
             raise
         return UpdateOutcome(None, _finding(failure.failure))
-    except (FlowFileError, RecordTooLargeError) as failure:
+    except RecordTargetExistsError as taken:
+        return UpdateOutcome(None, (error(CONFLICT, taken.path, _TAKEN_NAME),))
+    except (FlowFileError, RecordError) as failure:
         return UpdateOutcome(None, _finding(failure))

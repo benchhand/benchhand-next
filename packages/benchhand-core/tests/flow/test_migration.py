@@ -288,8 +288,15 @@ def test_migrate_writes_one_decision_and_the_profile_and_backfills_no_consent(
     after = record_files(legacy)
     new = sorted(set(after) - set(before))
     assert len(new) == 1 and new[0].startswith(f"{documents.DECISIONS_DIR}/DR-018-")
-    # Only product.yaml changed: every legacy decision, an acceptance with no scope included, keeps its bytes.
-    assert {path for path in before if after[path] != before[path]} == {PRODUCT}
+    # Only product.yaml and the decision index changed: every legacy decision, an acceptance with no scope
+    # included, keeps its bytes.
+    assert {path for path in before if after[path] != before[path]} == {
+        PRODUCT,
+        f"{documents.DECISIONS_DIR}/index.md",
+    }
+    assert (
+        f"| [DR-018]({new[0].rsplit('/', 1)[1]}) |" in after[f"{documents.DECISIONS_DIR}/index.md"].decode()
+    )
     flow = product_flow(legacy)
     assert flow["definition"] == {"id": HYBRID.id, "revision": HYBRID.revision}
     assert isinstance(shown.commitments, tuple)
