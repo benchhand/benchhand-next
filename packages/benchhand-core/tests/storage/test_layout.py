@@ -28,7 +28,6 @@ _SAMPLE_ARGUMENTS: dict[str, object] = {
     "pid": 4242,
     "identity": "start-77",
     "unit": "bracket",
-    "decision_id": "DR-007",
     "label": "v3",
     "sha12": _DIGEST[:12],
     "sha256": _DIGEST,
@@ -60,7 +59,6 @@ _DATA_MODEL_LAYOUT = [
     ".benchhand/staging/.removing-job-1",  # :32
     ".benchhand/state.sqlite",  # :33
     ".benchhand/rules",  # :34
-    ".benchhand/flow/commits/DR-007",  # :35
     ".benchhand/jobs/job-1.fence",  # :36
     ".benchhand/work/bracket",  # :37
     ".benchhand/logs/jobs",  # :38
@@ -166,7 +164,6 @@ def test_the_layout_matches_spec_003(tmp_path: Path) -> None:
         "job_logs": ([layout.job_logs], [".benchhand/logs/jobs"]),
         "rules": ([layout.rules], [".benchhand/rules"]),
         "flow": ([layout.flow], [".benchhand/flow"]),
-        "flow_commit": ([layout.flow_commit("DR-007")], [".benchhand/flow/commits/DR-007"]),
         "jobs": ([layout.jobs], [".benchhand/jobs"]),
         "job_fence": ([layout.job_fence("job-1")], [".benchhand/jobs/job-1.fence"]),
         "sealed_version": ([layout.sealed_version("v3")], [".benchhand/sealed/versions/v3"]),
@@ -288,13 +285,6 @@ def test_a_job_id_outside_the_job_id_contract_is_refused(tmp_path: Path, method:
     """FR-022, research R6: no build can take a .removing-* or .seal-* name, or leave staging/ or jobs/."""
     with pytest.raises(ValueError, match="JobId"):
         getattr(ProjectLayout(tmp_path), method)(job_id)
-
-
-@pytest.mark.parametrize("decision_id", ["not-a-decision", "DR-7", "DR-0071", "..", "DR-007/x"])
-def test_a_flow_commit_needs_a_decision_id(tmp_path: Path, decision_id: str) -> None:
-    """FR-070: flow commits are commits/<DR-NNN>/, checked against Records.Common.decision."""
-    with pytest.raises(ValueError, match="decision"):
-        ProjectLayout(tmp_path).flow_commit(decision_id)
 
 
 @pytest.mark.parametrize("label", ["v0", "3", "v3.", "..", "v3/x"])

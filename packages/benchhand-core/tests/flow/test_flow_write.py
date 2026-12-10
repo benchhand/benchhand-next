@@ -7,8 +7,7 @@
 A flow write puts its decision and its effects in one record transaction. A writer is killed at one step by a fault
 injected at that exact call (`os._exit` in a child process), never by timing, and the next flow write's recovery
 leaves both or neither. An editor's save between the session's read and its commit gives `flow.write.conflict` and
-nothing is written; an edit made after a crash is never overwritten. Every flow read and write first settles an
-earlier release's `.benchhand/flow/commits/`, from the saved trees under `fixtures/legacy_flow/`."""
+nothing is written; an edit made after a crash is never overwritten."""
 
 from __future__ import annotations
 
@@ -20,33 +19,28 @@ import sys
 from pathlib import Path
 
 import pytest
-from benchhand_contracts.models.record.policy_schema import Rigor
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.files import FlowFileError
-from benchhand_core.flow.findings import (
-    CONFLICT,
-    LEGACY_SET_ASIDE,
-    LEGACY_UNRESOLVED,
-    NOT_REGULAR,
-    OUTSIDE_ROOT,
-)
-from benchhand_core.flow.legacy_settle import LegacyFlowRefusedError
-from benchhand_core.flow.policy import PolicyService, RigorChange
-from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.flow.findings import CONFLICT, NOT_REGULAR, OUTSIDE_ROOT
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
 from benchhand_core.storage.lock import ProjectLock
 
-from .test_legacy_settle import SET_ASIDE, SETTLED, TRIALS_SET_ASIDE, design, from_fixture, settle, tree
-from .test_policy import TODAY, _flow
-
 PRODUCT = documents.PRODUCT.path
 CRASHED = 17  # the exit status of a writer killed at its crash point
 WAIT = 60
+_KEPT_OUT = (".benchhand/lock",)  # lock infrastructure, which any flow read may create
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    """Every file under `root` but the project lock file, by its relative path."""
+    files = (path for path in sorted(root.rglob("*")) if path.is_file())
+    found = {path.relative_to(root).as_posix(): path.read_bytes() for path in files}
+    return {path: data for path, data in found.items() if not path.startswith(_KEPT_OUT)}
+
 
 _CRASHER = r"""
 import json, os, sys
@@ -398,167 +392,3 @@ def test_a_decision_file_saved_by_hand_moves_the_next_flow_id_past_it(lamp_arm: 
 
     assert write(lamp_arm, _flow_text(lamp_arm)) == "DR-012"
     assert _decisions(lamp_arm, "DR-011") == [hand]
-
-
-# --- reads and writes gated on legacy flow state ---------------------------------------------------------
-
-
-@pytest.fixture
-def prototype(flow_folder: Path) -> Flow:
-    return _flow(flow_folder)
-
-
-def _legacy_project(name: str, root: Path) -> Path:
-    return from_fixture(name, root / "project")
-
-
-def test_the_first_flow_read_settles_a_legacy_tree_and_says_so_once(tmp_path: Path, prototype: Flow) -> None:
-    """Security cut S13: a policy load on a project whose previous release left an unsettled flow commit settles
-    it first, under the project lock, to what the old readers showed, and retires `.benchhand/flow/`. The run that
-    settled reports each set-aside file once, as an info by its project path; the next read reports nothing."""
-    root = _legacy_project("unsettled-in-force", tmp_path)
-    service = PolicyService(_boundary(root), prototype)
-
-    first = service.load()
-    second = service.load()
-
-    assert design(root) == SETTLED["unsettled-in-force"]
-    assert not (root / ".benchhand" / "flow").exists()
-    assert [path.name for path in (root / ".benchhand").glob("flow.retired-*")] != []
-    assert [(finding.code, finding.path, finding.severity.value) for finding in first.records] == [
-        (LEGACY_SET_ASIDE, SET_ASIDE, "info"),
-        (LEGACY_SET_ASIDE, TRIALS_SET_ASIDE, "info"),
-    ]
-    assert str(root) not in " ".join(finding.message for finding in first.records)
-    assert second.records == ()
-
-
-def test_a_legacy_tree_the_settle_cant_decide_refuses_the_read_and_the_write_unchanged(
-    tmp_path: Path,
-    prototype: Flow,
-) -> None:
-    """Security cut S13: a conflicted commit of the previous release can't be settled. A policy load and a policy
-    change each refuse with flow.legacy_state_unresolved as their finding, and every file stays byte for byte."""
-    root = _legacy_project("conflicted", tmp_path)
-    service = PolicyService(_boundary(root), prototype)
-    before = tree(root)
-
-    load = service.load()
-    change = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-
-    assert load.policy is None and {finding.code for finding in load.findings} == {LEGACY_UNRESOLVED}
-    assert change.decision_id is None and {finding.code for finding in change.findings} == {LEGACY_UNRESOLVED}
-    assert tree(root) == before
-    assert (root / ".benchhand" / "flow" / "commits").is_dir()
-
-
-def test_a_flow_write_on_a_legacy_tree_settles_it_before_it_reads(tmp_path: Path) -> None:
-    """The write session settles the previous release's state before its own read: it reads the bytes the old
-    readers showed, and the settle's notices come with the session's records."""
-    root = _legacy_project("unsettled-set-aside", tmp_path)
-
-    with _boundary(root).write([PRODUCT]) as session:
-        read = session.state.files[PRODUCT]
-        records = [(finding.code, finding.path) for finding in session.state.records]
-
-    assert read == SETTLED["unsettled-set-aside"][PRODUCT].encode()
-    assert records == [(LEGACY_SET_ASIDE, SET_ASIDE)]
-    assert not (root / ".benchhand" / "flow").exists()
-
-
-def test_an_evaluation_read_settles_a_legacy_tree_first_and_gives_its_notices(tmp_path: Path) -> None:
-    """S13 review r1, P1: the evaluation reader settles the previous release's flow state before it reads the
-    record, so it reads the bytes the old readers showed, and the run that settled gives the settle's notices apart
-    from the record's findings."""
-    root = _legacy_project("unsettled-in-force", tmp_path)
-
-    read = read_evaluation_record(root)
-
-    assert design(root) == SETTLED["unsettled-in-force"]
-    assert not (root / ".benchhand" / "flow").exists()
-    assert [(finding.code, finding.path) for finding in read.records] == [
-        (LEGACY_SET_ASIDE, SET_ASIDE),
-        (LEGACY_SET_ASIDE, TRIALS_SET_ASIDE),
-    ]
-
-
-def test_a_legacy_tree_the_settle_cant_decide_refuses_each_read_with_the_settles_own_findings(
-    tmp_path: Path, prototype: Flow
-) -> None:
-    """S13 review r1, P1: on a conflicted commit of the previous release, an evaluation read and a policy load each
-    give no result and exactly the findings the settle refused with, its repair instruction included, and every
-    file stays byte for byte."""
-    root = _legacy_project("conflicted", tmp_path)
-    with pytest.raises(LegacyFlowRefusedError) as refused:
-        settle(from_fixture("conflicted", tmp_path / "copy"))
-    expected = [(finding.code, finding.path, finding.message) for finding in refused.value.findings()]
-    before = tree(root)
-
-    read = read_evaluation_record(root)
-    load = PolicyService(_boundary(root), prototype).load()
-
-    assert read.record is None and [(f.code, f.path, f.message) for f in read.findings] == expected
-    assert load.policy is None and [(f.code, f.path, f.message) for f in load.findings] == expected
-    assert tree(root) == before
-
-
-def test_a_file_at_the_legacy_commits_folder_refuses_the_read_and_the_write_with_a_finding(
-    lamp_arm: Path, prototype: Flow
-) -> None:
-    """S13 review r1, P1: a regular file where the previous release kept `.benchhand/flow/commits/` is legacy
-    state the settle can't read. A policy load and a flow write each refuse with flow.legacy_state_unresolved,
-    never an uncaught OSError, and nothing is written."""
-    commits = lamp_arm / ".benchhand" / "flow" / "commits"
-    commits.parent.mkdir(parents=True)
-    commits.write_text("placeholder, not a folder\n", encoding="utf-8")
-    before = tree(lamp_arm)
-
-    load = PolicyService(_boundary(lamp_arm), prototype).load()
-    with pytest.raises(JournalRefusedError) as refused, _boundary(lamp_arm).write([PRODUCT]):
-        pytest.fail("a session whose settle refuses never starts")
-
-    assert load.policy is None and {finding.code for finding in load.findings} == {LEGACY_UNRESOLVED}
-    assert {finding.code for finding in refused.value.findings()} == {LEGACY_UNRESOLVED}
-    assert tree(lamp_arm) == before
-
-
-def test_a_legacy_commits_probe_that_fails_refuses_the_read_and_the_write_with_a_finding(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """S13 review r2, P1: the probe for `.benchhand/flow/commits` raises PermissionError, as on an unsearchable
-    `.benchhand/flow/`. An evaluation read and a flow write each refuse with flow.legacy_state_unresolved, never an
-    uncaught OSError, and nothing is written. The probe is patched rather than the folder's mode."""
-    real = Path.exists
-
-    def probe(self: Path, *, follow_symlinks: bool = True) -> bool:
-        if self.parts[-3:] == (".benchhand", "flow", "commits"):
-            raise PermissionError(13, "Permission denied", str(self))
-        return real(self, follow_symlinks=follow_symlinks)
-
-    before = tree(lamp_arm)
-    monkeypatch.setattr(Path, "exists", probe)
-
-    read = read_evaluation_record(lamp_arm)
-    with pytest.raises(JournalRefusedError) as refused, _boundary(lamp_arm).write([PRODUCT]):
-        pytest.fail("a session whose settle refuses never starts")
-
-    assert read.record is None and {finding.code for finding in read.findings} == {LEGACY_UNRESOLVED}
-    assert {finding.code for finding in refused.value.findings()} == {LEGACY_UNRESOLVED}
-    monkeypatch.undo()
-    assert tree(lamp_arm) == before
-
-
-def test_a_policy_read_that_fails_after_the_settle_keeps_its_notices(tmp_path: Path, prototype: Flow) -> None:
-    """S13 review r1, P1: the settle succeeds, then design/policy.yaml can't be read (a folder here). The policy
-    load refuses, and the run that settled still gives the settle's one-time notices."""
-    root = _legacy_project("unsettled-in-force", tmp_path)
-    (root / documents.POLICY.path).unlink(missing_ok=True)
-    (root / documents.POLICY.path).mkdir()
-
-    load = PolicyService(_boundary(root), prototype).load()
-
-    assert load.policy is None and load.findings != ()
-    assert [(finding.code, finding.path) for finding in load.records] == [
-        (LEGACY_SET_ASIDE, SET_ASIDE),
-        (LEGACY_SET_ASIDE, TRIALS_SET_ASIDE),
-    ]
