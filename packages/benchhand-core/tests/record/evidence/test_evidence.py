@@ -32,9 +32,12 @@ from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import read_built_version, version_digest
 from benchhand_core.record.evidence.view import view
+from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
+from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree
+from benchhand_core.storage.paths import PathRefusal
 
 from .conftest import WritePacket, build, seal, sha256, write_yaml
 
@@ -813,6 +816,36 @@ def test_a_repeated_id_keeps_each_row_its_own_judgement(built: tuple[Path, str])
     result = run(root)
     found = [f["pointer"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
     assert found == ["/entries/0"]
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_manifest_read_collection_refused_is_never_read_again_for_credit(
+    built: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-039: when packet collection's read of a check manifest is refused, the inventory and the ledger take
+    that refusal and never read the manifest again. A second read that would match the citation credits
+    nothing. The refusal is forced once here; on disk it needs the path to change between the probe and the
+    read."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha)
+    manifest = f"{citation['path']}/manifest.json"
+    write_ledger(root, carried_entry(root, version_sha, citation))
+    real_read = LegacyTree.read
+    refused: list[str] = []
+
+    def read(self: LegacyTree, rel: str, cap: int) -> bytes:
+        if rel.endswith(manifest.removeprefix(f"{SEALED_ROOT}/")) and not refused:
+            refused.append(rel)
+            finding = Finding.model_validate(
+                {"code": "storage.path_refused", "severity": "error", "path": manifest, "message": "refused"}
+            )
+            raise LegacyPathRefusedError(PathRefusal(finding, ()))
+        return real_read(self, rel, cap)
+
+    monkeypatch.setattr(LegacyTree, "read", read)
+    result = run(root)
+    assert refused
+    assert statuses(result)[READBACK]["result"] == "unknown"
     assert result["acceptance"]["status"] == "refused"
 
 

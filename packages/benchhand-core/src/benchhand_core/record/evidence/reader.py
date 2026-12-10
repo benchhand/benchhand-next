@@ -147,6 +147,18 @@ def _manifest(tree: LegacyTree, directory: str) -> tuple[_Manifest | None, str |
     return _Manifest(data, hashlib.sha256(raw).hexdigest()), None
 
 
+def _refusal_recorded(
+    tree: LegacyTree, bundle: str, read: dict[str, FileState]
+) -> tuple[_Manifest | None, str | None]:
+    """`_manifest`, with a refused read recorded in `read` before the refusal propagates, so the inventory and
+    the ledger never read that manifest again and credit what collection refused (FR-039)."""
+    try:
+        return _manifest(tree, bundle)
+    except LegacyPathRefusedError:
+        read[f"{bundle}/{MANIFEST}"] = FileState(problem=UNREAD_MANIFEST)
+        raise
+
+
 def _bound(
     tree: LegacyTree, bundle: str, version: str, version_sha: str, read: dict[str, FileState]
 ) -> tuple[_Manifest | None, str | None]:
@@ -157,7 +169,7 @@ def _bound(
         return None, "it has no result.json"
     if tree.kind(f"{bundle}/{MANIFEST}") != "file":
         return None, f"it has no {MANIFEST}"
-    manifest, problem = _manifest(tree, bundle)
+    manifest, problem = _refusal_recorded(tree, bundle, read)
     read[f"{bundle}/{MANIFEST}"] = (
         FileState(problem=UNREAD_MANIFEST) if manifest is None else FileState(sha256=manifest.sha256)
     )
