@@ -181,8 +181,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   - A calibration with no `samples` must name `source.revision`. The existing source rule already asks a supplier
     source for a url or an artifact (`contracts/record/common.tsp:222`), and `date` is already required.
   - So a supplier calibration written today, with samples and no revision, stays valid (FR-046).
-  - `benchhand_core.record.calibration.select(profile, characteristic, scope)` returns the winning calibration and its
-    basis: a measured calibration (any source kind other than `supplier`), then a supplier one, then the shipped
+  - `benchhand_core.record.calibration.select` returns the winning calibration and its basis (superseded signature:
+    see "Review (bhn-e8he)" below; history: `select(profile, characteristic, scope)`): a measured calibration (any source kind other than `supplier`), then a supplier one, then the shipped
     guideline.
   - The basis travels with the figure, so a result built on it can say "supplier data" (FR-020).
   - The process checks that consume it are Phase 4 (`checks-process`). Phase 2 proves FR-019 through `select` and
@@ -192,6 +192,11 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   The contract already ranks a calibration above the guideline sets (`manufacturing-capabilities.tsp:208`).
 - **Analyze (2026-11-28)**: "any source kind other than `supplier`" is narrowed. `estimate` and `calculation` aren't
   measured, `guideline` ranks as guideline, and the later date wins within a tier (critique C3, FR-022).
+- **Review (bhn-e8he)**: the signature is `select(profile, characteristic, scope, guideline=None, *, on)`. `on` is the
+  assessment date, which the caller passes and `select` never reads from the clock. A calibration whose `valid_until`
+  is before `on` is not a candidate. The `guideline` limit is already resolved and applicable (`applies_to` and
+  relative values are the Phase 4 caller's). A scope quantity that `units.compare` can't order gives UNKNOWN with the
+  unit's finding code when the calibration's tier is not below the best matching tier (FR-056).
 
 ## R10. The approval manifest hash
 
