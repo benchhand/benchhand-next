@@ -535,9 +535,9 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.guide` | [guide-service](#guide-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:309` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `impact.py` | `impact.py` |
 | `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | planned | contract: `contracts/flow/migration.tsp:24` | – |
-| `flow.record_decision` | [decision-records](#decision-records) | write | `flow/flow.schema.json#/$defs/GateDecisionRequest` | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
-| `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `contracts/envelope/envelope.tsp:123` | – |
-| `flow.transition` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md:62` | – |
+| `flow.record_decision` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
+| `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
+| `flow.transition` | [flow-engine](#flow-engine) | write | `flow/flow.schema.json#/$defs/TransitionRequest` | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md:62` | – |
 | `jobs.cancel` | [job-service](#job-service) | write | `jobs/tools.schema.json#/$defs/JobCancelInput` | `jobs/job.schema.json#/$defs/JobHandle` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp:74` | – |
 | `jobs.result` | [job-service](#job-service) | read | `jobs/tools.schema.json#/$defs/JobResultInput` | `jobs/tools.schema.json#/$defs/JobResult` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp:58` | – |
 | `jobs.start` | [job-service](#job-service) | write | `jobs/tools.schema.json#/$defs/JobStartInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | job | none | P4 | planned | contract: `contracts/jobs/tools.tsp:24` | – |
@@ -815,7 +815,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `flow.gate_packet`: input and output
 - `flow.guide`: input and output
 - `flow.impact`: input and output
-- `flow.transition`: input and output
+- `flow.transition`: output
 - `jobs.strays`: input and output
 - `layout.from_concept`: input and output
 - `model.build`: input and output
@@ -1054,7 +1054,7 @@ None.
 
 - `flow.advance` ([flow-engine](#flow-engine), catalogue): The owner dropped it on 2026-11-27 for flow.transition (docs/contract/flow.md:62). The interpreter is the normal writer of flow.stage; the prototype agent wrote it by hand.
 - `flow.record_decision` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, which records a human-gate decision as its approval (docs/contract/flow.md:62).
-- `flow.record_provisional` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, whose provisional step the engine records itself (docs/contract/flow.md:62). The envelope example still names it until the Phase 2 contract change.
+- `flow.record_provisional` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, whose provisional step the engine records itself (docs/contract/flow.md:62). The envelope example names flow.transition since envelope/envelope 0.4.1 (spec 012, FR-003).
 - `motion.check` ([motion-analysis](#motion-analysis), catalogue): Proposed for `motion.py check`, which doesn't exist at the pin; `motion.py plan` checks coverage, and motion.plan replaces it.
 - `recheck.diff` ([design-recheck](#design-recheck), catalogue): Proposed for `stamp.py diff`, which doesn't exist at the pin; stamp.py has flag-only modes, and `--verify --committed` goes to recheck.verify.
 - `record.migrate` ([record-migrate](#record-migrate), contract): owner 2026-11-27: no migration offered at first release
@@ -1421,12 +1421,12 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: core, `containers.md:flowEngine`
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`
-- Contracts: `flow/flow.schema.json#/$defs/GateDecisionRequest`, `record/decision.schema.json`
+- Contracts: `flow/flow.schema.json#/$defs/TransitionRequest`, `record/decision.schema.json`
 - MCP tools: `flow.record_decision`, `flow.record_provisional`
 - CLI: –
 - Depends on: [flow-engine](#flow-engine), [record-store](#record-store)
 - ADRs: ADR-0003, ADR-0018, ADR-0019
-- Note: The engine supplies the citation of the interval-acceptance decision from the record, and GateDecisionRequest has no field for it; the owner decided this on 2026-11-27 (docs/phases/phase-0-1.md:132, docs/contract/flow.md:60).
+- Note: The engine supplies the citation of the interval-acceptance decision from the record, and TransitionRequest has no field for it; the owner decided this on 2026-11-27 (docs/phases/phase-0-1.md:132, docs/contract/flow.md:60).
 - Source: plan: `docs/design-plan.md:562`
 - Prototype: `skills/cad-record/scripts/decision_records.py`
 
