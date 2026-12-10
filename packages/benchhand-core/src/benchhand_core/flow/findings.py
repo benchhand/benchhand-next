@@ -79,9 +79,6 @@ NO_PROJECT = "flow.migration.no_project"
 # flow/boundary.py
 CONFLICT = "flow.write.conflict"
 MIGRATED_GATE = "flow.write.migrated_gate"
-LEGACY_UNRESOLVED = "flow.legacy_state_unresolved"
-LEGACY_SET_ASIDE = "flow.legacy_settled.set_aside"
-LEGACY_KEPT_SAVE = "flow.legacy_settled.kept_save"
 
 # flow/files.py
 OUTSIDE_ROOT = "flow.file.outside_root"
@@ -161,9 +158,6 @@ SUMMARIES: Mapping[str, str] = {
     NO_PROJECT: "the call names no project",
     CONFLICT: "a file changed or conflicts with the flow write",
     MIGRATED_GATE: "only record migrate writes a migrated_gate trace",
-    LEGACY_UNRESOLVED: "an earlier release's flow write can't be settled, so flow reads and writes are refused",
-    LEGACY_SET_ASIDE: "an earlier release's flow write left a set-aside copy that benchhand no longer reads",
-    LEGACY_KEPT_SAVE: "a save over an earlier release's flow write that never took effect stays",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",
     UNVALIDATED: "the record can't be validated, so no evaluation reads it",

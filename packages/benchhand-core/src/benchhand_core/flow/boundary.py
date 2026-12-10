@@ -8,26 +8,23 @@ S13).
 Every engine write that pairs a decision with its effect goes through `WriteBoundary.write`, which takes the
 project lock `.benchhand/lock` (spec 003, FR-069) once and holds it until the session ends:
 
-1. **Settle legacy state.** When `.benchhand/flow/commits/` is there, `settle_legacy_flow` puts in place what the
-   previous release's readers showed, and retires the folder.
-2. **Recover.** `settle_journal` settles what an interrupted record transaction left (spec 005, FR-081).
-   A lock wait that runs out, `storage.busy`, or a refusal of either step, such as
-   `flow.legacy_state_unresolved` or `record.transaction_unrecoverable`, is the call's one result: `write` raises
-   it as `JournalRefusedError` before it reads any file.
-3. **Read.** It reads each file the call names with the plain contained read (`read_confined`) and keeps its
+1. **Recover.** `settle_journal` settles what an interrupted record transaction left (spec 005, FR-081).
+   A lock wait that runs out, `storage.busy`, or a refusal of the settle, such as
+   `record.transaction_unrecoverable`, is the call's one result: `write` raises it as `JournalRefusedError`
+   before it reads any file.
+2. **Read.** It reads each file the call names with the plain contained read (`read_confined`) and keeps its
    bytes and their sha256, as a `WriteSession`.
-4. **Validate.** The caller judges its step from `session.state.files`.
-5. **Allocate.** `WriteSession.commit` takes the decision id from the project's one allocator, under the lock, and
+3. **Validate.** The caller judges its step from `session.state.files`.
+4. **Allocate.** `WriteSession.commit` takes the decision id from the project's one allocator, under the lock, and
    renders the decision.
-6. **Re-check.** It then reads each file again, just before the transaction journals its targets; one whose
+5. **Re-check.** It then reads each file again, just before the transaction journals its targets; one whose
    sha256 changed, an editor's save, refuses the call with `flow.write.conflict` and nothing is written.
-7. **Write.** It writes the decision and every effect in one `RecordTransaction`, so after a crash its recovery
+6. **Write.** It writes the decision and every effect in one `RecordTransaction`, so after a crash its recovery
    leaves both or neither, and never overwrites a file edited since (the journal's after-state check). The
    decision file is created by a link that never replaces a file, so one at its new name gives
    `flow.write.conflict` too.
 
-What steps 1 and 2 did is reported apart from the call's own outcome, as `records`: an info for each journal
-restored and for each set-aside file or kept save the legacy settle found.
+What step 1 did is reported apart from the call's own outcome, as `records`: an info for each journal restored.
 """
 
 from __future__ import annotations
@@ -51,8 +48,7 @@ from benchhand_core.flow.files import (
     sha256_hex,
 )
 from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
-from benchhand_core.flow.legacy_settle import has_legacy_flow_state, settle_legacy_flow
-from benchhand_core.flow.records import safe_path, settle_legacy_state, settle_notices
+from benchhand_core.flow.records import safe_path
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.finding import error
@@ -89,8 +85,8 @@ class _ConflictError(Exception):
 @dataclass(frozen=True)
 class ReadState:
     """What a call read: the bytes of each file (None when absent) and their sha256, which the commit checks
-    again. `records` is what the session's first steps did, apart from the call's outcome: an info for each
-    record journal restored and for each set-aside file or kept save of the legacy settle."""
+    again. `records` is what the session's first step did, apart from the call's outcome: an info for each
+    record journal restored."""
 
     files: Mapping[str, bytes | None]
     digests: Mapping[str, str | None]
@@ -116,7 +112,7 @@ None when it is absent."""
 
 class SnapshotReadError(Exception):
     """The read of a write session's files, by its caller's `FileReader`, raised `failure`; `records` is what the
-    session's first steps did, for the caller to report apart from its refusal. Nothing is written."""
+    session's first step did, for the caller to report apart from its refusal. Nothing is written."""
 
     def __init__(self, failure: Exception, records: tuple[Finding, ...] = ()) -> None:
         super().__init__("the write session's read of its files failed")
@@ -125,9 +121,8 @@ class SnapshotReadError(Exception):
 
 
 class JournalRefusedError(RecordError):
-    """The project lock, the legacy settle or the record journal's settle, a write session's first steps, refused
-    the session: `storage.busy` for a lock wait that ran out (spec 003, FR-069) or an old process's lock,
-    `flow.legacy_state_unresolved`, or the journal recovery's own refusal, such as
+    """The project lock or the record journal's settle, a write session's first steps, refused the session:
+    `storage.busy` for a lock wait that ran out (spec 003, FR-069), or the journal recovery's own refusal, such as
     `record.transaction_unrecoverable`. `WriteBoundary.write` raises it before it reads a file, so the refusal is
     the call's one result. Its findings are the refusal's own."""
 
@@ -140,11 +135,10 @@ class JournalRefusedError(RecordError):
 
 
 def _settle_held(root: Path, lock: ProjectLock) -> tuple[Finding, ...]:
-    """The legacy settle and the record journal's settle under the held lock, and what they found; a refusal raises
+    """The record journal's settle under the held lock, and what it found; a refusal raises
     `JournalRefusedError`."""
     try:
-        notices = settle_notices(settle_legacy_flow(root, lock=lock)) if has_legacy_flow_state(root) else ()
-        return (*notices, *settle_journal(root, lock))
+        return tuple(settle_journal(root, lock))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None
 
@@ -257,7 +251,7 @@ class WriteBoundary:
         *,
         read: FileReader | None = None,
     ) -> Iterator[WriteSession]:
-        """Take the project lock, settle legacy state and a record journal, and read the bytes of each project file
+        """Take the project lock, settle a record journal, and read the bytes of each project file
         of `paths`; hold the lock until the block ends. A caller whose paths come from a listing of the project
         passes the listing instead, called with the session's anchor once the settles ran. A path outside the
         project, a file that isn't regular or one past its work bound gives `FlowFileError` or
@@ -294,6 +288,4 @@ __all__ = [
     "WriteBoundary",
     "WriteOutcome",
     "WriteSession",
-    "settle_legacy_state",
-    "settle_notices",
 ]

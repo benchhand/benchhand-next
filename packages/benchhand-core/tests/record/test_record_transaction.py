@@ -1225,10 +1225,9 @@ def test_a_record_path_linked_to_the_project_lock_is_refused_and_the_lock_is_lef
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 
-@pytest.mark.parametrize("path", [LOCK_PATH, ".benchhand/flow/legacy-settled.x", ".benchhand/flow/settled/x"])
-def test_a_state_folder_path_other_than_the_settle_marker_is_still_refused(lamp_arm: Path, path: str) -> None:
-    """S12 review r1: `FLOW_SETTLED_MARKER` is the one path under `.benchhand/` a transaction writes; any other
-    is refused before anything is written."""
+@pytest.mark.parametrize("path", [LOCK_PATH, ".benchhand/flow/settled/x"])
+def test_a_state_folder_path_is_refused(lamp_arm: Path, path: str) -> None:
+    """A transaction writes record files only: a path under `.benchhand/` is refused before anything is written."""
     before = project_files(lamp_arm)
 
     with pytest.raises(ValueError), store.RecordTransaction(lamp_arm) as transaction:
@@ -1236,21 +1235,6 @@ def test_a_state_folder_path_other_than_the_settle_marker_is_still_refused(lamp_
 
     assert project_files(lamp_arm) == before
     assert path == LOCK_PATH or not (lamp_arm / path).exists()
-
-
-def test_a_record_path_linked_to_the_settle_marker_is_refused(lamp_arm: Path) -> None:
-    """S12 review r1: the marker is matched as it is named and as it resolves, so design/x linked to it is
-    refused with `record.path_refused`, as a link into `.benchhand/` is; the marker itself is written."""
-    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / store.FLOW_SETTLED_MARKER)
-
-    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
-        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
-    with store.RecordTransaction(lamp_arm) as transaction:
-        transaction.write(store.FLOW_SETTLED_MARKER, "marker\n")
-
-    [finding] = caught.value.findings()
-    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
-    assert (lamp_arm / store.FLOW_SETTLED_MARKER).read_text(encoding="utf-8") == "marker\n"
 
 
 @pytest.mark.parametrize("sealed", ["versions", "checks"])
@@ -1336,6 +1320,22 @@ def exhaust_decision_ids(root: Path) -> None:
     with pytest.raises(RecordError) as exhausted:
         store.next_decision_id(root)
     assert codes(exhausted) == ["decision.ids_exhausted"]
+
+
+def test_leftover_legacy_flow_commits_do_not_affect_decision_id_allocation(lamp_arm: Path) -> None:
+    """Superseded by security cut S26 (bead bhn-5wqf.26): the allocator reads decision files only, so a
+    `.benchhand/flow/commits/DR-999` entry left by an old build neither moves nor exhausts the ids."""
+    commits = lamp_arm / ".benchhand" / "flow" / "commits"
+    commits.mkdir(parents=True)
+    (commits / "DR-999").mkdir()
+
+    assert store.next_decision_id(lamp_arm) == NEXT_FREE
+
+    (commits / "DR-999").rmdir()
+    commits.rmdir()
+    commits.write_text("not a folder\n", encoding="utf-8")
+
+    assert store.next_decision_id(lamp_arm) == NEXT_FREE
 
 
 def session_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
