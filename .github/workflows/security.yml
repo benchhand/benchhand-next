@@ -15,6 +15,7 @@ on:
       - uv.lock
       - ui/pnpm-lock.yaml
       - contracts/pnpm-lock.yaml
+      - contracts/osv-scanner.toml
       - mise.toml
       - mise.lock
       - .github/workflows/security.yml
