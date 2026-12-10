@@ -348,7 +348,7 @@ def test_a_packet_whose_manifest_has_a_null_version_binding_reads_and_counts_as_
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
     """bhn-ypzt: the prototype's publisher writes version_manifest_sha256 null for a bundle bound to no version.
-    The manifest reads under record/bundle-manifest 1.3.0; the bundle is bound to no build, so it counts for none."""
+    The manifest reads under record/bundle-manifest 2.0.0; the bundle is bound to no build, so it counts for none."""
     root, _ = built
     write_packet(root, "cad", packet(root, {READBACK: "pass"}), None)
     result = run(root)
@@ -358,17 +358,16 @@ def test_a_packet_whose_manifest_has_a_null_version_binding_reads_and_counts_as_
     assert not any("breaks its contract" in message for message in messages)
 
 
-def test_a_packet_whose_manifest_names_its_kind_and_has_a_null_version_binding_is_refused_by_name(
+def test_a_packet_whose_manifest_names_its_kind_and_has_a_null_version_binding_breaks_its_contract(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
-    """bhn-ypzt: record/bundle-manifest 1.3.0 accepts a null version binding, so the reader refuses it on a
-    manifest that names its kind: only a prototype manifest binds no version."""
+    """bhn-ypzt: record/bundle-manifest 2.0.0 accepts a null version binding only on a manifest without kind."""
     root, _ = built
     bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), None)
     seal(bundle, kind="checks", path=".benchhand/sealed/checks/v1/cad", version_manifest_sha256=None)
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
-    assert any("names its kind but binds no version" in f["message"] for f in result["findings"])
+    assert any("breaks its contract at /version_manifest_sha256" in f["message"] for f in result["findings"])
 
 
 def test_an_outcome_whose_inputs_changed_since_the_build_is_stale(
