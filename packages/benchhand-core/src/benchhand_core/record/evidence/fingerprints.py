@@ -16,11 +16,13 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Obligation
 
+from benchhand_core.record import documents
+from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.guidelines import digests_for
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, Inventory, refuse_too_large
@@ -212,6 +214,26 @@ def record_artifacts(record: RecordView) -> dict[str, Any]:
     )
 
 
+# The `source` value of a cited file that is missing or does not read: no sha256 is this string, so a fingerprint
+# formed over it never matches one formed while the file read.
+ABSENT = "absent"
+
+
+def cited_file_state(files: Mapping[str, FileState], rel: str) -> str:
+    """The sha256 the reader read for the cited file design/`rel` (no-follow, as a regular file under its root),
+    or ABSENT. The one read behind every `source` value of the current record."""
+    state = files.get(f"{documents.DESIGN}/{rel}")
+    return state.sha256 if state is not None and state.sha256 is not None else ABSENT
+
+
+def with_cited_files(record: RecordView, files: Mapping[str, FileState]) -> RecordView:
+    """`record` with the state of every source artifact it names, from `files`: a cited file removed or changed
+    with no record edit then changes the `source` fingerprint of every subject that relies on it."""
+    return replace(
+        record, cited_files={rel: cited_file_state(files, rel) for rel in record_artifacts(record)}
+    )
+
+
 class _Values:
     """The values each domain of a subject depends on (impact.py:263 `_Record`)."""
 
@@ -253,12 +275,19 @@ class _Values:
         sources = artifacts_named(
             [values["material"], values["capability"], part.get("procurement"), values["criterion"]]
         )
-        values["source"] = {path: self.artifacts.get(path, sha) for path, sha in sorted(sources.items())}
+        values["source"] = {path: self._source(path, sha) for path, sha in sorted(sources.items())}
         values["source"].update(self._guideline_sources(pn))
         mounting = self.mounting_inputs(pn)
         if mounting is not None:
             values["occurrences"] = mounting
         return values
+
+    def _source(self, path: str, named: Any) -> Any:
+        """The `source` value of a cited file: the sha256 read now, or ABSENT; a sealed snapshot's view reads no
+        file, so its value is the first sha256 the record names for the path."""
+        if self.record.cited_files is None:
+            return self.artifacts.get(path, named)
+        return self.record.cited_files.get(path, ABSENT)
 
     def _guideline_sources(self, pn: str) -> dict[str, str]:
         """`guideline:<id@revision>` -> sha256 of every guideline set a capability profile of the part's

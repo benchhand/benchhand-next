@@ -598,6 +598,93 @@ def test_a_changed_model_frame_of_a_bought_part_makes_the_evidence_stale(
     assert found["reasons"][0] == "its inputs changed since the version was built: occurrences"
 
 
+# Fingerprints: the state of each cited source file (bhn-mol-592.1)
+
+H2D_SOURCE = "parts/LMP-0001/sources/h2d-tech-specs.txt"
+# lamp-arm's bought heat-set insert cites its specification by artifact; the heat-set step names the part
+INSERT_SPEC = "design/parts/LMP-0010/sources/lampholder-insert-requirement.md"
+IDENTITY = "purchase.identity@LMP-0010/buy"
+SOCKET_ORDER = "assembly.order@op:heat_set_socket_insert"
+
+
+def cite_in_the_print_profile(root: Path) -> Path:
+    """Cite a file for the machine identity of the h2d capability profile, which LMP-0001's print step runs on."""
+    cited = root / "design" / H2D_SOURCE
+    cited.parent.mkdir(parents=True, exist_ok=True)
+    cited.write_text("Bambu Lab H2D tech specs\n", encoding="utf-8")
+    path = root / "design/manufacturing/capabilities.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    [h2d] = [profile for profile in document["profiles"] if profile["id"] == "h2d"]
+    h2d["machine"]["identity"]["sources"] = [
+        {"kind": "supplier", "reference": "H2D tech specs", "artifact": H2D_SOURCE, "sha256": sha256(cited)}
+    ]
+    write_yaml(path, document)
+    return cited
+
+
+def edit_with_no_record_edit(cited: Path, edit: str) -> None:
+    if edit == "removed":
+        cited.unlink()
+    else:
+        cited.write_text(cited.read_text(encoding="utf-8") + "revised\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("edit", ["removed", "changed"])
+def test_a_cited_file_of_a_designed_part_edited_alone_makes_its_outcome_stale(
+    lamp_arm: Path, write_packet: WritePacket, edit: str
+) -> None:
+    """#191 r1 P1-b: `source` takes the file as read now, not the sha256 the record names. A file the made
+    part's capability profile cites, removed or changed with no record edit, makes its sealed route pass
+    stale; a removed one also refuses the acceptance inventory, as before."""
+    cited = cite_in_the_print_profile(lamp_arm)
+    version_sha = build(lamp_arm)
+    write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
+    assert statuses(run(lamp_arm))[ROUTE]["result"] == "pass"
+    edit_with_no_record_edit(cited, edit)
+    result = run(lamp_arm)
+    found = statuses(result)[ROUTE]
+    assert found["result"] == "stale"
+    assert found["reasons"][0] == "its inputs changed since the version was built: source"
+    assert (result["acceptance"]["status"] == "refused") is (edit == "removed")
+
+
+@pytest.mark.parametrize("edit", ["removed", "changed"])
+def test_a_cited_file_edited_alone_makes_the_ledger_row_relying_on_it_stale(
+    lamp_arm: Path, edit: str
+) -> None:
+    """The ledger row's recorded `source` fingerprint was formed while the cited file read as the record names
+    it; the file removed or changed with no record edit makes the row stale in `source`."""
+    cited = cite_in_the_print_profile(lamp_arm)
+    version_sha = build(lamp_arm)
+    level = expected(lamp_arm)[ROUTE]["level"]
+    write_ledger(lamp_arm, ledger_entry(lamp_arm, version_sha, obligation=ROUTE, level=level))
+    assert statuses(run(lamp_arm))[ROUTE]["result"] == "pass"
+    edit_with_no_record_edit(cited, edit)
+    found = statuses(run(lamp_arm))[ROUTE]
+    assert found["result"] == "stale"
+    assert "source" in found["reasons"][0]
+
+
+@pytest.mark.parametrize("edit", ["removed", "changed"])
+def test_a_bought_part_s_cited_specification_edited_alone_makes_its_rows_stale(
+    built: tuple[Path, str], write_packet: WritePacket, edit: str
+) -> None:
+    """Every source domain takes the file state: the bought insert's own purchase row and the row of the
+    assembly step that names it, whose `source` is its members' (impact.py:427)."""
+    root, version_sha = built
+    outcomes = {IDENTITY: "pass", SOCKET_ORDER: "pass"}
+    write_packet(root, "purchase", packet(root, outcomes, scope=[{"PN": "LMP-0010"}]), version_sha)
+    assert {statuses(run(root))[i]["result"] for i in outcomes} == {"pass"}
+    edit_with_no_record_edit(root / INSERT_SPEC, edit)
+    result = run(root)
+    for ident in outcomes:
+        assert statuses(result)[ident]["result"] == "stale"
+        assert (
+            statuses(result)[ident]["reasons"][0] == "its inputs changed since the version was built: source"
+        )
+    assert (result["acceptance"]["status"] == "refused") is (edit == "removed")
+
+
 # The ledger
 
 
