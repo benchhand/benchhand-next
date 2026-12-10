@@ -27,6 +27,7 @@ from functools import cache, lru_cache
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from typing import Any
+from urllib.parse import urldefrag
 
 import attrs
 import regress
@@ -114,10 +115,25 @@ def root_schema_id(schema_id: str) -> str | None:
 _LOOKUP_FAILURES = (Unresolvable, ValueError, TypeError, AttributeError)
 
 
+def _look_up(resolver: Resolver, ref: str) -> Any:
+    """``resolver.lookup(ref)``, refusing a pointer that steps through a string. ``referencing`` indexes a
+    string as a sequence, so ``…/required/0/0`` would give the first character of a name (PR #315 review r1)."""
+    resolved = resolver.lookup(ref)
+    fragment = urldefrag(ref).fragment
+    if fragment.startswith("/"):
+        head = ref.partition("#")[0]
+        steps = fragment[1:].split("/")
+        for depth in range(1, len(steps)):
+            if isinstance(resolver.lookup(f"{head}#/{'/'.join(steps[:depth])}").contents, str):
+                raise Unresolvable(ref=ref)
+    return resolved
+
+
 def _resolved(schema_id: str) -> Any:
     """The packaged schema at ``schema_id`` itself, not a copy, by the resolver the validator uses."""
+    resolver = _registry().resolver()
     try:
-        return _registry().resolver().lookup(schema_id).contents
+        return _look_up(resolver, schema_id).contents
     except _LOOKUP_FAILURES as error:
         raise UnknownSchemaError(schema_id) from error
 
@@ -313,7 +329,7 @@ def _validator(schema_id: str) -> Any:
 
 def _validator_in(registry: Registry, schema_id: str) -> Any:
     try:
-        registry.resolver().lookup(schema_id)
+        _look_up(registry.resolver(), schema_id)
     except _LOOKUP_FAILURES as error:
         raise UnknownSchemaError(schema_id) from error
     return ContractValidator({"$ref": schema_id}, registry=registry)
@@ -440,7 +456,7 @@ _Node = tuple[Any, Resolver]
 
 def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     try:
-        resolved = resolver.lookup(ref)
+        resolved = _look_up(resolver, ref)
     except _LOOKUP_FAILURES:
         return []
     return [(resolved.contents, resolved.resolver)]

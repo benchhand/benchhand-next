@@ -321,6 +321,7 @@ def test_root_schema_id_refuses_each_spelling_the_validator_refuses(spelling: st
 
 
 def test_root_schema_id_of_a_part_of_a_contract_is_none() -> None:
+    assert validation.root_schema_id(f"{SETTINGS_ID}#/$defs/PinnedManifest/required/0") is None
     assert validation.root_schema_id(f"{CONTRACTS}config/benchhand.schema.json#/properties/providers") is None
     assert validation.root_schema_id(f"{SETTINGS_ID}#/$defs/PinnedManifest") is None
 
@@ -328,6 +329,7 @@ def test_root_schema_id_of_a_part_of_a_contract_is_none() -> None:
 BELOW_A_SCALAR = {
     "a-boolean": "#/$defs/PinnedManifest/additionalProperties/x",
     "an-array-item": "#/$defs/PinnedManifest/required/0/x",
+    "a-character-of-a-string": "#/$defs/PinnedManifest/required/0/0",
 }
 
 
