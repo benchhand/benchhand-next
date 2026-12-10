@@ -79,6 +79,7 @@ BUILT = re.compile(r"flow\.[a-z0-9_.{}%]*")
 NOT_CODES: dict[str, str] = {
     "flow.yaml": "the name of the flow file",
     "flow.guide": "the name of a tool",
+    "flow.impact": "the name of a tool",
     "flow.migrate": "the name of a tool",
     **{
         name: "a limit's name in the limit registry, its key in benchhand.toml's flow table (flow/limits.py)"

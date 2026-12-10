@@ -3398,15 +3398,15 @@ tools:
   - name: flow.impact
     capability: change-impact
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: flow/impact.schema.json
+    output: record/change-impact.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: impact.py
+      kind: contract
+      ref: contracts/flow/impact.tsp:19
     replaces:
       - impact.py
   - name: flow.migrate
@@ -3707,43 +3707,43 @@ tools:
   - name: selection.assess
     capability: selection-assessment
     access: read
-    input: not yet defined
-    output: record/manufacturing-selection.schema.json
+    input: selection/assess.schema.json
+    output: record/selection-assessment.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: selection.py
+      kind: contract
+      ref: contracts/selection/assess.tsp:16
     replaces:
       - selection.py
   - name: recheck.stamp
     capability: design-recheck
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: recheck/stamp.schema.json
+    output: record/recheck-stamp.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: stamp.py
+      kind: contract
+      ref: contracts/recheck/stamp.tsp:16
     replaces:
       - stamp.py
   - name: recheck.verify
     capability: design-recheck
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: recheck/verify.schema.json#/$defs/RecheckVerifyArguments
+    output: recheck/verify.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: stamp.py
+      kind: contract
+      ref: contracts/recheck/verify.tsp:17
     replaces:
       - stamp.py --verify
       - stamp.py --verify --committed

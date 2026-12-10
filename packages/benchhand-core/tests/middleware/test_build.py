@@ -152,9 +152,13 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
         ("config.set", "bhn-4fhw"),
         ("env.doctor", "bhn-95yf"),
         ("env.setup", "bhn-wqqi"),
+        ("flow.impact", "bhn-wn9bm"),
         ("provider.cli", "bhn-mol-psm3.3"),
         ("provider.cli_admin", "bhn-mol-psm3.3"),
+        ("recheck.stamp", "bhn-0to62"),
+        ("recheck.verify", "bhn-ribeo"),
         ("rules.compile", "bhn-iby0"),
+        ("selection.assess", "bhn-299p8"),
     ],
 )
 def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
@@ -178,6 +182,7 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
 STUB_ARGUMENTS = {
     "config.get": {"name": "jobs.log_max_bytes"},
     "config.set": {"name": "jobs.log_max_bytes", "value": 1, "target": "user"},
+    "flow.impact": {"since_version": "v2"},
     "provider.cli": {"provider": "solver-calculix", "command": "probe"},
     "provider.cli_admin": {"provider": "solver-calculix", "command": "rebuild"},
     "rules.compile": {"root": "design/rules"},

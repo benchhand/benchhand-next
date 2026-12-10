@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **98** | 7 | 6 | 72 | 12 | 1 | 77 | 21 |
 
-MCP tools: 112 (44 planned, 62 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 15. Doc corrections: 2.
+MCP tools: 112 (48 planned, 58 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 15. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -533,7 +533,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.advance` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | dropped | catalogue: `c7q.2, the stage CLI` | – |
 | `flow.gate_packet` | [gate-packet](#gate-packet) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `the chat baseline of the human gate` | – |
 | `flow.guide` | [guide-service](#guide-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:309` | – |
-| `flow.impact` | [change-impact](#change-impact) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `impact.py` | `impact.py` |
+| `flow.impact` | [change-impact](#change-impact) | read | `flow/impact.schema.json` | `record/change-impact.schema.json` | sync | none | P3 | planned | contract: `contracts/flow/impact.tsp:19` | `impact.py` |
 | `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | planned | contract: `contracts/flow/migration.tsp:24` | – |
 | `flow.record_decision` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
 | `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
@@ -578,8 +578,8 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `project.record_profile` | [project-profile](#project-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py record` |
 | `provider.cli` | [provider-cli](#provider-cli) | read | `provider/cli.schema.json#/$defs/ProviderCliReadInput` | `provider/protocol.schema.json#/$defs/CliRunResult` | sync | none | P4 | planned | contract: `contracts/provider/cli.tsp:22` | – |
 | `recheck.diff` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | dropped | catalogue: `stamp.py` | – |
-| `recheck.stamp` | [design-recheck](#design-recheck) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `stamp.py` | `stamp.py` |
-| `recheck.verify` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `stamp.py` | `stamp.py --verify`, `stamp.py --verify --committed` |
+| `recheck.stamp` | [design-recheck](#design-recheck) | write | `recheck/stamp.schema.json` | `record/recheck-stamp.schema.json` | sync | none | P3 | planned | contract: `contracts/recheck/stamp.tsp:16` | `stamp.py` |
+| `recheck.verify` | [design-recheck](#design-recheck) | read | `recheck/verify.schema.json#/$defs/RecheckVerifyArguments` | `recheck/verify.schema.json` | sync | none | P3 | planned | contract: `contracts/recheck/verify.tsp:17` | `stamp.py --verify`, `stamp.py --verify --committed` |
 | `record.add_bom_row` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.add_evidence` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.add_interface` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
@@ -598,7 +598,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
 | `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
 | `result.retrieve` | [bounded-results](#bounded-results) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md:726` | – |
-| `selection.assess` | [selection-assessment](#selection-assessment) | read | not yet defined | `record/manufacturing-selection.schema.json` | sync | none | P3 | proposed | catalogue: `selection.py` | `selection.py` |
+| `selection.assess` | [selection-assessment](#selection-assessment) | read | `selection/assess.schema.json` | `record/selection-assessment.schema.json` | sync | none | P3 | planned | contract: `contracts/selection/assess.tsp:16` | `selection.py` |
 | `standards.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `standards.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `version.parts` | [version-snapshots](#version-snapshots) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 3, CLI table` | – |
@@ -758,7 +758,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (122)
+### Missing interfaces (118)
 
 #### Capabilities with no MCP tool (17)
 
@@ -784,7 +784,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (100)
+#### Tools with no contract (96)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -814,7 +814,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `fits.stackup`: input and output
 - `flow.gate_packet`: input and output
 - `flow.guide`: input and output
-- `flow.impact`: input and output
 - `flow.transition`: output
 - `jobs.strays`: input and output
 - `layout.from_concept`: input and output
@@ -849,8 +848,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `project.open`: input and output
 - `project.questions`: input and output
 - `project.record_profile`: input and output
-- `recheck.stamp`: input and output
-- `recheck.verify`: input and output
 - `record.add_bom_row`: input and output
 - `record.add_evidence`: input and output
 - `record.add_interface`: input and output
@@ -868,7 +865,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `render.compare`: input and output
 - `render.product`: input and output
 - `result.retrieve`: input and output
-- `selection.assess`: input
 - `standards.search`: input and output
 - `standards.show`: input and output
 - `version.parts`: input and output
@@ -952,7 +948,7 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (93)
+### Proposals awaiting approval (89)
 
 #### Proposed capabilities (12)
 
@@ -969,7 +965,7 @@ None.
 - [sketch-mode](#sketch-mode) (P4): design: `docs/design/edit-loop-performance.md:288`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md:12`
 
-#### Proposed tools (62)
+#### Proposed tools (58)
 
 - `bom.rollup` ([bom](#bom), catalogue)
 - `checks.form` ([process-checks](#process-checks), catalogue)
@@ -990,7 +986,6 @@ None.
 - `fea.static` ([fea-analysis](#fea-analysis), catalogue)
 - `fea.stop_reaction` ([fea-analysis](#fea-analysis), catalogue)
 - `flow.gate_packet` ([gate-packet](#gate-packet), catalogue)
-- `flow.impact` ([change-impact](#change-impact), catalogue)
 - `jobs.strays` ([job-service](#job-service), catalogue)
 - `model.check` ([check-orchestration](#check-orchestration), catalogue)
 - `model.diff` ([model-diff](#model-diff), study)
@@ -1009,8 +1004,6 @@ None.
 - `project.check_profile` ([project-profile](#project-profile), catalogue)
 - `project.questions` ([project-profile](#project-profile), catalogue)
 - `project.record_profile` ([project-profile](#project-profile), catalogue)
-- `recheck.stamp` ([design-recheck](#design-recheck), catalogue)
-- `recheck.verify` ([design-recheck](#design-recheck), catalogue)
 - `record.check_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `record.cite_source` ([standards-parts-data](#standards-parts-data), study)
 - `record.propose_coupons` ([assembly-steps-and-coupons](#assembly-steps-and-coupons), catalogue): The plan says a tool proposes the coupons and adds them to the calibration print job, and names none.
@@ -1020,7 +1013,6 @@ None.
 - `release.package` ([release-packaging](#release-packaging), catalogue)
 - `render.compare` ([render-output](#render-output), catalogue)
 - `render.product` ([render-output](#render-output), catalogue)
-- `selection.assess` ([selection-assessment](#selection-assessment), catalogue)
 - `standards.search` ([standards-parts-data](#standards-parts-data), study)
 - `standards.show` ([standards-parts-data](#standards-parts-data), study)
 - `version.parts` ([version-snapshots](#version-snapshots), study)
