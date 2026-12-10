@@ -436,7 +436,8 @@ def _state_subfolder(op: _Op, parts: tuple[str, ...]) -> bool:
     return _state(op, parts) or (op is not _Op.make_folder and parts == ("project",))
 
 
-# STUB(bhn-r2s0): the storage log files have no list of names yet, so `logs/` allows any name below it.
+# `logs/` allows any name below it, by design: a name allow-list would add refusals and protect nothing (security cut,
+# owner, 2026-12-06). `logs/jobs/` belongs to spec 004 and `logs/audit/` to spec 011 (FR-003, FR-044).
 _ACCESS: dict[RootName, Callable[[_Op, tuple[str, ...]], bool]] = {
     RootName.design: _design,
     RootName.design_flow: _design_flow,
