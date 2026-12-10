@@ -35,6 +35,7 @@ class TruncatedList(Enum):
     stale_evidence = "stale_evidence"
     carry_forward = "carry_forward"
     affected_parts = "affected_parts"
+    findings = "findings"
 
 
 class SelectionComparison(ContractModel):
@@ -114,7 +115,7 @@ class BenchhandChangeImpactFlowImpactPayloadProvisional(ContractModel):
     )
     since: ImpactSince
     """
-    The earlier side; empty for an in-process comparison
+    The earlier side: the sealed version flow.impact compared against (FR-064). The in-process comparison of two records returns its own result without since, and is never this payload
     """
     status: ImpactStatus
     """

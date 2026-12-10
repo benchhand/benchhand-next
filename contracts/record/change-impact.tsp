@@ -19,7 +19,7 @@ namespace Records.ChangeImpact;
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model ChangeImpact {
-  /** The earlier side; empty for an in-process comparison */
+  /** The earlier side: the sealed version flow.impact compared against (FR-064). The in-process comparison of two records returns its own result without since, and is never this payload */
   since: impact_since;
 
   /** unchanged only when both sides were read in full and no domain, addition, removal or selection input changed; incomplete when a side couldn't be read */
@@ -101,6 +101,7 @@ union truncated_list {
   "stale_evidence",
   "carry_forward",
   "affected_parts",
+  "findings",
 }
 
 @extension("x-inline", true)

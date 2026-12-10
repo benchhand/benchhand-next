@@ -13,7 +13,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `since` | [`impact_since`](#impact_since) | yes | The earlier side; empty for an in-process comparison |
+| `since` | [`impact_since`](#impact_since) | yes | The earlier side: the sealed version flow.impact compared against (FR-064). The in-process comparison of two records returns its own result without since, and is never this payload |
 | `status` | [`impact_status`](#impact_status) | yes | unchanged only when both sides were read in full and no domain, addition, removal or selection input changed; incomplete when a side couldn't be read |
 | `incomplete` | array of [`unread_input`](#unread_input) | yes | Each input that couldn't be read, with the subjects it might affect; empty unless status is incomplete |
 | `recheck` | [`recheck_window`](#recheck_window) | yes |  |
@@ -113,7 +113,7 @@ Type: [`fingerprint_domain`](manufacturing-evidence.md#fingerprint_domain) or `"
 
 ### `truncated_list`
 
-Type: one of `"incomplete"`, `"changed"`, `"additions"`, `"removals"`, `"stale_obligations"`, `"stale_evidence"`, `"carry_forward"`, `"affected_parts"`
+Type: one of `"incomplete"`, `"changed"`, `"additions"`, `"removals"`, `"stale_obligations"`, `"stale_evidence"`, `"carry_forward"`, `"affected_parts"`, `"findings"`
 
 ### `impact_since`
 

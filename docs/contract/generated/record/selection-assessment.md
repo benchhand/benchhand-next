@@ -122,7 +122,7 @@ No other properties are allowed.
 
 ### `missing_fact`
 
-A use-case fact the record doesn't hold, with the question that tracks it
+A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
 
 Type: object
 

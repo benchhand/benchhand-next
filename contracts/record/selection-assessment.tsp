@@ -55,7 +55,19 @@ model use_case_readiness {
   open_questions: Common.question_id[];
 }
 
-/** A use-case fact the record doesn't hold, with the question that tracks it */
+/** A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008) */
+@extension(
+  "anyOf",
+  #[
+    #{ required: #["question"] },
+    #{
+      properties: #{
+        material_to_choice: #{ `const`: false },
+        safety_relevant: #{ `const`: false },
+      },
+    }
+  ]
+)
 model missing_fact {
   /** The use-case fact path, such as environment.temperature */
   fact: Common.text;

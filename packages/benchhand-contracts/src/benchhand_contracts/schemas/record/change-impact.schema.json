@@ -25,7 +25,7 @@
   ],
   "properties": {
     "since": {
-      "description": "The earlier side; empty for an in-process comparison",
+      "description": "The earlier side: the sealed version flow.impact compared against (FR-064). The in-process comparison of two records returns its own result without since, and is never this payload",
       "$ref": "#/$defs/impact_since"
     },
     "status": {
@@ -227,7 +227,8 @@
         "stale_obligations",
         "stale_evidence",
         "carry_forward",
-        "affected_parts"
+        "affected_parts",
+        "findings"
       ]
     },
     "impact_since": {

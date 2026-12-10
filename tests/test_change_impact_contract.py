@@ -78,7 +78,9 @@ def test_only_stale_evidence_may_be_unrecorded() -> None:
 
 def test_truncated_names_only_a_cut_list_with_a_positive_count() -> None:
     assert violations(CHANGE_IMPACT_ID, {**_impact(), "truncated": {"removals": 3}}) == []
-    assert _pointers({**_impact(), "truncated": {"findings": 3}}) == {"/truncated/findings"}
+    # findings is a payload list, so a cut of it is named too (FR-056)
+    assert violations(CHANGE_IMPACT_ID, {**_impact(), "truncated": {"findings": 3}}) == []
+    assert _pointers({**_impact(), "truncated": {"selection": 3}}) == {"/truncated/selection"}
     assert _pointers({**_impact(), "truncated": {"removals": 0}}) == {"/truncated/removals"}
 
 

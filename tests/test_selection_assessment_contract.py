@@ -115,3 +115,16 @@ def test_the_ajv_validator_agrees_with_the_schema() -> None:
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
     assert json.loads(run.stdout) == [True, False, False]
+
+
+@pytest.mark.parametrize("flag", ["material_to_choice", "safety_relevant"])
+def test_a_fact_material_to_the_choice_or_to_safety_names_its_question(flag: str) -> None:
+    # FR-008: such a fact is tracked by a question; a fact that matters to neither may have none.
+    assessment = _assessment()
+    fact = {"fact": "environment.humidity", "material_to_choice": False, "safety_relevant": False}
+    assessment["use_case"]["missing"] = [fact]
+    assert violations(SELECTION_ASSESSMENT_ID, assessment) == []
+    fact[flag] = True
+    assert violations(SELECTION_ASSESSMENT_ID, assessment)
+    fact["question"] = "Q-001"
+    assert violations(SELECTION_ASSESSMENT_ID, assessment) == []

@@ -6,7 +6,7 @@ Provisional: the payload of selection.assess, computed from the record and never
 
 ## Diagrams
 
-9 types in 1 diagrams.
+10 types in 1 diagrams.
 
 ### 1. `selection-assessment`
 
@@ -17,6 +17,7 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | selection-assessment | composition via `recorded` | recorded_selection | 1 |
+| missing_fact | inheritance (the source is the parent) | missing_fact.1 | — |
 | use_case_readiness | composition via `missing` | missing_fact | 0..* |
 | selection-assessment | composition via `use_case` | use_case_readiness | 1 |
 | selection_candidate | association via `material` | fact_open (record/common) | 0..1 |
@@ -66,9 +67,9 @@ Whether the use case supports a final choice
 | `missing` | `missing_fact[]` | yes |  |
 | `open_questions` | `question_id[]` | yes | The open questions material to the choice or to safety |
 
-### `missing_fact`
+### `missing_fact` «union»
 
-A use-case fact the record doesn't hold, with the question that tracks it
+A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -76,6 +77,13 @@ A use-case fact the record doesn't hold, with the question that tracks it
 | `question` | `question_id` | no |  |
 | `material_to_choice` | `boolean` | yes | true when the fact could change the material or process choice |
 | `safety_relevant` | `boolean` | yes | true when the fact could change safety |
+
+### `missing_fact.1`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `material_to_choice` | `const false` | no |  |
+| `safety_relevant` | `const false` | no |  |
 
 ### `selection_decision`
 

@@ -31,7 +31,7 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `since` | `impact_since` | yes | The earlier side; empty for an in-process comparison |
+| `since` | `impact_since` | yes | The earlier side: the sealed version flow.impact compared against (FR-064). The in-process comparison of two records returns its own result without since, and is never this payload |
 | `status` | `impact_status = unchanged\|impact\|incomplete` | yes | unchanged only when both sides were read in full and no domain, addition, removal or selection input changed; incomplete when a side couldn't be read |
 | `incomplete` | `unread_input[]` | yes | Each input that couldn't be read, with the subjects it might affect; empty unless status is incomplete |
 | `recheck` | `recheck_window` | yes |  |
@@ -94,4 +94,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `impact_status` | `unchanged`, `impact`, `incomplete` |  |
 | `recheck_status` | `complete`, `incomplete` |  |
-| `truncated_list` | `incomplete`, `changed`, `additions`, `removals`, `stale_obligations`, `stale_evidence`, `carry_forward`, `affected_parts` |  |
+| `truncated_list` | `incomplete`, `changed`, `additions`, `removals`, `stale_obligations`, `stale_evidence`, `carry_forward`, `affected_parts`, `findings` |  |

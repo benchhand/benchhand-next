@@ -7,7 +7,7 @@ from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, StringConstraints
 from . import common_schema
-from typing import Annotated
+from typing import Annotated, Literal
 from ..common import finding_schema
 
 
@@ -46,9 +46,33 @@ class RecordedSelection(ContractModel):
     """
 
 
-class MissingFact(ContractModel):
+class MissingFact1(ContractModel):
     """
-    A use-case fact the record doesn't hold, with the question that tracks it
+    A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    fact: Annotated[str, Field(min_length=1)]
+    """
+    The use-case fact path, such as environment.temperature
+    """
+    question: Annotated[str, Field(pattern="^Q-[0-9]{3}$")]
+    material_to_choice: bool
+    """
+    true when the fact could change the material or process choice
+    """
+    safety_relevant: bool
+    """
+    true when the fact could change safety
+    """
+
+
+class MissingFact2(ContractModel):
+    """
+    A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
     """
 
     model_config = ConfigDict(
@@ -60,11 +84,11 @@ class MissingFact(ContractModel):
     The use-case fact path, such as environment.temperature
     """
     question: Annotated[str | None, Field(pattern="^Q-[0-9]{3}$")] = None
-    material_to_choice: bool
+    material_to_choice: Literal[False]
     """
     true when the fact could change the material or process choice
     """
-    safety_relevant: bool
+    safety_relevant: Literal[False]
     """
     true when the fact could change safety
     """
@@ -123,7 +147,7 @@ class UseCaseReadiness(ContractModel):
         populate_by_name=True,
     )
     ready: bool
-    missing: list[MissingFact]
+    missing: list[MissingFact1 | MissingFact2]
     open_questions: list[Annotated[str, StringConstraints(pattern=r"^Q-[0-9]{3}$")]]
     """
     The open questions material to the choice or to safety

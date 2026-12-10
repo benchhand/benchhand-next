@@ -2,6 +2,33 @@
 // Source: contracts/record/selection-assessment.tsp
 
 /**
+ * A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
+ */
+export type MissingFact = MissingFact1 & {
+  /**
+   * The use-case fact path, such as environment.temperature
+   */
+  fact: string;
+  question?: string;
+  /**
+   * true when the fact could change the material or process choice
+   */
+  material_to_choice: boolean;
+  /**
+   * true when the fact could change safety
+   */
+  safety_relevant: boolean;
+};
+export type MissingFact1 =
+  | {
+      [k: string]: unknown;
+    }
+  | {
+      material_to_choice?: false;
+      safety_relevant?: false;
+      [k: string]: unknown;
+    };
+/**
  * A measurable or categorical acceptance criterion with its source
  */
 export type Criterion = {
@@ -339,24 +366,6 @@ export interface UseCaseReadiness {
    * The open questions material to the choice or to safety
    */
   open_questions: string[];
-}
-/**
- * A use-case fact the record doesn't hold, with the question that tracks it
- */
-export interface MissingFact {
-  /**
-   * The use-case fact path, such as environment.temperature
-   */
-  fact: string;
-  question?: string;
-  /**
-   * true when the fact could change the material or process choice
-   */
-  material_to_choice: boolean;
-  /**
-   * true when the fact could change safety
-   */
-  safety_relevant: boolean;
 }
 /**
  * The candidates for one part and the recommendation among them
