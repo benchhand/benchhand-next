@@ -110,7 +110,7 @@ FAILED_RESULTS = {
     "flow.impact": _refused(
         "since_version v7 names no sealed version",
         _finding("impact.version_unknown", "no sealed version v7 in this project", subject="v7"),
-        "version.list",
+        "flow.guide",
     ),
     "recheck.stamp": _refused(
         "the evidence packet has a blocking result",
@@ -269,6 +269,20 @@ def _verdict(**change: Any) -> dict[str, Any]:
         ({"status": "fail"}, False),
         (
             {
+                "required": False,
+                "status": "fail",
+                "findings": [
+                    _finding(
+                        "recheck.threshold_raised",
+                        "recheck_from was raised past the baseline's",
+                        path="design/product.yaml",
+                    )
+                ],
+            },
+            True,
+        ),
+        (
+            {
                 "status": "fail",
                 "findings": [
                     _finding("recheck.stamp_missing", "no recheck stamp", path=".benchhand/recheck.json")
@@ -283,7 +297,7 @@ def _verdict(**change: Any) -> dict[str, Any]:
         ({"record_sha256": "a" * 64}, False),
     ],
 )
-def test_the_recheck_verdict_ties_not_required_to_required_and_a_fail_to_its_finding(
+def test_the_recheck_verdict_ties_not_required_and_pass_to_required_and_a_fail_to_its_finding(
     change: dict[str, Any], valid: bool
 ) -> None:
     # data-model.md, "Recheck verdict"; FR-064 and FR-079: no incomplete status, and a fail carries its finding.

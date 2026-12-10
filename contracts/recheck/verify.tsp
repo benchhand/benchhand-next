@@ -29,7 +29,7 @@ const recheckVerifyTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree; without one, status is not_required. A fail carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail */
+/** Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail */
 @summary("benchhand recheck.verify verdict, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/recheck/verify.schema.json")
 @extension("x-version", "0.1.0")
@@ -38,11 +38,12 @@ const recheckVerifyTool: Tool.Descriptor.ToolDescriptor = #{
   "allOf",
   #[
     #{
-      `if`: #{ properties: #{ required: #{ `const`: false } } },
-      then: #{ properties: #{ status: #{ `const`: "not_required" } } },
-      `else`: #{
-        properties: #{ status: #{ not: #{ `const`: "not_required" } } },
-      },
+      `if`: #{ properties: #{ status: #{ `const`: "not_required" } } },
+      then: #{ properties: #{ required: #{ `const`: false } } },
+    },
+    #{
+      `if`: #{ properties: #{ status: #{ `const`: "pass" } } },
+      then: #{ properties: #{ required: #{ `const`: true } } },
     },
     #{
       `if`: #{ properties: #{ status: #{ `const`: "fail" } } },
