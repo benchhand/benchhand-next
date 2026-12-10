@@ -28,7 +28,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     LightReviewFindings,
     ReviewReturn,
 )
-from benchhand_contracts.models.flow.flow_schema import GateDecisionRequest
+from benchhand_contracts.models.flow.flow_schema import TransitionRequest
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.flow import activation, facts
 from benchhand_core.flow.activation import (
@@ -455,10 +455,12 @@ def _context(root: Path, flow: LoadedFlow, reader: FactReader) -> GateContext:
     return _derive(root, flow, reader)
 
 
-def _request(**fields: Any) -> GateDecisionRequest:
-    return GateDecisionRequest.model_validate(
-        {"gate": "intent", "status": "approved", "channel": "chat", **fields}
+def _request(quote: str | None = None, **fields: Any) -> TransitionRequest:
+    """A transition request; with `quote`, it carries the user's approval in chat with those words."""
+    approval = (
+        {"approval": {"channel": "chat", "by": "the user", "quote": quote}} if quote is not None else {}
     )
+    return TransitionRequest.model_validate({**approval, **fields})
 
 
 def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path, flow: LoadedFlow) -> None:
@@ -501,7 +503,7 @@ def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path,
     [
         ({"quote": "Yes, approve it."}, True),
         ({}, False),  # an empty answer: no words of the user's
-        ({"status": "void", "quote": "No, not this one."}, False),  # declined
+        ({"decision": "void", "quote": "No, not this one."}, False),  # declined
     ],
 )
 def test_only_an_approval_with_the_users_words_reads_approved(
@@ -592,6 +594,39 @@ def test_a_sweep_not_assessed_refuses_the_human_step(lamp_arm: Path, shipped_flo
 
     assert _holds(shipped_flow, "layout_freeze", "human", data, "full_check.status")
     assert not _holds(shipped_flow, "layout_freeze", "human", data, "unproved_intervals")
+
+
+CITES_PROVISIONAL = "provisional.id in answer.cites"
+
+
+def test_an_approval_cites_the_provisional_the_activation_resolves(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    # The request names no provisional decision (spec 012, FR-010): the activation cites the one it resolves by
+    # gate and version, and the shipped staged human step's answer requirement holds on it.
+    sealed = _passing_full_check(lamp_arm, "layout_freeze")
+    context = _context(lamp_arm, shipped_flow, NoLateFacts())
+    built = gate_activation(context, "layout_freeze", sealed, _request(quote="Yes, freeze the layout."))
+    data = _valid("GateActivation", built)
+
+    assert built.answer is not None and built.answer.cites == ["DR-011"]
+    assert _holds(shipped_flow, "layout_freeze", "human", data, CITES_PROVISIONAL)
+
+
+def test_an_approval_with_no_resolved_provisional_cites_nothing_and_fails_closed(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    sha = build(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1", legacy_record=True)
+    assert sealed is not None
+    context = _context(lamp_arm, shipped_flow, NoLateFacts())
+    built = gate_activation(context, "layout_freeze", sealed, _request(quote="Yes, freeze the layout."))
+    data = _valid("GateActivation", built)
+
+    assert built.answer is not None and (built.answer.approved, built.answer.cites) == (True, [])
+    assert built.provisional is None
+    assert not _holds(shipped_flow, "layout_freeze", "human", data, CITES_PROVISIONAL)
 
 
 def test_drawings_not_assessed_refuse_the_detail_full_step(lamp_arm: Path, shipped_flow: LoadedFlow) -> None:
