@@ -13,7 +13,7 @@ it carries the basis with the figure (FR-020). Every fixture is checked against 
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -33,7 +33,16 @@ from benchhand_core.record.units import UNIT_INCOMPARABLE, UNIT_OVERFLOW, Orderi
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 CHARACTERISTIC = "min_wall"
-SCOPE = Scope.model_validate({"material": "pa12"})
+SCOPE_SCHEMA = f"{CONTRACTS}record/manufacturing-capabilities.schema.json#/$defs/calibration/properties/scope"
+
+
+def scope(document: dict[str, Any]) -> Scope:
+    """A request scope, after the contract has accepted it as a calibration scope."""
+    assert violations(SCOPE_SCHEMA, document) == []
+    return Scope.model_validate(document)
+
+
+SCOPE = scope({"material": "pa12"})
 LIMIT = Quantity(value=1.0, units=Units("mm"))
 ON = date(2026, 12, 1)
 PROFILE_SCHEMA = f"{CONTRACTS}record/manufacturing-capabilities.schema.json#/$defs/profile"
@@ -182,8 +191,8 @@ def test_a_scope_quantity_matches_in_the_canonical_unit() -> None:
     in_um = calibration(
         "coupon", "calibration", 0.5, scope={"material": "pa12", "thickness": {"value": 2000, "units": "um"}}
     )
-    wanted = Scope.model_validate({"material": "pa12", "thickness": {"value": 2, "units": "mm"}})
-    thicker = Scope.model_validate({"material": "pa12", "thickness": {"value": 3, "units": "mm"}})
+    wanted = scope({"material": "pa12", "thickness": {"value": 2, "units": "mm"}})
+    thicker = scope({"material": "pa12", "thickness": {"value": 3, "units": "mm"}})
     assert verdict(pick(profile(in_um), wanted)) == ("pass", Basis.measured)
     assert verdict(pick(profile(in_um), thicker)) == ("unknown", None)
     assert verdict(pick(profile(in_um), SCOPE)) == ("unknown", None)
@@ -304,6 +313,13 @@ def test_a_calibration_is_valid_through_the_day_of_valid_until_and_expired_after
     )
 
 
+def test_a_timestamp_on_the_last_valid_day_does_not_expire_the_calibration() -> None:
+    coupon = calibration("coupon", "calibration", 0.5, valid_until="2026-12-01")
+    midnight = datetime(2026, 12, 1, tzinfo=UTC)
+    assert verdict(pick(profile(coupon), SCOPE, on=midnight)) == ("pass", Basis.measured)
+    assert verdict(pick(profile(coupon), SCOPE, on=datetime(2026, 12, 2, tzinfo=UTC))) == ("unknown", None)
+
+
 def test_an_expired_calibration_does_not_make_an_equal_dated_one_ambiguous() -> None:
     expired = calibration("old", "calibration", 1.5, valid_until="2026-11-30")
     current = calibration("coupon", "test", 0.5)
@@ -313,7 +329,7 @@ def test_an_expired_calibration_does_not_make_an_equal_dated_one_ambiguous() -> 
 
 
 def scope_with(size: dict[str, Any]) -> Scope:
-    return Scope.model_validate({"material": "pa12", "size": size})
+    return scope({"material": "pa12", "size": size})
 
 
 HUGE = {"value": 1e308, "units": "m"}

@@ -26,7 +26,7 @@ The basis goes with the figure in `Winner`, so a pass or fail built on the figur
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 
 from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
@@ -116,8 +116,10 @@ def select(
 
 
 def _expired(calibration: Calibration, on: date) -> bool:
-    """`valid_until` is an ISO date, so a string comparison orders it; the day itself is still valid."""
-    return calibration.valid_until is not None and calibration.valid_until < on.isoformat()
+    """`valid_until` is an ISO date (`YYYY-MM-DD`); the day itself is still valid. A `datetime` passed as `on` counts by
+    its calendar date, so a timestamp on the last valid day doesn't expire the calibration."""
+    day = on.date() if isinstance(on, datetime) else on
+    return calibration.valid_until is not None and date.fromisoformat(calibration.valid_until) < day
 
 
 def _tier(calibration: Calibration) -> Basis | None:

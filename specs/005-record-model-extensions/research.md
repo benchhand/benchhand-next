@@ -181,8 +181,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   - A calibration with no `samples` must name `source.revision`. The existing source rule already asks a supplier
     source for a url or an artifact (`contracts/record/common.tsp:222`), and `date` is already required.
   - So a supplier calibration written today, with samples and no revision, stays valid (FR-046).
-  - `benchhand_core.record.calibration.select(profile, characteristic, scope)` returns the winning calibration and its
-    basis: a measured calibration (any source kind other than `supplier`), then a supplier one, then the shipped
+  - `benchhand_core.record.calibration.select` returns the winning calibration and its basis (superseded signature:
+    see "Review (bhn-e8he)" below; history: `select(profile, characteristic, scope)`): a measured calibration (any source kind other than `supplier`), then a supplier one, then the shipped
     guideline.
   - The basis travels with the figure, so a result built on it can say "supplier data" (FR-020).
   - The process checks that consume it are Phase 4 (`checks-process`). Phase 2 proves FR-019 through `select` and
