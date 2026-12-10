@@ -13,6 +13,9 @@ session's recovery then settles the journal. The update's refusals, its conflict
 from __future__ import annotations
 
 import errno
+import json
+import os
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -283,3 +286,168 @@ def test_a_file_that_lands_at_the_new_name_while_the_call_writes_is_a_conflict_a
 
     assert outcome.decision is None and [finding.code for finding in outcome.findings] == [CONFLICT]
     assert tree(lamp_arm) == {**before, f"{DECISIONS}/{NEW_PINS}": b"saved by hand\n"}
+
+
+# --- what the index reads, and what it refuses ---------------------------------------------------------------
+
+
+def retitle_file(path: Path, title: str) -> None:
+    """The decision file `path` with its front matter's title set to `title`."""
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        re.sub(r"(?m)^title: .*$", lambda _: f"title: {json.dumps(title)}", text, count=1), "utf-8"
+    )
+
+
+def first_decision(root: Path) -> Decision:
+    return store.read_decision(root, sorted(path.name for path in (root / DECISIONS).glob("DR-*.md"))[0])
+
+
+def create_outcome(root: Path) -> Any:
+    """One flow write of a copy of the first decision, with a change to product.yaml, and its outcome."""
+    with boundary(root).write([PRODUCT]) as session:
+        return session.commit(first_decision(root), {PRODUCT: "# effect\n"})
+
+
+@pytest.mark.parametrize("kind", ["link to a decision", "folder"])
+def test_an_index_that_is_a_link_or_not_a_file_refuses_the_write_and_changes_nothing(
+    lamp_arm: Path, kind: str
+) -> None:
+    """The index is written through the path, so a link there would replace the decision it points to."""
+    index = lamp_arm / INDEX_PATH
+    index.unlink()
+    if kind == "folder":
+        index.mkdir()
+    else:
+        index.symlink_to(PINS)
+    before = tree(lamp_arm)
+
+    outcome = create_outcome(lamp_arm)
+
+    assert not outcome.written
+    assert [finding.code for finding in outcome.findings] == (
+        [CONFLICT] if kind != "folder" else ["flow.file.not_regular"]
+    )
+    assert tree(lamp_arm) == before
+    assert index.is_symlink() == (kind != "folder")
+
+
+def test_a_title_that_links_to_a_renamed_file_leaves_no_stale_link_in_the_index(lamp_arm: Path) -> None:
+    """The rename rewrites the other decision's title; the index is made from that rewritten title, as text."""
+    retitle_file(lamp_arm / CITING, f"See [the pins]({PINS}) first")
+
+    outcome = update_decision(boundary(lamp_arm), DecisionUpdate("DR-003", slug="pivot-pins"))
+
+    assert outcome.findings == ()
+    index = (lamp_arm / INDEX_PATH).read_text(encoding="utf-8")
+    assert PINS not in index
+    assert f"See \\[the pins\\]({NEW_PINS}) first" in index
+    assert (
+        store.read_decision(lamp_arm, CITING.rpartition("/")[2]).front.title
+        == f"See [the pins]({NEW_PINS}) first"
+    )
+
+
+def test_a_title_is_plain_text_in_its_cell(lamp_arm: Path) -> None:
+    commit_copy(lamp_arm, "`code` *a* _b_ <x> [l](u) \\ |")
+
+    assert (
+        index_rows(lamp_arm)[-1].split(" | ")[1] == "\\`code\\` \\*a\\* \\_b\\_ \\<x\\> \\[l\\](u) \\\\ \\|"
+    )
+
+
+def changed_decision(root: Path) -> dict[str, bytes | None]:
+    """An editor's save of one decision: the files it leaves changed, by path."""
+    path = root / DECISIONS / "DR-002-rebaseline-part-mass-targets-from-f3-references.md"
+    path.write_bytes(path.read_bytes() + b"\nsaved\n")
+    return {f"{DECISIONS}/{path.name}": path.read_bytes()}
+
+
+def added_decision(root: Path) -> dict[str, bytes | None]:
+    path = root / DECISIONS / "DR-099-late.md"
+    path.write_text("saved by hand\n", encoding="utf-8")
+    return {f"{DECISIONS}/{path.name}": path.read_bytes()}
+
+
+def removed_decision(root: Path) -> dict[str, bytes | None]:
+    path = root / DECISIONS / "DR-002-rebaseline-part-mass-targets-from-f3-references.md"
+    path.unlink()
+    return {f"{DECISIONS}/{path.name}": None}
+
+
+@pytest.mark.parametrize("save", [changed_decision, added_decision, removed_decision])
+def test_a_decision_saved_after_the_index_read_it_is_a_conflict_and_publishes_nothing(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, save: Callable[[Path], dict[str, bytes | None]]
+) -> None:
+    """A write of product.yaml alone reads no decision for its own sake; the index does, so the write's last check
+    covers the decision files it was made from and the folder's listing."""
+    before = tree(lamp_arm)
+    saved: dict[str, bytes | None] = {}
+    real = store.RecordTransaction.write
+
+    def writing(self: store.RecordTransaction, path: str, text: str, *rest: Any) -> Any:
+        if path == INDEX_PATH:  # the index is made: an editor saves a decision now
+            saved.update(save(lamp_arm))
+        return real(self, path, text, *rest)
+
+    monkeypatch.setattr(store.RecordTransaction, "write", writing)
+    outcome = create_outcome(lamp_arm)
+
+    assert not outcome.written and [finding.code for finding in outcome.findings] == [CONFLICT]
+    expected = {**before, **saved}
+    assert tree(lamp_arm) == {path: data for path, data in expected.items() if data is not None}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_an_unreadable_decision_file_refuses_the_write_as_unreadable_instead_of_raising(
+    lamp_arm: Path,
+) -> None:
+    locked = lamp_arm / DECISIONS / "DR-002-rebaseline-part-mass-targets-from-f3-references.md"
+    before = tree(lamp_arm)
+    locked.chmod(0)
+    try:
+        outcome = create_outcome(lamp_arm)
+    finally:
+        locked.chmod(0o644)
+
+    assert not outcome.written
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("record.unreadable", f"{DECISIONS}/{locked.name}")
+    ]
+    assert tree(lamp_arm) == before
+
+
+@pytest.mark.parametrize("taken", ["folder", "file past the byte cap"])
+def test_a_rename_to_a_taken_name_is_a_conflict_whatever_stands_there(lamp_arm: Path, taken: str) -> None:
+    """The name is judged by the transaction's no-replace check, before the index reads anything there."""
+    target = lamp_arm / DECISIONS / NEW_PINS
+    if taken == "folder":
+        target.mkdir()
+    else:
+        target.write_bytes(b"x" * (store.MAX_DOCUMENT_BYTES.value + 1))
+    before = tree(lamp_arm)
+    old_path = f"{DECISIONS}/{PINS}"
+    current = store.read_decision(lamp_arm, PINS)
+    renamed = Decision("pivot-pins", current.front, current.body)
+
+    with boundary(lamp_arm).write([old_path]) as session:
+        outcome = session.commit_update(old_path, renamed, {})
+
+    assert not outcome.written and [finding.code for finding in outcome.findings] == [CONFLICT]
+    assert tree(lamp_arm) == before
+
+
+def test_two_decision_files_with_one_id_refuse_the_write_naming_both_and_change_nothing(
+    lamp_arm: Path,
+) -> None:
+    twin = lamp_arm / DECISIONS / "DR-003-twin.md"
+    twin.write_bytes((lamp_arm / DECISIONS / PINS).read_bytes())
+    before = tree(lamp_arm)
+
+    outcome = create_outcome(lamp_arm)
+
+    assert not outcome.written
+    (finding,) = outcome.findings
+    assert finding.code == "decision.duplicate"
+    assert PINS in finding.message and finding.path == f"{DECISIONS}/{twin.name}"
+    assert tree(lamp_arm) == before

@@ -18,7 +18,9 @@ project lock `.benchhand/lock` (spec 003, FR-069) once and holds it until the se
 4. **Allocate.** `WriteSession.commit` takes the decision id from the project's one allocator, under the lock, and
    renders the decision.
 5. **Re-check.** It then reads each file again, just before the transaction journals its targets; one whose
-   sha256 changed, an editor's save, refuses the call with `flow.write.conflict` and nothing is written.
+   sha256 changed, an editor's save, refuses the call with `flow.write.conflict` and nothing is written. The
+   decision files the index was made from are re-checked too, and the folder's listing of them: one saved,
+   added or removed meanwhile is a conflict as well.
 6. **Write.** It writes the decision, every effect and the regenerated decision index
    (`design/decisions/index.md`, `flow.decision_index`) in one `RecordTransaction`, so after a crash its recovery
    leaves all of them or none, and never overwrites a file edited since (the journal's after-state check). The
@@ -36,6 +38,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,7 +47,7 @@ from typing import TYPE_CHECKING
 from benchhand_contracts import Finding
 from benchhand_contracts.models.record.decision_schema import DesignDecision
 
-from benchhand_core.flow.decision_index import INDEX_PATH, index_text
+from benchhand_core.flow.decision_index import INDEX_PATH, DecisionIndex, decision_index
 from benchhand_core.flow.files import (
     FlowFileError,
     ProjectAnchor,
@@ -54,7 +57,7 @@ from benchhand_core.flow.files import (
     root_path,
     sha256_hex,
 )
-from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
+from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE, NOT_REGULAR
 from benchhand_core.flow.records import safe_path
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
@@ -76,6 +79,7 @@ if TYPE_CHECKING:  # flow.decisions imports this module for its update operation
 
 _CHANGED = "this file changed after the call read it"
 _LINKED = "this decision file is a link, and an update neither renames nor replaces what a link points to"
+_INDEX_LINKED = "the decision index is a link, and a write there would reach the file it points to"
 _TAKEN = "a file appeared at the decision's new name while the call wrote it"
 _MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
 # a file the boundary may not read: one outside the project, one that isn't regular, or one past its work bound
@@ -95,11 +99,12 @@ class _ConflictError(Exception):
 
 
 class _LinkedError(Exception):
-    """A link stands where the call read the decision file `path`: the transaction's body stops."""
+    """A link stands at `path`, a decision file the call read or the decision index: the write stops."""
 
-    def __init__(self, path: str) -> None:
-        super().__init__("a decision file the flow write read is a link")
+    def __init__(self, path: str, message: str) -> None:
+        super().__init__("a file the flow write writes or removes is a link")
         self.path = path
+        self.message = message
 
 
 @dataclass(frozen=True)
@@ -205,6 +210,7 @@ class WriteSession:
         self.state = state
         self.lock = lock
         self._open = True
+        self._index: DecisionIndex | None = None
 
     def commit(self, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
         """Write `decision`, with the next decision id, and each effect's new text, by `effects`' project path, in
@@ -248,7 +254,7 @@ class WriteSession:
                 None, tuple(error(CONFLICT, safe_path(path), _CHANGED) for path in conflict.paths)
             )
         except _LinkedError as linked:  # raised before the transaction's writes: nothing is written
-            return WriteOutcome(None, (error(CONFLICT, safe_path(linked.path), _LINKED),))
+            return WriteOutcome(None, (error(CONFLICT, safe_path(linked.path), linked.message),))
         except RecordTargetExistsError as taken:  # the decision's name was taken: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(taken.path), _TAKEN),))
         except _REFUSED as failure:  # before the transaction's writes: nothing is written
@@ -257,27 +263,48 @@ class WriteSession:
             return WriteOutcome(None, tuple(failure.findings()), committed=failure.code == COMMIT_UNCONFIRMED)
 
     def _changed(self) -> list[str]:
+        """The files the call read, and the decision files the index was made from, that changed since: by digest,
+        and, for the decision files, by being added or removed."""
         root = self._boundary.root
-        return [
+        changed = [
             path
             for path, digest in self.state.digests.items()
             if _digests({path: read_confined(root, path)})[path] != digest
         ]
+        if self._index is not None:
+            changed.extend(self._index.changed(root))
+        return list(dict.fromkeys(changed))
+
+    def _index_text(self, decision: Decision, own_paths: tuple[str, ...], staged: Mapping[str, str]) -> str:
+        self._index = decision_index(self._boundary.root, decision, own_paths, staged)
+        return self._index.text
 
     def _refuse_changed(self) -> None:
         changed = self._changed()
         if changed:
             raise _ConflictError(changed)
 
-    def _refuse_link(self, path: str) -> None:
+    def _refuse_link(self, path: str, message: str = _LINKED) -> None:
         """A link at the decision file `path`: a removal or a write there would reach the file it points to."""
         if (root_path(self._boundary.root) / path).is_symlink():
-            raise _LinkedError(path)
+            raise _LinkedError(path, message)
+
+    def _refuse_unplain_index(self) -> None:
+        """A link or anything but a regular file at the decision index: the write of the index would reach what
+        the link points to, or fail half way."""
+        self._refuse_link(INDEX_PATH, _INDEX_LINKED)
+        try:
+            mode = (root_path(self._boundary.root) / INDEX_PATH).lstat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        if not stat.S_ISREG(mode):
+            raise FlowFileError(NOT_REGULAR, INDEX_PATH)
 
     def _write_update(self, old_path: str, decision: Decision, rewrites: Mapping[str, str]) -> str:
         root = self._boundary.root
         at = root.path if isinstance(root, ProjectAnchor) else root
         self._refuse_link(old_path)
+        self._refuse_unplain_index()
         with RecordTransaction(at, lock=self.lock) as transaction:
             path, text = self._boundary.writer.render(decision)
             _check_decision_path(path, decision.id)
@@ -288,16 +315,17 @@ class WriteSession:
                 transaction.remove(old_path)
             for target, new_text in rewrites.items():
                 transaction.write(target, new_text)
-            transaction.write(
-                INDEX_PATH, index_text(root, decision, (old_path, path))
-            )  # last: it overrides a rewrite
+            # last: it is made from the rewrites, and overrides one
+            transaction.write(INDEX_PATH, self._index_text(decision, (old_path, path), rewrites))
             self._refuse_link(old_path)  # last, as `_write` does, for the same reason
+            self._refuse_unplain_index()
             self._refuse_changed()
         return decision.id
 
     def _write(self, decision: Decision, effects: Mapping[str, str]) -> str:
         root = self._boundary.root
         at = root.path if isinstance(root, ProjectAnchor) else root
+        self._refuse_unplain_index()
         with RecordTransaction(at, lock=self.lock) as transaction:
             key = transaction.allocate_decision_id()
             path, text = self._boundary.writer.render(_with_id(decision, key))
@@ -305,7 +333,8 @@ class WriteSession:
             transaction.create(path, text)
             for target, new_text in effects.items():
                 transaction.write(target, new_text)
-            transaction.write(INDEX_PATH, index_text(root, _with_id(decision, key), (path,)))
+            transaction.write(INDEX_PATH, self._index_text(_with_id(decision, key), (path,), {}))
+            self._refuse_unplain_index()
             # The re-check runs last, after the allocation and the rendering, just before the transaction's exit
             # takes its snapshot of each target's bytes into the journal: a save before this read is refused, and
             # one after it is in that snapshot. The short window between the two is an accepted gap (security

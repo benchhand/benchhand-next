@@ -341,6 +341,11 @@ def _read_failure(failure: OSError) -> str:
     return f"cannot be read: the system refused it ({name})" if name else "cannot be read"
 
 
+def unreadable(path: str, failure: OSError) -> RecordReadError:
+    """The `record.unreadable` refusal of the record file `path` that the system would not read."""
+    return RecordReadError(path, _read_failure(failure))
+
+
 def _decoded(path: str, data: bytes) -> str:
     try:
         return data.decode("utf-8")
