@@ -81,23 +81,29 @@ def _number(decision_id: str) -> int:
     return int(decision_id.removeprefix("DR-"))
 
 
-def _gate_decisions(record: Record) -> list[tuple[GateDecision, bool]]:
-    """The record's gate decisions in id order, each with whether a decision supersedes it."""
-    gates = sorted(
+def counted_gate_decisions(flow: LoadedFlow, record: Record) -> list[tuple[GateDecision, bool]]:
+    """The record's gate decisions on a gate of `flow` that count, in id order, each with whether a counted decision
+    supersedes it. A provisional decision on a single-human gate, which has no full step to promote it, doesn't
+    count, so it supersedes nothing."""
+    kinds = {gate.id: Kind(gate.kind) for gate in flow.flow.gates}
+    counted = sorted(
         (
             decision.front
             for decision in record.decisions.values()
             if isinstance(decision.front, GateDecision)
+            and decision.front.gate in kinds
+            and not _no_full_step(kinds[decision.front.gate], decision.front)
         ),
         key=lambda front: _number(front.id),
     )
-    superseded = {old for front in gates for old in front.supersedes or ()}
-    return [(front, front.id in superseded) for front in gates]
+    superseded = {old for front in counted for old in front.supersedes or ()}
+    return [(front, front.id in superseded) for front in counted]
 
 
-def effective_gate_decisions(record: Record) -> list[GateDecision]:
-    """The record's gate decisions in id order, without those a later decision supersedes."""
-    return [front for front, superseded in _gate_decisions(record) if not superseded]
+def effective_gate_decisions(flow: LoadedFlow, record: Record) -> list[GateDecision]:
+    """The counted gate decisions in id order, without those a counted decision supersedes: what the replay and
+    the activations read alike."""
+    return [front for front, superseded in counted_gate_decisions(flow, record) if not superseded]
 
 
 def _pending_void(version: str, full_checks: Mapping[str, FullCheckFacts], facts: FactReader) -> bool:
@@ -159,9 +165,9 @@ def _reopen(
     }
 
 
-def _no_full_step(gate: DerivedGate, decision: GateDecision) -> bool:
+def _no_full_step(kind: Kind, decision: GateDecision) -> bool:
     """Whether `decision` is a provisional decision on a single-human gate, which has no full step to promote it."""
-    return decision.status is Status.provisional and gate.kind is not Kind.provisional_full_human
+    return decision.status is Status.provisional and kind is not Kind.provisional_full_human
 
 
 def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, DerivedGate]:
@@ -173,16 +179,10 @@ def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, Derived
         gate.id: DerivedGate(id=gate.id, kind=Kind(gate.kind), stage=gate.stage, state="open")
         for gate in flow.flow.gates
     }
-    counted = [
-        decision
-        for decision, _ in _gate_decisions(record)
-        if decision.gate in gates and not _no_full_step(gates[decision.gate], decision)
-    ]
-    superseded = {old for decision in counted for old in decision.supersedes or ()}
-    for decision in counted:
+    for decision, superseded in counted_gate_decisions(flow, record):
         decided = _from_decision(gates[decision.gate], decision)
         void = decided.state == "void" and decided.version is not None
-        if void or decision.id not in superseded:
+        if void or not superseded:
             gates[decision.gate] = decided
         if void:
             gates = _reopen(flow, cel, gates, decided)

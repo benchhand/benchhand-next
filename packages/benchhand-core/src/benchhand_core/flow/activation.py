@@ -242,11 +242,11 @@ def _decision_facts(record: Record) -> DecisionRecords:
     return DecisionRecords(items=items)
 
 
-def _provisional(record: Record, gate: str, label: str | None) -> ProvisionalFacts | None:
-    """The gate's latest effective provisional decision on version `label`."""
+def _provisional(flow: LoadedFlow, record: Record, gate: str, label: str | None) -> ProvisionalFacts | None:
+    """The gate's latest effective provisional decision on version `label`, as the gate replay counts them."""
     found = [
         front
-        for front in effective_gate_decisions(record)
+        for front in effective_gate_decisions(flow, record)
         if front.gate == gate and front.status is Status.provisional and front.version == label
     ]
     return ProvisionalFacts(id=found[-1].id) if found and label is not None else None
@@ -294,7 +294,7 @@ def gate_activation(
         prev_human_gate=previous_human_gate(context.gates, gate_id),
         policy=context.policy.facts(gate_id),
         answer=answer_facts(request) if request is not None else None,
-        provisional=_provisional(context.record, gate_id, label),
+        provisional=_provisional(context.flow, context.record, gate_id, label),
         decisions=_decision_facts(context.record),
         gates=gate_states(context.gates),
         record=record_facts(context.record, context.facts),

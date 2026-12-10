@@ -376,6 +376,27 @@ def test_a_void_reopens_the_stages_its_void_scope_selects(
     assert _gates(lamp_arm, flow)["parts"].state == "approved"
 
 
+def test_an_ignored_provisional_decision_on_another_gate_leaves_the_activation_its_provisional(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _decide(lamp_arm, 12, "intent", "provisional", supersedes=["DR-011"])
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1")
+    assert sealed is not None
+
+    # The intent decision counts for nothing, so it supersedes nothing: the replay and the activation both keep
+    # DR-011, which the layout human step's approval must cite.
+    data = _valid(
+        "GateActivation",
+        gate_activation(_context(lamp_arm, shipped_flow, NoLateFacts()), "layout_freeze", sealed),
+    )
+
+    assert _gates(lamp_arm, shipped_flow, None, "v1")["layout_freeze"].state == "full_passed"
+    assert data["provisional"] == {"id": "DR-011"}
+
+
 def test_a_void_superseded_by_a_decision_on_another_gate_still_voids_its_own_gate(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
