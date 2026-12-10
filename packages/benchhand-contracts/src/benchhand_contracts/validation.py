@@ -108,11 +108,17 @@ def root_schema_id(schema_id: str) -> str | None:
     return found if root is node else None
 
 
+# What ``referencing`` raises for a reference that points at nothing. A non-numeric index into an array, or a
+# malformed $id on the way, is a ValueError. A pointer through a scalar is a TypeError below a boolean and an
+# AttributeError below other scalars or a schema whose $id is no string.
+_LOOKUP_FAILURES = (Unresolvable, ValueError, TypeError, AttributeError)
+
+
 def _resolved(schema_id: str) -> Any:
     """The packaged schema at ``schema_id`` itself, not a copy, by the resolver the validator uses."""
     try:
         return _registry().resolver().lookup(schema_id).contents
-    except (Unresolvable, ValueError) as error:  # A non-numeric index into an array is a ValueError.
+    except _LOOKUP_FAILURES as error:
         raise UnknownSchemaError(schema_id) from error
 
 
@@ -308,7 +314,7 @@ def _validator(schema_id: str) -> Any:
 def _validator_in(registry: Registry, schema_id: str) -> Any:
     try:
         registry.resolver().lookup(schema_id)
-    except Unresolvable as error:
+    except _LOOKUP_FAILURES as error:
         raise UnknownSchemaError(schema_id) from error
     return ContractValidator({"$ref": schema_id}, registry=registry)
 
@@ -435,9 +441,7 @@ _Node = tuple[Any, Resolver]
 def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     try:
         resolved = resolver.lookup(ref)
-    # A non-numeric index into an array, or a malformed $id on the way, is a ValueError; a pointer through a
-    # scalar, or through a schema whose $id is no string, is an AttributeError in referencing.
-    except (Unresolvable, ValueError, AttributeError):
+    except _LOOKUP_FAILURES:
         return []
     return [(resolved.contents, resolved.resolver)]
 

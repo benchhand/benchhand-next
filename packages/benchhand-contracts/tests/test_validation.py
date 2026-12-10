@@ -325,6 +325,27 @@ def test_root_schema_id_of_a_part_of_a_contract_is_none() -> None:
     assert validation.root_schema_id(f"{SETTINGS_ID}#/$defs/PinnedManifest") is None
 
 
+BELOW_A_SCALAR = {
+    "a-boolean": "#/$defs/PinnedManifest/additionalProperties/x",
+    "a-string": "#/properties/select/items/type/x",
+    "a-number": "#/properties/select/items/minLength/x",
+    "an-array-item": "#/$defs/PinnedManifest/required/0/x",
+}
+
+
+@pytest.mark.parametrize("fragment", BELOW_A_SCALAR.values(), ids=BELOW_A_SCALAR.keys())
+def test_a_pointer_below_a_scalar_is_an_unknown_schema_not_a_type_error(fragment: str) -> None:
+    """PR #213 round-3 review: ``referencing`` raises a TypeError below a boolean schema, which escaped the
+    documented ``UnknownSchemaError`` of every function that takes a reference."""
+    spelling = SETTINGS_ID + fragment
+    with pytest.raises(UnknownSchemaError):
+        validation.root_schema_id(spelling)
+    with pytest.raises(UnknownSchemaError):
+        schema_at(spelling)
+    with pytest.raises(UnknownSchemaError):
+        violations(spelling, {})
+
+
 # A recursive YAML alias builds a list or mapping that holds itself. No JSON text can write one, so the walk
 # that runs before the schema refuses it with the i-json rule at the container that repeats its ancestor.
 COMMON_ID = f"{CONTRACTS}record/common.schema.json"  # its root accepts any JSON value
