@@ -420,14 +420,22 @@ def read_snapshot(tree: LegacyTree, snapshot: str, current: Record) -> Record:
     )
 
 
-def current_geometry(root: Path) -> dict[str, str | None]:
-    """PN -> sha256 of each current design/parts/<PN>/model.py that reads as a regular file (impact.py:698)."""
+def current_models(root: Path) -> dict[str, FileState]:
+    """Project path -> state of each current design/parts/<PN>/model.py, the ones that do not read included."""
     found = {}
     for path in sorted((root / documents.DESIGN / "parts").glob("*/model.py")):
-        state = file_state(root, path.relative_to(root).as_posix())
-        if state.sha256 is not None:
-            found[path.parent.name] = state.sha256
+        rel = path.relative_to(root).as_posix()
+        found[rel] = file_state(root, rel)
     return found
+
+
+def current_geometry(root: Path) -> dict[str, str | None]:
+    """PN -> sha256 of each current design/parts/<PN>/model.py that reads as a regular file (impact.py:698)."""
+    return {
+        PurePosixPath(rel).parent.name: state.sha256
+        for rel, state in current_models(root).items()
+        if state.sha256 is not None
+    }
 
 
 def version_geometry(manifest: dict[str, Any]) -> dict[str, str | None]:
@@ -595,7 +603,7 @@ def _legacy(tree: LegacyTree | None, version: str) -> LegacyTree:
     return tree
 
 
-def _sealed_manifest(tree: LegacyTree, version: str) -> _Manifest:
+def sealed_manifest(tree: LegacyTree, version: str) -> _Manifest:
     """The manifest.json of built `version`, read once. BuiltVersionError when it is not built or its manifest
     does not read; BuiltVersionRefusedError when the walk refuses its path."""
     rel = f"{SEALED_ROOT}/versions/{version}"
@@ -658,7 +666,7 @@ def _version_digest(root: Path, tree: LegacyTree | None, record: RecordView, ver
     not read. A missing cited file is named in the refusal, a check file the ledger cites included: a refused
     check bundle doesn't stop the other citations being read. Each file is read once; no seal is re-hashed."""
     tree = _legacy(tree, version)
-    manifest = _sealed_manifest(tree, version)
+    manifest = sealed_manifest(tree, version)
     if _checks_refused(tree, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(tree, version, manifest.sha256)
@@ -697,7 +705,7 @@ def _built_version(
     root: Path, tree: LegacyTree | None, record: Record, version: str, shipped_guidelines: Path | None
 ) -> BuiltVersion:
     tree = _legacy(tree, version)
-    manifest = _sealed_manifest(tree, version)
+    manifest = sealed_manifest(tree, version)
     geometry = current_geometry(root)
     collected = _collect(tree, version, manifest.sha256)
     files = _acceptance_files(root, tree, view(record), collected)
