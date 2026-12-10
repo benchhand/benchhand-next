@@ -81,13 +81,19 @@ def _refused(failure: FlowFileError | RecordTooLargeError) -> tuple[Finding, ...
 
 
 class _ConflictError(Exception):
-    """The re-check found `paths`, files the call read, changed since, or a link where it read a decision file
-    (`message`): the transaction's body stops."""
+    """The re-check found `paths`, files the call read, changed since: the transaction's body stops."""
 
-    def __init__(self, paths: list[str], message: str = _CHANGED) -> None:
+    def __init__(self, paths: list[str]) -> None:
         super().__init__("a file the flow write read changed since")
         self.paths = paths
-        self.message = message
+
+
+class _LinkedError(Exception):
+    """A link stands where the call read the decision file `path`: the transaction's body stops."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__("a decision file the flow write read is a link")
+        self.path = path
 
 
 @dataclass(frozen=True)
@@ -231,8 +237,10 @@ class WriteSession:
             return WriteOutcome(write())
         except _ConflictError as conflict:  # raised in the transaction's body: nothing is written
             return WriteOutcome(
-                None, tuple(error(CONFLICT, safe_path(path), conflict.message) for path in conflict.paths)
+                None, tuple(error(CONFLICT, safe_path(path), _CHANGED) for path in conflict.paths)
             )
+        except _LinkedError as linked:  # raised before the transaction's writes: nothing is written
+            return WriteOutcome(None, (error(CONFLICT, safe_path(linked.path), _LINKED),))
         except RecordTargetExistsError as taken:  # the decision's name was taken: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(taken.path), _TAKEN),))
         except _REFUSED as failure:  # before the transaction's writes: nothing is written
@@ -256,7 +264,7 @@ class WriteSession:
     def _refuse_link(self, path: str) -> None:
         """A link at the decision file `path`: a removal or a write there would reach the file it points to."""
         if (root_path(self._boundary.root) / path).is_symlink():
-            raise _ConflictError([path], _LINKED)
+            raise _LinkedError(path)
 
     def _write_update(self, old_path: str, decision: Decision, rewrites: Mapping[str, str]) -> str:
         root = self._boundary.root
