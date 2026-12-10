@@ -33,19 +33,19 @@ analyze to fix. Neither mark says whether the feature works.
   change? [Completeness: FR-013, FR-014; Edge Cases] **Pass (FR-013, FR-014):** A retitle renames the file and
   rewrites links. A retitle that keeps its slug rewrites only the title. `superseded` writes `superseded_by` naming
   other decisions that exist. A rewrite keeps its number and deletes nothing.
-- [ ] CHK005 - Is it clear whether a link inside a code block is rewritten? [Clarity: A-6; Edge Cases; research R7]
-  **Gap:** Edge Cases rewrites a link in a code block "where the record's link syntax is used". Research R7 leaves
+- [x] CHK005 - Is it clear whether a link inside a code block is rewritten? [Clarity: A-6; Edge Cases; research R7]
+  **Pass after analyze 2026-12-10 (Edge Cases, research R7).** Gap was: Edge Cases rewrites a link in a code block "where the record's link syntax is used". Research R7 leaves
   code spans and fenced blocks alone.
-- [ ] CHK006 - Do the trace's write and refusal rules permit an update of a migrated decision that already holds the
-  trace? [Clarity: FR-053] **Gap:** FR-053's "the writer refuses it on any other write" would also refuse a retitle of
+- [x] CHK006 - Do the trace's write and refusal rules permit an update of a migrated decision that already holds the
+  trace? [Clarity: FR-053] **Pass after analyze 2026-12-10 (FR-053).** Gap was: FR-053's "the writer refuses it on any other write" would also refuse a retitle of
   such a decision. The ruling on task `bhn-tac25` refuses only a trace that the save adds, and no FR states it.
 
 ## Resilience: refusals, crashes and concurrent writes
 
 - [x] CHK007 - Is the outcome of a refused new decision measurable? [Measurability: FR-007; SC-002] **Pass (FR-007,
   SC-002):** `hw/decisions/` stays byte-identical, and the finding names the refused field or rule.
-- [ ] CHK008 - Does a requirement cover the documents that a refused or interrupted retitle rewrites outside
-  `hw/decisions/`? [Coverage: FR-007, FR-013; plan D1] **Gap:** FR-007 and SC-002 measure only `hw/decisions/`. Plan
+- [x] CHK008 - Does a requirement cover the documents that a refused or interrupted retitle rewrites outside
+  `hw/decisions/`? [Coverage: FR-007, FR-013; plan D1] **Pass after analyze 2026-12-10 (FR-071).** Gap was: FR-007 and SC-002 measure only `hw/decisions/`. Plan
   D1 puts the link rewrites in the same transaction, but no FR says the rewritten documents stay unchanged.
 - [x] CHK009 - Is one transaction defined for each write, so a crash keeps each decision with its index and each
   rename with its links? [Exception flow: FR-005, FR-008; plan D1] **Pass (FR-005, D1):** Each caller publishes
@@ -67,8 +67,8 @@ analyze to fix. Neither mark says whether the feature works.
   plan Storage, D1; research R1] **Pass (FR-005, D1, R1):** All three name the project lock on `.benchhand/lock`. The
   renderer takes no lock, and only the boundary or `RecordTransaction` publishes. The flow lock appears only as
   superseded history.
-- [ ] CHK014 - Does research R2's numbering agree with FR-006 after ADR-0026? [Consistency: FR-006; research R2]
-  **Gap:** R2 still numbers from "the parent's number plus one, or before the first commit". ADR-0026 dropped that
+- [x] CHK014 - Does research R2's numbering agree with FR-006 after ADR-0026? [Consistency: FR-006; research R2]
+  **Pass after analyze 2026-12-10 (research R2).** Gap was: R2 still numbers from "the parent's number plus one, or before the first commit". ADR-0026 dropped that
   commit publish, so FR-006's file-name rule is the only one left.
 - [x] CHK015 - Are the writer's reads bounded, the link rewrite's reads included? [Non-functional: plan Constraints]
   **Pass (plan, ADR-0024):** The writer and the link rewrite read only the documents the store reads, under the
@@ -82,9 +82,9 @@ analyze to fix. Neither mark says whether the feature works.
 
 - [x] CHK017 - Are the writer's success criteria measurable? [Measurability: SC-001, SC-002, SC-007] **Pass:** They
   count files that bypass the writer, ported oracle cases and links that still point at the old name.
-- [ ] CHK018 - Does every US1 acceptance scenario have its own number, so a test can cite it? [Traceability: US1]
-  **Gap:** Two US1 scenarios are numbered 5: the user-named VOID and the two edges through one gate.
+- [x] CHK018 - Does every US1 acceptance scenario have its own number, so a test can cite it? [Traceability: US1]
+  **Pass after analyze 2026-12-10 (US1 scenarios 1 to 9).** Gap was: Two US1 scenarios are numbered 5: the user-named VOID and the two edges through one gate.
 
 ## Notes
 
-Analyze reads the open items: CHK005, CHK006, CHK008, CHK014 and CHK018.
+Analyze reads the open items: CHK005, CHK006, CHK008, CHK014 and CHK018. Analyze fixed each of them on 2026-12-10 (`analyze.md`).
