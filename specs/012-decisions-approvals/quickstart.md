@@ -18,7 +18,7 @@ fixes the files.
 
 Run `just contracts-check`. It records one `record/decision` minor bump and the `flow/flow` provisional bump. The
 contract tests accept a provisional step with only `to` and `version`, a human-gate approval, and a `void` with its
-approval. They refuse `form` and a blank quote.
+approval. They refuse `form`, `auto` and a blank quote in a request.
 
 ## 2. New decisions (B2; US1; FR-005 to FR-012)
 
@@ -50,7 +50,9 @@ the nine kinds of FR-058 records an empty scope, distinct from a migrated decisi
 
 The unconfirmed-items service lists the changed item before the next gate and nothing after it. A freeze is refused
 naming the item, then goes through. On a migrated synthetic record, the gate card lists only the former gate approval
-(the gate-key trace, FR-053). The approval writes `confirms`, and the freeze goes through.
+(the gate-key trace, FR-053). The approval writes `confirms`, and the freeze goes through. When the freeze is the next
+human gate, the freeze decision confirms what it listed, and an item changed after the listing refuses it with
+`approval.view_stale` (FR-061, FR-065).
 
 ## 7. End to end (B11; REQ-16; SC-001 to SC-010)
 

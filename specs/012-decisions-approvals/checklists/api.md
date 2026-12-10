@@ -22,20 +22,20 @@ analyze to fix. Neither mark says whether the feature works.
   is removed? [Completeness: FR-001, FR-004; plan D2] **Pass (FR-001, FR-004, D2):** FR-001 defines all four fields and
   makes the removal a breaking change. `versioning.md` announces it at the next minor of the provisional `0.x`. FR-004
   excludes an interval field. D2 lists every user of the old request.
-- [ ] CHK002 - Is it stated when the request needs `to`, and how the request picks one of two edges through one
-  gate? [Clarity: FR-001, FR-017; US1 scenario 6] **Gap:** No FR says when `to` is required or what an absent `to`
+- [x] CHK002 - Is it stated when the request needs `to`, and how the request picks one of two edges through one
+  gate? [Clarity: FR-001, FR-017; US1 scenario 6] **Pass after analyze 2026-12-10 (FR-062).** Gap was: No FR says when `to` is required or what an absent `to`
   means. The data model's "absent for a step on the current gate" is not in the spec.
-- [ ] CHK003 - Does the request contract state its full set of channel values? [Completeness: FR-002, FR-009]
-  **Gap:** FR-002 refuses only `form`. No FR says whether a request with channel `auto` is refused, though the data
+- [x] CHK003 - Does the request contract state its full set of channel values? [Completeness: FR-002, FR-009]
+  **Pass after analyze 2026-12-10 (FR-002, FR-062).** Gap was: FR-002 refuses only `form`. No FR says whether a request with channel `auto` is refused, though the data
   model allows only `chat` or `app`.
-- [ ] CHK004 - Does the spec name every field it adds? [Clarity: FR-018, FR-053] **Gap:** FR-018 says the plan picks
+- [x] CHK004 - Does the spec name every field it adds? [Clarity: FR-018, FR-053] **Pass after analyze 2026-12-10 (FR-018, FR-053).** Gap was: FR-018 says the plan picks
   the names of the chosen options and the carry-forward disposition, but the plan defers them to B1. Neither document
   lists the values the disposition can take. FR-053's trace has no field name (task `bhn-tac25` calls it
   `migrated_gate`).
-- [ ] CHK005 - Does the spec define what `reapproval_scope` reads and what it returns? [Completeness: FR-030; research
-  R6] **Gap:** FR-030 says only that the expression "selects the approved items a change affects". The activation
+- [x] CHK005 - Does the spec define what `reapproval_scope` reads and what it returns? [Completeness: FR-030; research
+  R6] **Pass after analyze 2026-12-10 (FR-067).** Gap was: FR-030 says only that the expression "selects the approved items a change affects". The activation
   model that lead ruling 002-M11 assigns to B1 (task `bhn-8pg19`) is in no FR.
-- [ ] CHK006 - Are the finding codes of the new refusals named? [Measurability: FR-044] **Gap:** FR-044 requires a
+- [x] CHK006 - Are the finding codes of the new refusals named? [Measurability: FR-044] **Pass after analyze 2026-12-10 (FR-072).** Gap was: FR-044 requires a
   stable code on every refusal but names none of the new ones. Examples are channel `form`, an undeclared transition,
   a stale fast check, an unconfirmed item and an added trace, so a test can't pin them.
 
@@ -46,8 +46,8 @@ analyze to fix. Neither mark says whether the feature works.
   SC-009, plan sequencing):** `record/decision` takes one minor bump in B1. `flow/flow` takes one bump under the
   pre-release rule, which carries the removal, the empty scope, the four new kinds and `removed`. The plan orders the
   bumps against specs 001 and 005.
-- [ ] CHK008 - Do the data model and the plan list the same new `gate_decision` fields? [Consistency: FR-059;
-  data-model Gate decision] **Gap:** The data model's gate-decision table leaves out `removes`. It appears only under
+- [x] CHK008 - Do the data model and the plan list the same new `gate_decision` fields? [Consistency: FR-059;
+  data-model Gate decision] **Pass after analyze 2026-12-10 (FR-059, data-model Gate decision).** Gap was: The data model's gate-decision table leaves out `removes`. It appears only under
   Approval scope, while the plan's Contract deltas list it on `gate_decision`.
 - [x] CHK009 - Is the `void` approval rule the same in the record contract, the writer and validate? [Consistency:
   FR-010, FR-047; Clarifications Q2] **Pass (FR-010, FR-047, R9):** The contract allows the approval. The writer fills
@@ -80,4 +80,4 @@ analyze to fix. Neither mark says whether the feature works.
 
 ## Notes
 
-Analyze reads the open items: CHK002 to CHK006 and CHK008.
+Analyze reads the open items: CHK002 to CHK006 and CHK008. Analyze fixed each of them on 2026-12-10 (`analyze.md`).
