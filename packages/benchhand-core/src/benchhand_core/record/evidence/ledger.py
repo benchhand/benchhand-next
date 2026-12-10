@@ -208,17 +208,19 @@ def _fingerprinted(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgem
     return None
 
 
-def _cited(entry: JsonMap) -> dict[str, object]:
-    claimed = {mapping(a).get("path"): mapping(a).get("sha256") for a in items(entry.get("artifacts"))}
+def _cited(entry: JsonMap) -> list[tuple[str, object]]:
+    """Every (path, sha256) the entry claims; two claims on one path are both kept, so a matching one never
+    hides a mismatched one."""
+    claimed = [(mapping(a).get("path"), mapping(a).get("sha256")) for a in items(entry.get("artifacts"))]
     bundle = entry.get("bundle")
     if isinstance(bundle, Mapping):
-        claimed[f"{bundle.get('path')}/{MANIFEST}"] = bundle.get("manifest_sha256")
+        claimed.append((f"{bundle.get('path')}/{MANIFEST}", bundle.get("manifest_sha256")))
     # the entry's source and its criterion's source cite a file below design/ (paths.py `_structured`)
     for source in (entry.get("source"), mapping(entry.get("criterion")).get("source")):
         artifact = mapping(source).get("artifact")
         if isinstance(artifact, str):
-            claimed[f"{documents.DESIGN}/{artifact}"] = mapping(source).get("sha256")
-    return {str(path): sha for path, sha in claimed.items()}
+            claimed.append((f"{documents.DESIGN}/{artifact}", mapping(source).get("sha256")))
+    return [(str(path), sha) for path, sha in claimed]
 
 
 def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
@@ -239,10 +241,10 @@ def _bytes(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | No
     ident, label = entry.get("id"), ctx.built.label
     claimed = _cited(entry)
     files = ctx.built.files
-    drifted = sorted(path for path, sha in claimed.items() if getattr(files.get(path), "sha256", None) != sha)
+    drifted = sorted({path for path, sha in claimed if getattr(files.get(path), "sha256", None) != sha})
     if drifted:
         return EntryJudgement("stale", (f"stale: {ident} cites {', '.join(drifted)}, which changed",))
-    cited = [*claimed]
+    cited = [path for path, _ in claimed]
     if isinstance(entry.get("bundle"), Mapping):
         cited.append(str(entry["bundle"].get("path")))
     foreign = sorted({owner for path in cited if (owner := owning_version(path)) not in (None, label)})

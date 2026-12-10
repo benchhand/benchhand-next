@@ -234,13 +234,20 @@ def with_cited_files(record: RecordView, files: Mapping[str, FileState]) -> Reco
     )
 
 
+def as_read(declared: Any, read: str) -> Any:
+    """The fingerprint input of a citation naming `declared` for a file read as `read` (a sha256 or ABSENT):
+    `declared` itself when they match, so a stored fingerprint over a matching file is unchanged, and both
+    otherwise. Neither the file alone nor the citation alone can then change back to the sealed value."""
+    return declared if declared == read else f"{declared} read as {read}"
+
+
 def citations_as_read(value: Any, cited_files: Mapping[str, str]) -> Any:
-    """`value` with the sha256 beside each `artifact` it cites replaced by the state in `cited_files`
-    (`with_cited_files`), or ABSENT: a file that matches its citation leaves `value` as it was."""
+    """`value` with the sha256 beside each `artifact` it cites taken through `as_read` against the state in
+    `cited_files` (`with_cited_files`): a file that matches its citation leaves `value` as it was."""
     if isinstance(value, Mapping):
         found = {key: citations_as_read(child, cited_files) for key, child in value.items()}
         if isinstance(value.get("artifact"), str) and "sha256" in value:
-            found["sha256"] = cited_files.get(value["artifact"], ABSENT)
+            found["sha256"] = as_read(value["sha256"], cited_files.get(value["artifact"], ABSENT))
         return found
     if isinstance(value, list):
         return [citations_as_read(child, cited_files) for child in value]
@@ -296,11 +303,12 @@ class _Values:
         return values
 
     def _source(self, path: str, named: Any) -> Any:
-        """The `source` value of a cited file: the sha256 read now, or ABSENT; a sealed snapshot's view reads no
-        file, so its value is the first sha256 the record names for the path."""
+        """The `source` value of a cited file: the sha256 the record names, through `as_read` against the file
+        read now; a sealed snapshot's view reads no file, so its value is the first sha256 the record names."""
+        declared = self.artifacts.get(path, named)
         if self.record.cited_files is None:
-            return self.artifacts.get(path, named)
-        return self.record.cited_files.get(path, ABSENT)
+            return declared
+        return as_read(declared, self.record.cited_files.get(path, ABSENT))
 
     def _guideline_sources(self, pn: str) -> dict[str, str]:
         """`guideline:<id@revision>` -> sha256 of every guideline set a capability profile of the part's

@@ -740,6 +740,25 @@ def test_a_file_an_interface_criterion_cites_edited_alone_makes_its_acceptance_r
     assert (result["acceptance"]["status"] == "refused") is (edit == "removed")
 
 
+def test_a_citation_updated_before_its_file_keeps_the_acceptance_row_stale(
+    lamp_arm: Path, write_packet: WritePacket
+) -> None:
+    """#338 r2 P0: the record's citation moves to a new sha256 while the file still reads as the sealed one.
+    The declared and the read sha256 both stay in the fingerprint when they differ, so the old pass is stale."""
+    cited = cite_in_an_interface_criterion(lamp_arm)
+    version_sha = build(lamp_arm)
+    scope = [{"interface": "IF-004"}]
+    write_packet(lamp_arm, "interface", packet(lamp_arm, {CLEARANCE: "pass"}, scope=scope), version_sha)
+    assert statuses(run(lamp_arm))[CLEARANCE]["result"] == "pass"
+    path = lamp_arm / "design/interfaces.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    [interface] = [i for i in document["interfaces"] if i["id"] == "IF-004"]
+    interface["functional"]["acceptance"][0]["criterion"]["source"]["sha256"] = "b" * 64
+    write_yaml(path, document)
+    assert cited.exists()
+    assert statuses(run(lamp_arm))[CLEARANCE]["result"] == "stale"
+
+
 # The ledger
 
 
@@ -798,6 +817,26 @@ def test_current_qualified_evidence_passes(built: tuple[Path, str]) -> None:
     found = statuses(run(root))
     assert found[READBACK]["result"] == "pass"
     assert found[READBACK]["sources"] == ["EV-001"]
+
+
+def test_a_matching_citation_never_hides_a_mismatched_one_on_the_same_path(built: tuple[Path, str]) -> None:
+    """#338 r2 P3: the criterion's source names the file's sha256 and the entry's artifacts name another for the
+    same path; every claim is compared, so the entry is stale."""
+    root, version_sha = built
+    cited = root / "design/manufacturing/sources/readback-method.md"
+    cited.parent.mkdir(parents=True, exist_ok=True)
+    cited.write_text("readback method\n", encoding="utf-8")
+    rel = "manufacturing/sources/readback-method.md"
+    entry = ledger_entry(root, version_sha)
+    entry["artifacts"] = [*entry.get("artifacts", []), {"path": f"design/{rel}", "sha256": "b" * 64}]
+    entry["criterion"]["source"] = {
+        "kind": "test",
+        "reference": "TST",
+        "artifact": rel,
+        "sha256": sha256(cited),
+    }
+    write_ledger(root, entry)
+    assert statuses(run(root))[READBACK]["result"] == "stale"
 
 
 @pytest.mark.parametrize("edit", ["removed", "changed"])
