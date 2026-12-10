@@ -203,6 +203,42 @@ def test_a_current_model_source_that_does_not_read_is_named_never_absent(lamp_ar
     assert codes(found) == [("record.unreadable", "design/parts/LMP-0001/model.py")]
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a folder whatever its mode")
+def test_a_part_folder_that_does_not_list_still_names_its_model(lamp_arm: Path) -> None:
+    record = load_record(lamp_arm)
+    folder = lamp_arm / "design/parts/LMP-0001"
+    folder.chmod(0o300)
+    try:
+        found = current_side(lamp_arm, record)
+    finally:
+        folder.chmod(0o755)
+    assert isinstance(found, Side)
+    assert found.geometry["LMP-0001"] is not None
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
+def test_a_part_folder_that_does_not_open_is_named_never_absent(lamp_arm: Path) -> None:
+    record = load_record(lamp_arm)
+    folder = lamp_arm / "design/parts/LMP-0001"
+    folder.chmod(0)
+    try:
+        found = no_side(current_side(lamp_arm, record))
+    finally:
+        folder.chmod(0o755)
+    assert not found.refused
+    assert codes(found) == [("record.unreadable", "design/parts/LMP-0001/model.py")]
+
+
+def test_a_model_under_a_name_a_finding_cannot_hold_is_named_on_the_parts_folder(lamp_arm: Path) -> None:
+    record = load_record(lamp_arm)
+    odd = lamp_arm / "design/parts/odd\\name"
+    odd.mkdir()
+    (odd / "model.py").write_text("x = 1\n")
+    found = no_side(current_side(lamp_arm, record))
+    assert not found.refused
+    assert codes(found) == [("record.unreadable", "design/parts")]
+
+
 def wrong_shapes() -> list[tuple[str, Callable[[dict[str, Any]], None]]]:
     """(name, edit of assembly.yaml): the container shapes of the prototype's `wrong_shapes`."""
 

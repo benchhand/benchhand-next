@@ -7,7 +7,7 @@
 A side is a sealed version (`since_version`), the current record, or, in process, any `Record` with its geometry.
 Each reads its fingerprints through spec 007's `subject_fingerprints`, never a second set (FR-019). Geometry is
 the sha256 of each part's model source: a sealed version's from its manifest (`version_geometry`), the current
-record's from design/parts/<PN>/model.py (`current_models`).
+record's from design/parts/<PN>/model.py (`_current_models`).
 
 Reading a side writes nothing (FR-030) and never raises. When no side can be formed, `NoSide` names why: a broken
 assembly inventory gives its findings and is never fingerprinted as if it were valid (FR-031), and an input that
@@ -17,6 +17,8 @@ exists but does not read, or that a sealed manifest lists and its snapshot lacks
 
 from __future__ import annotations
 
+import os
+import posixpath
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -32,8 +34,10 @@ from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.digest import MANIFEST
 from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import (
+    MISSING,
     SNAPSHOT_MANUFACTURING,
-    current_models,
+    FileState,
+    file_state,
     read_snapshot,
     sealed_manifest,
     version_geometry,
@@ -114,15 +118,38 @@ def record_side(record: Record, geometry: Mapping[str, str | None]) -> Side | No
     return _side(record, geometry)
 
 
+_PARTS = f"{documents.DESIGN}/parts"
+
+
+def _current_models(root: Path) -> dict[str, FileState]:
+    """Project path -> state of each part folder's model.py, an absent one left out. The part folders are listed
+    with `os.scandir`, which raises for a folder that does not list (pathlib's glob hides that), and each model
+    is then read by its own path, so a part folder that cannot be listed is never mistaken for one with no model."""
+    try:
+        with os.scandir(root / _PARTS) as entries:
+            names = sorted(entry.name for entry in entries if entry.is_dir())
+    except FileNotFoundError:
+        return {}
+    states = {f"{_PARTS}/{name}/model.py": file_state(root, f"{_PARTS}/{name}/model.py") for name in names}
+    return {rel: state for rel, state in states.items() if state.problem != MISSING}
+
+
+def _finding_path(rel: str) -> str:
+    """`rel`, or the parts folder when `rel` is a name a finding's path cannot hold (a backslash in a POSIX name)."""
+    return rel if "\\" not in rel and posixpath.normpath(rel) == rel else _PARTS
+
+
 def _current_geometry(root: Path) -> dict[str, str | None] | NoSide:
     """PN -> sha256 of each current model source, or a finding for each one that exists and does not read: an
     absent model has no geometry, an unreadable one is never hashed as absent."""
     try:
-        models = current_models(root)
+        models = _current_models(root)
     except OSError:
-        return NoSide((error(UNREADABLE, "design/parts", "the part folders cannot be listed"),))
+        return NoSide((error(UNREADABLE, _PARTS, "the part folders cannot be listed"),))
     unread = [
-        error(UNREADABLE, rel, f"{rel} {state.problem}") for rel, state in models.items() if state.problem
+        error(UNREADABLE, _finding_path(rel), f"{rel} {state.problem}")
+        for rel, state in models.items()
+        if state.problem
     ]
     if unread:
         return NoSide(tuple(unread))
