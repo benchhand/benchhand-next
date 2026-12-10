@@ -96,6 +96,8 @@ class DigestRefusal(StrEnum):
     UNSEALED = "unsealed"
     # a manifest or check result does not parse, is no packet, breaks its contract or is nested too deep
     MALFORMED = "malformed"
+    # a ledger entry cites a bundle manifest by a sha256 the manifest does not read as (FR-039)
+    MISMATCHED = "mismatched"
 
 
 @dataclass(frozen=True)

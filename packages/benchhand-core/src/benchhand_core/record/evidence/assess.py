@@ -157,12 +157,17 @@ def _packet_sources(state: _State) -> None:
         read_outcomes(packet, state.by_id, state.built, stale, reading)
 
 
-def _reliant(state: _State, judged: dict[str, EntryJudgement]) -> None:
+def _reliant(state: _State, judged: dict[int, EntryJudgement]) -> None:
     """An entry resting on an entry the path rules refuse is unknown too, directly or through others
-    (evidence.py:801-806, evidence_paths.py:238)."""
-    refused = {ident for ident, found in judged.items() if any(f.code in PATH_CODES for f in found.findings)}
-    reliant = dependents(state.record.evidence, refused) if refused else {}
-    for index, entry in enumerate(state.record.evidence):
+    (evidence.py:801-806, evidence_paths.py:238). `judged` holds each ledger row's judgement by its index."""
+    entries = state.record.evidence
+    refused = {
+        str(entries[index].get("id"))
+        for index, found in judged.items()
+        if any(f.code in PATH_CODES for f in found.findings)
+    }
+    reliant = dependents(entries, refused) if refused else {}
+    for index, entry in enumerate(entries):
         ident = str(entry.get("id"))
         if ident not in reliant:
             continue
@@ -175,7 +180,7 @@ def _reliant(state: _State, judged: dict[str, EntryJudgement]) -> None:
             "evidence.refused_dependency", "error", EVIDENCE, message, pointer=f"/entries/{index}"
         )
         reason = f"{ident} rests on refused evidence {names}"
-        judged[ident] = EntryJudgement("unknown", (reason,), (*judged[ident].findings, finding))
+        judged[index] = EntryJudgement("unknown", (reason,), (*judged[index].findings, finding))
 
 
 def _path_refusals(state: _State) -> None:
@@ -198,14 +203,14 @@ def _guideline_refusals(state: _State) -> None:
 def _ledger_sources(state: _State) -> None:
     """The accepted ledger (evidence.py:792-816)."""
     context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
+    # by row index: the contract allows a repeated id, and one row's judgement must not stand for another's
     judgements = {
-        str(entry.get("id")): judge_entry(entry, index, context)
-        for index, entry in enumerate(state.record.evidence)
+        index: judge_entry(entry, index, context) for index, entry in enumerate(state.record.evidence)
     }
     _reliant(state, judgements)
     for index, entry in enumerate(state.record.evidence):
         ident = str(entry.get("id"))
-        judged = judgements[ident]
+        judged = judgements[index]
         state.findings.extend(judged.findings)
         targets = entry_targets(entry, state.expected)
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
@@ -403,9 +408,11 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisio
 
 
 def _acceptance(state: _State) -> dict[str, Any]:
-    """The acceptance inventory and its digest, or why none is formed: a path refusal, or a check bundle packet
-    collection did not bind or could not read, which validate's anchor refuses too (FR-046). A bundle that reads
-    but holds no packet, or a packet refused for its contract, does not stop it (evidence.py:1326-1334)."""
+    """The acceptance inventory and its digest, or why none is formed: a path refusal, a check bundle packet
+    collection did not bind or could not read, which validate's anchor refuses too (FR-046), or what
+    `acceptance_inventory` refuses, a bundle manifest that doesn't match its citation included (FR-039). A bundle
+    that reads but holds no packet, or a packet refused for its contract, does not stop it
+    (evidence.py:1326-1334)."""
     refusals = [f for f in state.findings if f.code in PATH_CODES or f.code == "evidence.refused_dependency"]
     unread = set(state.built.unread_packets)
     refusals += [f for f in state.built.packet_findings if f.path in unread]

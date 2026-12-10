@@ -16,6 +16,7 @@ decision records, timestamps and the release itself are never part of it.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from benchhand_core.record import documents
@@ -70,10 +71,49 @@ def inventory_paths(record: RecordView, bundles: Iterable[str], files: Mapping[s
     return cited_paths(record, bundles) | present | sources
 
 
+@dataclass(frozen=True)
+class CitationMismatch:
+    """A ledger entry's bundle citation that the manifest the reader read does not bear out (FR-039): `read` is
+    the sha256 the manifest read as, or None when it did not read, and `problem` then says why."""
+
+    path: str
+    cited: object
+    read: str | None
+    problem: str
+
+    def message(self) -> str:
+        if self.read is None:
+            return f"{self.path} with sha256 {self.cited}, but it cannot be read: it {self.problem}"
+        return f"{self.path} with sha256 {self.cited}, but it reads as {self.read}"
+
+
+def citation_mismatch(entry: Mapping[str, Any], files: Mapping[str, FileState]) -> CitationMismatch | None:
+    """How the manifest of the bundle a ledger entry cites, as the reader read it, differs from the entry's
+    `bundle.manifest_sha256`, whatever the entry's result; None when it matches or the entry cites no bundle.
+    The assessment's ledger judgement and the acceptance inventory both apply this one rule (FR-039, FR-046)."""
+    bundle = entry.get("bundle")
+    if not isinstance(bundle, Mapping):
+        return None
+    path = f"{bundle.get('path')}/{MANIFEST}"
+    state = files.get(path) or FileState(problem="was not read")
+    cited = bundle.get("manifest_sha256")
+    if state.sha256 is not None and state.sha256 == cited:
+        return None
+    return CitationMismatch(path, cited, state.sha256, state.problem or "")
+
+
+def mismatched_citations(record: RecordView, files: Mapping[str, FileState]) -> list[str]:
+    """Why each ledger entry whose cited bundle manifest read with another sha256 refuses the inventory. A cited
+    manifest that did not read refuses it as any inventory path that does not read."""
+    found = [(entry.get("id"), citation_mismatch(entry, files)) for entry in record.evidence]
+    return [f"{ident} cites {c.message()}" for ident, c in found if c is not None and c.read is not None]
+
+
 def acceptance_inventory(
     record: RecordView, bundles: Iterable[str], files: Mapping[str, FileState]
 ) -> tuple[dict[str, str] | None, str | None]:
-    """(inventory, None), or (None, why it cannot be formed): a path the reader could not read.
+    """(inventory, None), or (None, why it cannot be formed): a path the reader could not read, or a ledger
+    citation of a bundle manifest that read with another sha256 (`mismatched_citations`).
     AssemblyTooLargeError, before any citation is scanned, for a record past the size budget (FR-055)."""
     refuse_too_large(record.assembly)
     inventory, problems = {}, []
@@ -85,4 +125,5 @@ def acceptance_inventory(
             problems.append(f"{path} {state.problem if state is not None else 'was not read'}")
         else:
             inventory[path] = state.sha256
+    problems += mismatched_citations(record, files)
     return (None, "; ".join(problems)) if problems else (inventory, None)

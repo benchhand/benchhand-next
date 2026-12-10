@@ -29,11 +29,15 @@ from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import DigestRefusal, NotComputed
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
+from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import read_built_version, version_digest
 from benchhand_core.record.evidence.view import view
+from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
+from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree
+from benchhand_core.storage.paths import PathRefusal
 
 from .conftest import WritePacket, build, seal, sha256, write_yaml
 
@@ -720,6 +724,157 @@ def test_physical_evidence_covers_its_own_subject_only(built: tuple[Path, str]) 
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert "evidence.subject" in codes(result)
+
+
+# Carried check results (spec 007 FR-034 to FR-036)
+
+
+def carried_check(root: Path, version_sha: str) -> dict[str, str]:
+    """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path
+    below SEALED_ROOT (hw/ until bhn-9rr9 moves it to .benchhand/sealed/). Returns the ledger's citation of it:
+    the sealed path and the sha256 of the bundle's manifest (FR-034)."""
+    path = f"{SEALED_ROOT}/checks/v1/route"
+    bundle = root / path
+    bundle.mkdir(parents=True)
+    (bundle / "result.json").write_text(json.dumps(packet(root, {ROUTE: "pass"}), indent=1), encoding="utf-8")
+    return {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
+
+
+def carried_entry(root: Path, version_sha: str, citation: dict[str, str]) -> dict[str, Any]:
+    """The readback pass of `ledger_entry`, citing the carried bundle instead of an artifact."""
+    entry = ledger_entry(root, version_sha, bundle=citation)
+    del entry["artifacts"]
+    return entry
+
+
+def test_a_carried_check_cited_by_its_sealed_path_and_manifest_is_credited(built: tuple[Path, str]) -> None:
+    """FR-034: the ledger cites a carried check as any sealed bundle, and the reader credits it through the
+    manifest bytes it read."""
+    root, version_sha = built
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert statuses(result)[READBACK]["sources"] == ["EV-001"]
+    assert "evidence.hash_mismatch" not in codes(result)
+    assert f"{SEALED_ROOT}/checks/v1/route/manifest.json" in result["acceptance"]["inventory"]
+
+
+def test_a_carried_check_cited_with_another_manifest_sha256_is_a_hash_mismatch(
+    built: tuple[Path, str],
+) -> None:
+    """FR-034, FR-039: a citation whose manifest sha256 is not the manifest read names another bundle; the
+    entry credits nothing and no acceptance digest forms. The bundle's own packet still counts."""
+    root, version_sha = built
+    citation = {**carried_check(root, version_sha), "manifest_sha256": "0" * 64}
+    write_ledger(root, carried_entry(root, version_sha, citation))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding["pointer"] == "/entries/0"
+    assert f"{SEALED_ROOT}/checks/v1/route/manifest.json" in finding["message"]
+    assert result["acceptance"]["status"] == "refused"
+    assert statuses(result)[ROUTE]["result"] == "pass"
+
+
+def captured_bundle(root: Path) -> dict[str, str]:
+    """A sealed capture bundle of v1 that holds no packet, and the ledger's citation of it."""
+    path = f"{SEALED_ROOT}/captures/v1/bench"
+    bundle = root / path
+    bundle.mkdir(parents=True)
+    (bundle / "photo.txt").write_text("bench photo\n", encoding="utf-8")
+    return {"path": path, "manifest_sha256": seal(bundle)}
+
+
+@pytest.mark.parametrize("result", ["planned", "unknown", "waived"])
+def test_a_bundle_citation_is_checked_whatever_the_entry_result(built: tuple[Path, str], result: str) -> None:
+    """FR-039: the citation is checked before the entry's result is: a planned, unknown or waived entry whose
+    bundle manifest reads with another sha256 is a hash mismatch too, credits nothing and forms no digest."""
+    root, version_sha = built
+    citation = {**captured_bundle(root), "manifest_sha256": "0" * 64}
+    if result == "waived":
+        entry = {**waived_entry(root, version_sha, ROUTE), "bundle": citation}
+    else:
+        entry = {**carried_entry(root, version_sha, citation), "result": result}
+    write_ledger(root, entry)
+    found = run(root)
+    [finding] = [f for f in found["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding["pointer"] == "/entries/0"
+    assert "reads as" in finding["message"]
+    assert found["acceptance"]["status"] == "refused"
+    if result == "waived":
+        assert statuses(found)[ROUTE]["result"] == "unknown"
+        assert "waiver" not in statuses(found)[ROUTE]
+
+
+def test_a_repeated_id_keeps_each_row_its_own_judgement(built: tuple[Path, str]) -> None:
+    """FR-039: the contract allows a repeated id. A mismatched EV-001 followed by a correctly cited EV-001
+    leaves the first row refused: the second row's pass doesn't stand for it."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha)
+    mismatched = carried_entry(root, version_sha, {**citation, "manifest_sha256": "0" * 64})
+    write_ledger(root, mismatched, carried_entry(root, version_sha, citation))
+    result = run(root)
+    found = [f["pointer"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert found == ["/entries/0"]
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_manifest_read_collection_refused_is_never_read_again_for_credit(
+    built: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-039: when packet collection's read of a check manifest is refused, the inventory and the ledger take
+    that refusal and never read the manifest again. A second read that would match the citation credits
+    nothing. The refusal is forced once here; on disk it needs the path to change between the probe and the
+    read."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha)
+    manifest = f"{citation['path']}/manifest.json"
+    write_ledger(root, carried_entry(root, version_sha, citation))
+    real_read = LegacyTree.read
+    refused: list[str] = []
+
+    def read(self: LegacyTree, rel: str, cap: int) -> bytes:
+        if rel.endswith(manifest.removeprefix(f"{SEALED_ROOT}/")) and not refused:
+            refused.append(rel)
+            finding = Finding.model_validate(
+                {"code": "storage.path_refused", "severity": "error", "path": manifest, "message": "refused"}
+            )
+            raise LegacyPathRefusedError(PathRefusal(finding, ()))
+        return real_read(self, rel, cap)
+
+    monkeypatch.setattr(LegacyTree, "read", read)
+    result = run(root)
+    assert refused
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_check_manifest_that_does_not_parse_credits_nothing_though_its_bytes_match(
+    built: tuple[Path, str],
+) -> None:
+    """FR-039: the citation is judged against packet collection's one read of the manifest. A check manifest
+    that is no JSON is refused there, so a citation of its raw bytes' sha256 credits nothing."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha)
+    manifest = root / citation["path"] / "manifest.json"
+    manifest.write_text("{not json", encoding="utf-8")
+    write_ledger(root, carried_entry(root, version_sha, {**citation, "manifest_sha256": sha256(manifest)}))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert "cannot be read" in finding["message"]
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_carried_check_whose_input_fingerprint_changed_is_stale(built: tuple[Path, str]) -> None:
+    """FR-036: a changed model source changes the geometry fingerprint the carried citation recorded."""
+    root, version_sha = built
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    model = root / "design/parts/LMP-0001/model.py"
+    model.write_text(model.read_text() + "\n# changed\n", encoding="utf-8")
+    found = statuses(run(root))[READBACK]
+    assert found["result"] == "stale"
+    assert "geometry" in found["reasons"][0]
 
 
 # Path rules

@@ -113,7 +113,7 @@ class StateLimits:
     # A fixed bound, not a setting: the integrity check's deadline. A check past it leaves the database
     # unavailable, never reset.
     quick_check_s: float = 10.0
-    # A fixed bound, not a setting: 16 times 4,096 pages (16 MiB at SQLite's 4 KiB default page), an estimate.
+    # A fixed bound, not a setting: 65,536 pages (256 MiB at SQLite's 4 KiB default page), an estimate.
     # A larger file skips the integrity check, with a note.
     quick_check_max_pages: int = 65_536
 
