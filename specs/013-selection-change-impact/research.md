@@ -28,7 +28,9 @@ Each entry states the decision, the reason and the alternatives considered. All 
   that the assessment reads:
   - the use case, the requirements with their structured acceptance, and the interfaces;
   - the capabilities and materials documents;
-  - each part's intent, material and route, and the candidates.
+  - each part's intent, material and route, and the candidates;
+  - the occurrence-to-part bindings the resolver reads for the selection, and the evidence the identity,
+    coverage and value rules read (FR-053; added by analyze, C1).
 
   Colour, `status`, `assessment` and `recommendation` are left out (FR-001), so confirming a choice doesn't change
   the digest. The canonical form is spec 007's (D4, lead ruling): `input_digest()` hashes through `digest()` in
@@ -127,7 +129,8 @@ Each entry states the decision, the reason and the alternatives considered. All 
 ## R8. The change set for list item 16 (FR-027)
 
 - **Decision**: the change set lists each subject key (a PN, an interface, an operation or a requirement) with
-  its changed domains, and each new subject as an addition. The impact result carries it, and list item 16's
+  its changed domains, each new subject as an addition, and each subject only on the earlier side as a removal.
+  The keys are `fingerprints.subject_key` values (FR-057). The impact result carries it, and list item 16's
   affected-items rule reads it. This spec doesn't evaluate that rule.
 - **Rationale**: clarify Q4, matched by list item 16's own Q4.
 
@@ -153,9 +156,10 @@ Each entry states the decision, the reason and the alternatives considered. All 
   gate decision and never to a date (RULE-35, IR-087). Verify reads the decision and the profile from the tree
   it judges, the index in staged mode and HEAD in committed mode, and compares the stamp's record digest with
   that tree's digest (FR-035).
-- **git**: through `git -C <root>` as `record/evidence/path_judge.py:46` does: `git show :<path>` for the index,
-  `git show HEAD:<path>` for HEAD, and `git ls-files` for stray files. git missing or failing gives one named
-  finding.
+- **git**: one snapshot per call, read by object id (FR-060), with the read limits of FR-061, through
+  `env.probe.run_probe` as `storage/git.py` does. git missing or failing gives one named finding. Superseded by
+  analyze (SEC-001, SEC-003). History: "through `git -C <root>` as `record/evidence/path_judge.py:46` does:
+  `git show :<path>` for the index, `git show HEAD:<path>` for HEAD, and `git ls-files` for stray files."
 - **Place (D2, lead ruling A)**: `.benchhand/recheck.json`, tool state outside the record, with the contract
   `record/recheck-stamp` (spec FR-045). Spec 003 FR-003 makes `.benchhand/` the tool's place for machine data.
   The write takes the project lock (superseded by ADR-0026: it was spec 001's flow lock), goes to a temporary file, and is renamed over `recheck.json` in one step.
@@ -179,6 +183,9 @@ Each entry states the decision, the reason and the alternatives considered. All 
 ## R13. Limits (ADR-0024)
 
 *Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+
+*Analyze, 2026-12-10: superseded in full. Every bound is a fixed constant (FR-041, FR-061). No `impact` table is
+added, and no 013 key ever shipped, so none is retired.*
 
 - **Decision**: register two limits in an `impact` table: `impact.max_entries`, the longest list in an impact
   result (entries), and `impact.max_changed_inputs`, the longest changed-inputs list in a verify finding

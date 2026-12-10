@@ -85,10 +85,11 @@ and reports `recheck.git_unavailable` when it isn't (FR-037).
   `impact.py` are long; their logic is split by rule, not ported as is (constitution VIII).
 - `just typecheck` with no errors, and `just check` before merge.
 - No hand-written shape: every payload is TypeSpec under `contracts/` (ADR-0017).
-- Every limit goes through spec 009's registry (ADR-0024).
+- Every bound is a fixed constant with one definition (FR-041, FR-061). Superseded by analyze (SEC-005; the
+  ADR-0024 amendment of 2026-12-06). History: "Every limit goes through spec 009's registry (ADR-0024)."
 
 **Scale/Scope**: a record of up to a few hundred parts and requirements. Five capabilities' worth of behaviour:
-about 177 ported cases, 52 FRs and 8 register entries.
+about 177 ported cases, 66 FRs and 9 register entries.
 
 ## Constitution Check (before design)
 
@@ -129,7 +130,7 @@ specs/013-selection-change-impact/
 ```text
 contracts/
 ├── record/selection-assessment.tsp   # new: the selection.assess payload (B2)
-├── record/change-impact.tsp          # new: the flow.impact payload and ImpactSettings (B4)
+├── record/change-impact.tsp          # new: the flow.impact payload (B4; no ImpactSettings, FR-041)
 ├── record/recheck-stamp.tsp          # new: the stamp document at .benchhand/recheck.json (B6; D2)
 ├── selection/assess.tsp              # new: selection.assess descriptor and input (B7)
 ├── flow/impact.tsp                   # new, owned here: flow.impact descriptor and input (B7)
@@ -173,7 +174,7 @@ item 24 bound the tools in Phase 3.* The fields are in [data-model.md](data-mode
 | File | Root | Block |
 | --- | --- | --- |
 | `contracts/record/selection-assessment.tsp` | `SelectionAssessment`: decisions, candidates, evaluations, missing facts, recommendation, findings, `input_sha256`, `recorded` | B2 |
-| `contracts/record/change-impact.tsp` | `ChangeImpact`: changed domains per subject, additions, stale obligations and evidence, carry-forward candidates, selection comparison, proposed recheck threshold, affected parts; and `ImpactSettings` | B4, B5 |
+| `contracts/record/change-impact.tsp` | `ChangeImpact`: changed domains per subject, additions, removals, stale obligations and evidence, carry-forward candidates, selection comparison, proposed recheck threshold, affected parts, `truncated` (superseded by analyze: no `ImpactSettings`, FR-041) | B4, B5 |
 | `contracts/record/recheck-stamp.tsp` | `RecheckStamp`: stage, gate, decision, version, the record and expected digests, the assessment digest | B6 |
 | `contracts/selection/assess.tsp` | the `selection.assess` descriptor and `SelectionAssessArguments` | B7 |
 | `contracts/flow/impact.tsp` | the `flow.impact` descriptor and `FlowImpactArguments`. The file sits in 001's folder, and this spec owns it | B7 |
@@ -185,7 +186,7 @@ item 24 bound the tools in Phase 3.* The fields are in [data-model.md](data-mode
 | --- | --- | --- | --- |
 | `contracts/flow/activation.tsp` | optional `current: boolean` on `SelectionFacts`, read through `FactReader.selection_current()` | spec 001 | minor, 0.5.1 to 0.6.0 |
 | `packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml` and `hybrid.yaml` | `layout_freeze` requires `has(record.selection.current) && record.selection.current` (flow data, not a contract) | spec 001 | flow data |
-| `contracts/config/benchhand.tsp` | the optional `impact` table, `ImpactSettings` | spec 009 | minor, additive |
+| `contracts/config/benchhand.tsp` | none. Superseded by analyze (FR-041). History: the optional `impact` table, `ImpactSettings` | spec 009 | none |
 | `contracts/record/decision.tsp` | the transition a gate decision approves, which the stamp binds to (RULE-35, AP-2) | list item 16 | as its plan says |
 | `contracts/flow/flow.tsp` | optional `recheck_domains` on `FlowStage`: the dependency domains whose change reopens the stage's checks (D1) | spec 001 | minor, 0.3.1 to 0.4.0 |
 | `packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml` and `hybrid.yaml` | each stage's `recheck_domains`, ported from the prototype's table (flow data) | spec 001 | flow data |
@@ -245,8 +246,9 @@ What each block holds:
   - `compare(before, after)` over `fingerprints.subject_fingerprints`, `changed_domains`, `stale_obligations`
     and `evidence_staleness`;
   - the carry-forward candidates, the selection comparison and the two sides;
-  - the payload contract `record/change-impact` with `ImpactSettings`, and its limits registered (FR-019 to
-    FR-024, FR-029 to FR-031, FR-041);
+  - the payload contract `record/change-impact` (FR-019 to FR-024, FR-029 to FR-031, FR-056);
+  - the constant `IMPACT_MAX_ENTRIES` in `record/impact/limits.py` (FR-041, FR-061). Superseded by analyze.
+    History: "with `ImpactSettings`, and its limits registered";
   - ported: the 61 cases of `test_impact.py`, less those B3 and B5 own. Also the 28 guideline cases, less those
     `tests/record/evidence/` already guards (research R10).
 - **B5**: the proposed recheck threshold (FR-026, FR-043), the change set with additions (FR-027), and the
@@ -261,7 +263,12 @@ What each block holds:
     stamp at 23:59 that verifies at 00:01 against the unchanged staged tree (FR-047);
   - an added, an edited and a deleted record file, each listed by verify (FR-048), and a list over the bound
     cut in path order with the omitted count (FR-052);
-  - the manifest bound is read from the limit registry, marked `STUB(bhn-ektj)` until the registry has it.
+  - the manifest bound is the constant `RECHECK_MAX_MANIFEST_ENTRIES` in `recheck/limits.py`, with the read
+    limits of FR-061. Superseded by analyze (SEC-003, SEC-005). History: "the manifest bound is read from the
+    limit registry, marked `STUB(bhn-ektj)` until the registry has it."
+  - `recheck/git.py` reads one snapshot by object id (FR-060) and checks the listed sizes before any read
+    (FR-061). The stamp refuses unstaged record edits and checks the snapshot again after the assessment
+    (FR-062). Verify judges the raise against the baseline commit (FR-063).
 - **B7**: the four descriptors as `const`s, with their arguments and payloads. It also makes the catalogue edits,
   and adds a contract test that each example validates.
 - **Closing**: spec 001's end-to-end test runs with the refresh (SC-001, SC-002); the record-copy run of the
@@ -288,7 +295,7 @@ What each block holds:
 | Spec 006 | `Inventory.resolve` and `endpoint` | 013 reads 006 |
 | Spec 007 | the domain fingerprints and their `digest` helper, the snapshot reader, and the evidence assessment the stamp binds | 013 reads 007 |
 | Spec 008 | the finding and the envelope | 013 uses 008 |
-| Spec 009 | the limit registry and the `impact` table | 013 registers |
+| Spec 009 | none: the bounds are this spec's constants (FR-041; superseded by analyze, history: "the limit registry and the `impact` table") | none |
 | Spec 011 | the descriptor contract and the chain | 013 declares |
 
 ## Refresh cost and the write boundary
@@ -368,7 +375,8 @@ is filed at the tasks step.
 
 The reviewer's P1 findings became FR-045 (amended) and FR-047 to FR-049. The lead ruled the open points:
 `confirm()` fails closed on an ineligible candidate, and the manifest bound is a limit-registry entry under
-ADR-0024, `STUB(bhn-ektj)` until the registry has it. P2-6, a `docs/specs/` page for this spec, is deferred to
+ADR-0024, `STUB(bhn-ektj)` until the registry has it (superseded by analyze: a fixed constant, FR-061). P2-6, a
+`docs/specs/` page for this spec, is deferred to
 the lead's follow-up bead for Spec Kit specs, with no checker change.
 
 ## Extension hooks

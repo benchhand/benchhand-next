@@ -38,20 +38,22 @@ The payload of `flow.impact`. It is computed and never stored.
 | Field | Type | Rule |
 | --- | --- | --- |
 | `since` | `{version?, manifest_sha256?}` | the earlier side; absent for an in-process comparison |
-| `status` | `"unchanged"` or `"impact"` | `unchanged` only when no domain, addition or selection input changed (FR-020) |
-| `changed` | map of subject key to a list of domains | the change set (FR-027) |
+| `status` | `"unchanged"` or `"impact"` | `unchanged` only when no domain, addition, removal or selection input changed (FR-020, FR-057) |
+| `changed` | map of subject key to a list of domains | the change set (FR-027); keys are `fingerprints.subject_key` values (FR-057) |
 | `additions` | list of subject keys | new parts, joints, interfaces and requirements (FR-027) |
+| `removals` | list of subject keys | subjects only on the earlier side (FR-057) |
 | `stale_obligations` | map of obligation id to a list of domains | FR-020 |
 | `stale_evidence` | map of evidence id to a list of domains or `["unrecorded"]` | FR-020 |
 | `carry_forward` | list of `{evidence, note}` | candidates only, never accepted (FR-021) |
-| `selection` | `{compared, changed?}` | `compared: false` when either side has no digest (FR-022) |
-| `proposed_recheck_from` | `Common.stage`, optional | never later than the recorded `recheck_from` (FR-026) |
+| `selection` | `{compared, changed?}` | each side's `input_digest()` of its own inputs, never a recorded digest; `compared: false` when either side has no selection record (FR-022) |
+| `proposed_recheck_from` | `Common.stage`, optional | never later than the recorded `recheck_from`; edge cases in FR-058 |
 | `affected_parts` | list of `Common.pn` | after freeze only: the changed parts and their dependents (FR-028) |
-| `truncated` | map of list name to the count left out | set when a list passes `impact.max_entries` (FR-041) |
-| `findings` | list of spec 008's `Finding` | inventory problems, unresolved references (FR-025, FR-031) |
+| `truncated` | map of list name to the count left out | payload only: each list is sorted by its key and cut at `IMPACT_MAX_ENTRIES`; the in-process result is never cut (FR-056, FR-061). Superseded by analyze (C3, SEC-005). History: "set when a list passes `impact.max_entries` (FR-041)" |
+| `findings` | list of spec 008's `Finding` | inventory problems, unresolved references, refused guideline files (FR-025, FR-031, FR-059) |
 
-**`ImpactSettings`**, in the same file, the `impact` table: `max_entries` and `max_changed_inputs`, each a positive
-integer with its default from the settings model (ADR-0024).
+*Superseded by analyze (SEC-005; FR-041, FR-061): no `ImpactSettings` and no `impact` table; the bounds are fixed
+constants.* History: **`ImpactSettings`**, in the same file, the `impact` table: `max_entries` and
+`max_changed_inputs`, each a positive integer with its default from the settings model (ADR-0024).
 
 ### Recheck stamp (`record/recheck-stamp`, new)
 
@@ -66,7 +68,7 @@ the project lock (`.benchhand/lock`; superseded by ADR-0026: spec 001's flow loc
 | `transition` | `{from, to}`, optional | added when list item 16's gate decision states its transition |
 | `version` and `manifest_sha256` | `Common.version`, `Common.sha256` | the built version the evidence judged |
 | `record_sha256` | `Common.sha256` | the digest of `manifest` (FR-048) |
-| `manifest` | map of project-relative path to `Common.sha256` | each record file of the stamped tree; its entry count bounded by a limit-registry entry (FR-048) |
+| `manifest` | map of project-relative path to `Common.sha256` | each tracked record file of the stamped snapshot (FR-060); at most `RECHECK_MAX_MANIFEST_ENTRIES`, and a larger tree is refused (FR-048, FR-061) |
 | `expected_sha256` | `Common.sha256` | spec 007's expected-obligation digest |
 | `assessment_sha256` | `Common.sha256` | the digest of spec 007's evidence assessment the stamp checked |
 
@@ -74,7 +76,11 @@ the project lock (`.benchhand/lock`; superseded by ADR-0026: spec 001's flow loc
 
 `{mode, required, status, changed_inputs[], changed_inputs_omitted, findings}`. `mode` is `staged` or `committed`. `status` is
 `pass`, `not_required` or `fail`. `changed_inputs` lists project-relative paths sorted by path, cut at
-`impact.max_changed_inputs`, and `changed_inputs_omitted` counts the paths left out (FR-038, FR-052).
+`RECHECK_MAX_CHANGED_INPUTS` (FR-061; superseded by analyze, history: `impact.max_changed_inputs`), and
+`changed_inputs_omitted` counts the paths left out (FR-038, FR-052). The envelope's verdict is `pass` for `pass`
+and `not_required`, and `fail` for `fail` (FR-064).
+
+`recheck.stamp` returns the written `record/recheck-stamp` as its payload (FR-064).
 
 ### Tool arguments (new)
 
@@ -89,7 +95,8 @@ the project lock (`.benchhand/lock`; superseded by ADR-0026: spec 001's flow loc
 
 - `Flow.Activation.SelectionFacts` gains `current?: boolean` (spec 001, minor). It is absent when no assessment
   is recorded, and `layout_freeze` guards it with `has()`.
-- `Config.Benchhand.BenchhandConfig` gains `impact?: ImpactSettings` (spec 009, minor).
+- `Config.Benchhand.BenchhandConfig` doesn't change. Superseded by analyze (SEC-005; FR-041). History: it gains
+  `impact?: ImpactSettings` (spec 009, minor).
 - `Flow.Flow.FlowStage` gains `recheck_domains?`, a list of dependency domains (spec 001, minor; D1).
 - The gate decision gains its transition (list item 16), which the stamp copies.
 
@@ -97,7 +104,7 @@ the project lock (`.benchhand/lock`; superseded by ADR-0026: spec 001's flow loc
 
 | Entity | Holds | Notes |
 | --- | --- | --- |
-| `DIGEST_SCOPE` | the record paths the selection reads, and the excluded fields | one constant; a test checks both lists |
+| `DIGEST_SCOPE` | the record paths the selection reads, including the occurrence bindings its resolver reads (FR-053), and the excluded fields | one constant; a test checks both lists, and a second shows a field outside it leaves the report unchanged |
 | `RefreshPlan` | `unchanged`, `assessed` with the new `assessment` and `status`, `reopened` with its finding, or `absent` | from `SelectionRefresh.plan(record)`; `apply(plan)` writes it |
 | `OccurrenceResolution` | the part, the occurrence, or the unresolved reference's finding | over spec 006's `Inventory` |
 | `RecordSide` | a `Record`, its geometry map and its guideline catalog | a sealed version or the current record |

@@ -75,13 +75,15 @@ current selection inputs.
 **Acceptance Scenarios**:
 
 1. **Given** a new project with no assessment recorded, **When** the flow advances, **Then** the refresh records
-   an assessment whose digest matches the current inputs, and no placeholder is written or read.
+   an assessment whose digest matches the current inputs, and no placeholder is written or read. The project's
+   `selection.yaml` holds the candidates the agent authored; with no `selection.yaml` the refresh writes nothing
+   (FR-055).
 2. **Given** a recorded assessment, **When** only a part's colour changes and the flow advances, **Then** the
    recorded digest is unchanged, because colour is not a selection input.
 3. **Given** a confirmed choice whose inputs changed, **When** the flow advances, **Then** the refresh does not
    record the confirmation as current. The choice is reported reopened, and the next human gate confirms it.
 4. **Given** a record that fails its schema, **When** the refresh runs, **Then** it gives a named finding, writes
-   nothing, and the advance gets the finding.
+   nothing, and the advance gets the finding. The advance stays committed (FR-055).
 5. **Given** a recorded assessment whose digest differs from the current one, **When** the flow reaches
    `layout_freeze`, **Then** the selection-currency fact is false and the gate does not pass.
 
@@ -143,7 +145,7 @@ obligations and evidence stale.
 3. **Given** evidence whose inputs did not change, **When** impact is computed, **Then** it is listed as a
    carry-forward candidate, with a note that it is a candidate only. Evidence with no dependency metadata is
    stale as `unrecorded`.
-4. **Given** no change, **When** impact is computed, **Then** the result is "no impact".
+4. **Given** no change, **When** impact is computed, **Then** the result's status is `unchanged` (FR-057).
 5. **Given** a materials change since a built version, **When** impact is computed against that version,
    **Then** it reports the material domain, the stale creep obligation and a changed selection. It writes
    nothing to the record.
@@ -214,7 +216,8 @@ the stamp.
 1. **Given** the approving gate decision and the stage advance are staged at 23:59, and a stamp is made then,
    **When** the stamp is verified at 00:01 against the unchanged staged tree, **Then** it passes, because it binds
    to the transition and not to a date (RULE-35, IR-087, FR-047).
-2. **Given** a malformed stamp or gate input, **When** verify runs, **Then** it gives one named finding and exit 1.
+2. **Given** a malformed stamp or gate input, **When** verify runs, **Then** it gives one named finding in an
+   `error` envelope (FR-037, FR-064).
 3. **Given** an edit of a staged record input after the stamp, **When** verify runs, **Then** the stamp is stale.
 4. **Given** a packet with a due unknown check or a partial changed-only check, **When** a stamp is requested,
    **Then** it is refused.
@@ -230,8 +233,8 @@ the stamp.
 - A part loses its last explicit occurrence, or an occurrence moves without a new operation: the purchase-mounting
   evidence of that part goes stale, and an unrelated part keeps its fingerprint.
 - The evidence ledger changes: it is never a dependency of any fingerprint.
-- Neither side of an impact comparison carries a selection digest: the selection is reported not compared, never
-  unchanged.
+- Neither side of an impact comparison has a selection record: the selection is reported not compared, never
+  unchanged (FR-022).
 - A project guideline file is refused: the loaded record carries it as a problem, and the set list stays
   as loaded.
 - A recheck folder below the repository root: stamp and verify find the project's record folder and refuse a
@@ -259,7 +262,9 @@ the stamp.
   interface that spec 001's end-to-end test calls in place of its stub (bead `bhn-58gb`). It MUST write through
   the record store and nothing else. (Source: lead 001-Q6; spec 001 FR-051.)
 - **FR-005**: A recorded assessment whose digest differs from the current one MUST give
-  `selection.assessment_stale`, severity major. (Source: `test_selection.py`
+  `selection.assessment_stale`, severity error. Superseded by analyze (bead bhn-h0b4.speckit.analyze): spec 008's
+  finding has the severities error, warning and info only, and FR-065 lists each code's severity. History:
+  "severity major". (Source: `test_selection.py`
   `a_recorded_assessment_goes_stale_when_its_inputs_change`.)
 
 **Selection assessment (US2)**
@@ -311,9 +316,13 @@ the stamp.
 - **FR-021**: Evidence whose inputs did not change MUST be listed as a carry-forward candidate, marked as a
   candidate only. Impact MUST NOT accept a carry-forward itself. (Source: `test_impact.py`
   `changed_evidence_is_stale_and_unchanged_evidence_is_only_a_carry_forward_candidate`; IR-053.)
-- **FR-022**: The result MUST say whether the selection inputs changed, by the digest of FR-001, and MUST report
-  "not compared" when either side has no digest. (Source: `test_impact.py`
-  `without_digests_the_selection_is_not_compared`.)
+- **FR-022**: The result MUST say whether the selection inputs changed, by the digest of FR-001. Each side's
+  digest MUST be `input_digest()` of that side's own inputs, and never the digest its recorded assessment holds,
+  so an input edit can't hide behind two equal recorded digests. Impact MUST report "not compared" when either
+  side has no `manufacturing/selection.yaml` or its selection inputs can't be read. Whether a recorded
+  assessment is current stays FR-044's fact, not part of this comparison. Superseded by analyze (C5; bead
+  bhn-h0b4.speckit.analyze). History: "MUST report "not compared" when either side has no digest". (Source:
+  `test_impact.py` `without_digests_the_selection_is_not_compared`, which passes no digest for either side.)
 - **FR-023**: An opt-in domain (`appearance`, `occurrences`) MUST stale only the check families that declare it.
   An entry that declares a domain MUST record it, and a declared domain the subject lacks counts only when the
   entry recorded it. (Source: `test_impact.py` class `OptInDomain`.)
@@ -350,16 +359,21 @@ the stamp.
 - **FR-033**: A stamp MUST be refused when its packet has a due unknown check, a partial changed-only check, a
   blocking result, or belongs to another record or stage. (Source: `test_recheck.py`.)
 - **FR-034**: Verify MUST refuse a missing stamp at or after the recheck threshold, a stale stamp, a stamp below
-  `recheck_from`, a stamp two stages behind `flow.stage`, and a stray untracked file in the record folder.
-  (Source: `test_recheck.py`.)
+  `recheck_from`, a stamp two stages behind `flow.stage`, and, in staged mode, a stray untracked file in the
+  record folder (FR-060, FR-063). Superseded by analyze (SEC-006; bead bhn-h0b4.speckit.analyze): committed mode
+  reads HEAD only. History: "and a stray untracked file in the record folder", for both modes. (Source:
+  `test_recheck.py`.)
 - **FR-035**: Verify MUST read the decision and the profile from the same tree it judges: the index for a staged
   check, and HEAD for a committed check. A decision only in the working tree MUST NOT count. Verify MUST compare
   the stamp's record digest with the digest of that same tree (FR-045). (Source: `test_recheck.py`; lead,
   2026-12-03, D2.)
-- **FR-036**: The recheck threshold MAY move earlier and MUST NOT move later. (Source: `test_recheck.py`
+- **FR-036**: The recheck threshold MAY move earlier and MUST NOT move later than the baseline of FR-063. (Source: `test_recheck.py`
   `the_recheck_threshold_may_move_earlier_but_never_later`.)
-- **FR-037**: Malformed stamp, decision or gate input MUST give one named finding with exit 1 on every path.
-  (Source: IR-087; RULE-08.)
+- **FR-037**: Malformed stamp, decision or gate input MUST give one named finding on every path, in an
+  envelope with `status: error`, as spec 008 FR-035 requires of malformed input (FR-064). Superseded by analyze (C7; bead bhn-h0b4.speckit.analyze): this
+  spec defines no command line, so it names no exit code; a command that calls the service maps the envelope
+  through spec 009's exit table. History: "one named finding with exit 1 on every path". (Source: IR-087;
+  RULE-08.)
 - **FR-038**: When verify finds a stale stamp, its finding MUST list the record inputs that changed since the
   stamp. The catalogue drops a separate `recheck.diff` tool, because the prototype's `stamp.py`
   has no diff mode. (Source: capability `design-recheck`; catalogue, `recheck.diff` dropped.)
@@ -372,8 +386,12 @@ the stamp.
   spec 011 FR-001, FR-006, FR-008; owner, 2026-11-28; owner, 2026-12-03, Q2.)
 - **FR-040**: A service whose work exceeds the synchronous budget MUST return a job through spec 004. (Source:
   ADR-0018; spec 004.)
-- **FR-041**: Every bound this spec needs, such as the size of an impact result or a changed-inputs list, MUST be a named limit
-  in the registry of ADR-0024, never a hard-coded value. (Source: ADR-0024 §2.)
+- **FR-041**: Every bound this spec needs MUST be a fixed, named constant with one definition, listed in
+  FR-061. None is a setting or a limit-registry entry, and no `impact` table is added to
+  `contracts/config/benchhand.tsp`. No key of this spec ever shipped, so none is retired. Superseded by the
+  ADR-0024 amendment of 2026-12-06 and ADR-0026 decision 3 (analyze; bead bhn-h0b4.speckit.analyze). History:
+  "Every bound this spec needs, such as the size of an impact result or a changed-inputs list, MUST be a named
+  limit in the registry of ADR-0024, never a hard-coded value." (Source: ADR-0024 §2.)
 - **FR-042**: Every finding MUST carry spec 008's finding shape, and every result MUST be spec 008's envelope.
   (Source: spec 008; constitution V.)
 
@@ -410,8 +428,10 @@ the stamp.
 - **FR-048**: A stamp MUST hold a manifest that maps each record file of the tree it stamped, by
   project-relative path, to the SHA-256 of its bytes. Its record digest MUST be the digest of that manifest.
   When the digest differs, verify MUST list each added, edited and deleted path (FR-038), cut as FR-052 says.
-  The manifest's entry
-  count MUST be bounded by a limit-registry entry, an estimate (ADR-0024). (Source:
+  The manifest's entry count MUST be bounded by the fixed constant `RECHECK_MAX_MANIFEST_ENTRIES` (FR-061),
+  and a tree past it MUST be refused, never stamped with a partial manifest. Superseded by analyze (SEC-003,
+  SEC-005; bead bhn-h0b4.speckit.analyze). History: "The manifest's entry count MUST be bounded by a
+  limit-registry entry, an estimate (ADR-0024)." (Source:
   FR-038; lead, review round 1.)
 - **FR-049**: The confirmation MUST take the digest of the selection assessment report the user reviewed.
   Holding the project lock (spec 003 FR-069), it MUST re-run the assessment on the current record. It MUST refuse, writing
@@ -429,9 +449,152 @@ the stamp.
   before either write is published. The design decision and the selection write MUST be written together as
   one record transaction through spec 001's write boundary (its FR-061), or not at all. A refusal MUST leave neither the decision nor the
   selection write behind. (Source: spec 001 FR-061; owner, 2026-12-03, D3; review round 2.)
-- **FR-052**: When verify's changed paths exceed `impact.max_changed_inputs`, it MUST keep the first paths in
-  sorted order by project-relative path, and MUST report the count of the paths it left out. (Source: FR-038;
-  FR-048; review round 2.)
+- **FR-052**: When verify's changed paths exceed the fixed constant `RECHECK_MAX_CHANGED_INPUTS` (FR-061), it
+  MUST keep the first paths in sorted order by project-relative path, and MUST report the count of the paths it
+  left out. The cut applies to the finding only: the comparison runs on the whole manifest. Superseded by
+  analyze (SEC-005; bead bhn-h0b4.speckit.analyze). History: "exceed `impact.max_changed_inputs`". (Source:
+  FR-038; FR-048; review round 2.)
+
+**Analyze, 2026-12-10**
+
+- **FR-053**: The selection digest's scope MUST hold every record value the assessment reads. That includes the
+  occurrence-to-part bindings the resolver of FR-025 reads for the selection, and the evidence the rules of
+  FR-010, FR-013 and FR-015 read. A test MUST show that changing any field outside `DIGEST_SCOPE` leaves the
+  assessment report unchanged, apart from `recorded` and `report_sha256`. A second test MUST show that
+  changing only an occurrence binding changes the digest and makes the old assessment not current. (Source:
+  critique C1; FR-001; FR-044.)
+- **FR-054**: The confirmation's decision MUST name one part's decision and one candidate in it. The candidate
+  is eligible only when the recomputed report lists it under that part's decision with status `final`. Each of
+  these MUST give `selection.confirm_ineligible`, with neither write published (FR-051):
+  - a conditional or an eliminated candidate;
+  - a candidate the report doesn't list;
+  - a candidate listed under another part.
+
+  A recorded final choice whose candidate is `eliminated` in the current report MUST give
+  `selection.choice_eliminated` in the report, so `selection.assess`, the refresh and the confirmation all carry
+  it. That finding is the block of FR-009. (Source: critique C2; checklist rules CHK003, CHK004; FR-009;
+  FR-049.)
+- **FR-055**: The refresh MUST hold the project lock from its read of `selection.yaml` through its write (spec
+  003 FR-069). It runs after the advance's record transaction is done, so the advance MUST stay committed whatever the refresh's outcome.
+  It returns its plan (`unchanged`, `assessed`, `reopened` or `absent`) with its findings, and spec 001's engine
+  adds them to the result of the committed advance. A refused refresh writes nothing and leaves the recorded
+  assessment as it was, so the currency fact fails closed at `layout_freeze` (FR-044). The next advance runs
+  the refresh again, and a confirmation (FR-049) re-runs the assessment. With no `manufacturing/selection.yaml`
+  the refresh MUST give `absent`, write nothing and never write a placeholder, and the currency fact stays
+  absent. (Source: critique C4; checklist data CHK004 to CHK006; research R3.)
+- **FR-056**: Impact MUST compute the change set, the stale lists, the proposed recheck threshold and the
+  affected parts from the whole comparison, before any cut. The in-process `ChangeImpact`, which list item
+  16's affected-items rule and spec 001's engine read, MUST never be cut. Only the `flow.impact` payload is
+  cut. Each list and map in it is sorted by its key (subject key, obligation id, evidence id or PN) and keeps
+  its first `IMPACT_MAX_ENTRIES` entries (FR-061). `truncated` names each cut list with the count left out. A
+  reader of the payload MUST treat a non-empty `truncated` as an incomplete result, never as proof that an
+  omitted item is unaffected. (Source: critique C3; checklist rules CHK015; FR-027; FR-028.)
+- **FR-057**: A change set key MUST be a subject key of spec 007's `fingerprints.subject_key`: a PN, an
+  interface id, `op:<assembly operation id>`, a requirement id, or `product`. A subject only on the later side
+  is an addition (FR-027). A subject only on the earlier side MUST be listed as a removal. A removal counts
+  toward `status` and toward the threshold of FR-058 with every domain the earlier side recorded for it. An
+  addition counts toward `status` only. `unchanged` is the one name for a comparison that finds no changed
+  domain, no addition, no removal and no changed selection input. (Source: checklist api CHK010, CHK014, rules
+  CHK014; `fingerprints.py` `subject_key`.)
+- **FR-058**: The proposed recheck threshold MUST be the earlier of the recorded `recheck_from` and the earliest
+  reopened stage at or before `flow.stage`. A stage reopens when its `recheck_domains` names a domain that
+  changed on a subject of both sides or on a removal. A stage later than `flow.stage` reopens nothing, because
+  its checks haven't run, and an addition reopens no stage. `proposed_recheck_from` MUST be absent when no
+  domain changed, or when no `recheck_from` is recorded and no stage at or before `flow.stage` reopens. (Source:
+  checklist rules CHK016; FR-026; R7.)
+- **FR-059**: When a project guideline file is refused on either side, impact MUST carry the loader's finding.
+  The refused file's scope is unknown, so impact MUST report the `source` domain changed for every part whose
+  `source` domain holds a guideline set, and none of those parts' evidence is a carry-forward candidate.
+  (Source: checklist rules CHK019; Edge Cases; constitution V.)
+- **FR-060**: Stamp and verify MUST each read one Git snapshot. Both first resolve HEAD to one commit, which
+  FR-063's baseline uses. Staged mode then takes the index as one tree with `git write-tree`, which adds tree
+  objects to the object store and changes nothing else. Committed mode takes that commit's tree. Every path list
+  and file MUST come from that tree by object id, never from the moving names `:<path>` or `HEAD:<path>`. An
+  index with unmerged entries, or a HEAD that doesn't resolve, MUST give `recheck.snapshot_unavailable`.
+  - The record files are the tracked files under the project's record folder in that tree. `.benchhand/` is
+    outside the folder, and a file Git ignores is never listed and never stray.
+  - The stray-file check of FR-034 MUST run in staged mode only, over the untracked files Git doesn't ignore
+    under the record folder.
+  - Committed mode MUST NOT read the working tree, so a working-tree edit never changes its verdict.
+
+  (Source: security review SEC-001, SEC-006; checklist data CHK013; FR-034; FR-035.)
+- **FR-061**: Each bound is a fixed constant with one definition. The values are estimates, and the review gate
+  measures them:
+  - `IMPACT_MAX_ENTRIES`, 1,000 entries per list of the `flow.impact` payload (FR-056), in
+    `benchhand_core.record.impact.limits`;
+  - `RECHECK_MAX_CHANGED_INPUTS`, 100 paths in verify's stale finding (FR-052);
+  - `RECHECK_MAX_MANIFEST_ENTRIES`, 20,000 record files in one snapshot (FR-048);
+  - `RECHECK_MAX_FILE_BYTES`, 64 MiB for one record file, and `RECHECK_MAX_READ_BYTES`, 1 GiB for every file
+    of one snapshot;
+  - `RECHECK_DEADLINE_S`, 30 s for all Git calls of one stamp or verify. The project lock keeps its own
+    bounded wait (ADR-0026).
+
+  The five recheck constants are in `benchhand_core.recheck.limits`. Stamp and verify MUST check the path count
+  and the file sizes that Git lists for the tree before they read any file. They read each file through
+  `env.probe.run_probe`, with output capped at the listed size and the time left of the deadline. Past any bound
+  or the deadline, the Git child is ended and the call gives `recheck.read_limit` naming the bound. No manifest,
+  no verdict and no stamp is produced. (Source: security review SEC-003, SEC-005; checklist data CHK015,
+  CHK017; ADR-0024 amendment of 2026-12-06.)
+- **FR-062**: The stamp MUST assess the bytes it stamps. Spec 007's evidence assessment reads the working tree,
+  so the stamp MUST refuse with `recheck.unstaged_changes` when a tracked record file in the working tree
+  differs from the index snapshot, or when a stray file exists (FR-060). After the assessment it MUST take the
+  snapshot again, and refuse with `recheck.snapshot_changed` when the index tree or a record file in the working
+  tree changed. The packet MUST be spec 007's `EvidenceAssessment` of the version the staged record names: its
+  `version` and `manifest_sha256` match, and its `build_staleness` is `computed`. FR-033's terms are defined
+  over that assessment:
+  - an obligation is due when its `stage` is at or before the stamped stage in the flow's stage order;
+  - a due unknown check is a due obligation whose result is `unknown`, `not_assessed`, `planned` or `stale`;
+  - a partial changed-only check is an assessment with `complete: false`;
+  - a blocking result is a due obligation whose result is `fail`, or any entry in `critical`.
+
+  Each gives `recheck.packet_refused`, naming the obligation or the field, and no stamp is written. (Source:
+  security review SEC-002; checklist rules CHK022; contract `record/evidence-assessment`.)
+- **FR-063**: The baseline threshold MUST be the `flow.recheck_from` of the baseline commit. That is HEAD in
+  staged mode and HEAD's first parent in committed mode, each resolved once (FR-060).
+  - With no baseline commit, or no product record in it, there is no baseline and no raise to check.
+  - A baseline product record that can't be read, or lacks a known `recheck_from`, MUST give
+    `recheck.baseline_unreadable`.
+  - Verify MUST check for a raise before it decides whether a stamp is needed. A judged `recheck_from` later
+    than the baseline's gives `recheck.threshold_raised`. The earlier of the two decides whether the stage is
+    at or after the threshold.
+  - A judged product record without a known `recheck_from` gives `recheck.threshold_missing`.
+  - A stamp passes the stage check when its stage equals `flow.stage`, or is the stage just before it in the
+    flow's stage order, the gate just passed. An earlier stage, a later one, or a stage below `recheck_from`
+    gives `recheck.stamp_stage`.
+
+  (Source: security review SEC-004; checklist rules CHK023, CHK024; `test_recheck.py`.)
+- **FR-064**: Each service MUST return spec 008's envelope as follows. A malformed input is `status: error`
+  (spec 008 FR-035).
+  - `selection.assess`: `status: ok` with the `record/selection-assessment` payload. A record that fails its
+    schema or has an unsupported version gives `status: error` with the loader's finding.
+  - `flow.impact`: `status: ok` with the `record/change-impact` payload. A `since_version` that names no sealed
+    version, as in every call in a project with none, gives `status: refused` with `impact.version_unknown`.
+  - `recheck.stamp`: `status: ok` with the written `record/recheck-stamp` as its payload. A refusal of FR-033,
+    FR-047 or FR-062 gives `status: refused` with one finding and writes nothing.
+  - `recheck.verify`: `status: ok` with the `recheck/verify` payload. Its verdict is `pass` when the payload's
+    status is `pass` or `not_required`, and `fail`, with the finding, when it is `fail`.
+  - For stamp and verify, malformed input, a read limit or an unavailable snapshot gives `status: error` with
+    one finding and no payload, as does git missing, with `recheck.git_unavailable`.
+
+  Each tool's contract MUST carry an example of a success and one of a refusal or an error. (Source: critique
+  C7; checklist api CHK003, CHK004, CHK006; spec 008 FR-034, FR-035.)
+- **FR-065**: This spec's own finding codes MUST be these, each with severity `error`. A record, inventory or
+  guideline problem keeps the code of the spec that owns its loader (specs 005, 006 and 007).
+  - Selection: `selection.assessment_stale`, `selection.choice_eliminated`, `selection.confirm_stale` and
+    `selection.confirm_ineligible`.
+  - Impact: `impact.version_unknown`.
+  - Recheck: `recheck.git_unavailable`, `recheck.snapshot_unavailable`, `recheck.snapshot_changed`,
+    `recheck.unstaged_changes`, `recheck.read_limit`, `recheck.decision_not_staged`, `recheck.packet_refused`,
+    `recheck.stamp_missing`, `recheck.stamp_stale`, `recheck.stamp_stage`, `recheck.threshold_missing`,
+    `recheck.threshold_raised`, `recheck.baseline_unreadable`, `recheck.stray_file` and `recheck.malformed`.
+
+  (Source: checklist api CHK005; spec 008.)
+- **FR-066**: A missing use-case fact could change the choice or safety when its open question has
+  `material_to_choice` or `safety_relevant` set (contract `record/requirements`), as spec 007's use-case
+  assessment reads them. Each such question MUST keep the recommendation conditional (FR-008). The route
+  families of FR-017 MUST be the closed list `additive`, `hybrid`, `machined`, `purchased` and `sheet`, one
+  constant in the rules module. Each route kind maps to a family as the ported `test_selection.py` cases fix
+  it. (Source: checklist rules CHK007, CHK008; `test_selection.py`.)
 
 ### Key Entities
 
@@ -440,7 +603,8 @@ the stamp.
 - **Selection digest**: the SHA-256 of the selection inputs; the recorded one says which inputs an assessment read.
 - **Recorded assessment**: `assessment` in the manufacturing-selection record, with its digest, method, date and
   decision (spec 005 owns the shape).
-- **Change set**: per subject, the dependency domains that changed between two record states, with the additions.
+- **Change set**: per subject key, the dependency domains that changed between two record states, with the
+  additions and the removals (FR-057).
 - **Impact result**: the change set, stale obligations and evidence with their domains, carry-forward candidates,
   the selection comparison, the proposed recheck threshold and, after freeze, the affected parts.
 - **Selection-currency fact**: the `current` field of the flow's `SelectionFacts`. It says whether the recorded
@@ -459,7 +623,8 @@ the stamp.
 - **SC-003**: Every ported case passes: 37 selection, 61 impact, 28 guideline staleness and 61 recheck cases, or
   each one not ported is listed with its reason.
 - **SC-004**: The acceptance test of each register entry this spec closes (IR-065, IR-066, IR-067, IR-068,
-  IR-070, IR-077, IR-080, IR-087) passes.
+  IR-070, IR-077, IR-080, IR-083, IR-087) passes. IR-083's runs in spec 001's end-to-end test through the swap
+  `bhn-58gb`.
 - **SC-005**: In 100% of the read-only cases, the record tree's digest is unchanged after `selection.assess` or
   `flow.impact`.
 - **SC-006**: 0 crashes on the malformed-input cases: each gives one named finding.
