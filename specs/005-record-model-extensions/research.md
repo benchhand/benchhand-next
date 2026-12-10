@@ -192,6 +192,11 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   The contract already ranks a calibration above the guideline sets (`manufacturing-capabilities.tsp:208`).
 - **Analyze (2026-11-28)**: "any source kind other than `supplier`" is narrowed. `estimate` and `calculation` aren't
   measured, `guideline` ranks as guideline, and the later date wins within a tier (critique C3, FR-022).
+- **Review (bhn-e8he)**: the signature is `select(profile, characteristic, scope, guideline=None, *, on)`. `on` is the
+  assessment date, which the caller passes and `select` never reads from the clock. A calibration whose `valid_until`
+  is before `on` is not a candidate. The `guideline` limit is already resolved and applicable (`applies_to` and
+  relative values are the Phase 4 caller's). A scope quantity that `units.compare` can't order gives UNKNOWN with the
+  unit's finding code when the calibration's tier is not below the best matching tier (FR-056).
 
 ## R10. The approval manifest hash
 

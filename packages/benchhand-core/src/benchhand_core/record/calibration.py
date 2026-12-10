@@ -10,6 +10,12 @@ The tiers, best first: measured (a calibration with `samples` whose source kind 
 `guideline`, and the shipped guideline limit). Within a tier the later `date` wins; two of one tier and one date give
 UNKNOWN. A calibration whose source kind is `estimate` or `calculation` is never selected.
 
+A calibration whose `valid_until` is before the date `on` is not a candidate. `select` never reads the clock; the
+caller passes the assessment date. A scope quantity that `units.compare` can't order against the requested one
+(different dimensions, or an overflow) leaves the calibration neither matching nor excluded: when its tier is not
+below the best tier of a matching calibration, the result is UNKNOWN with the unit's own finding code, never a
+fallback to a lower tier or to the shipped guideline (FR-056).
+
 A calibration of source kind `guideline` is dated and recorded for this scope, so it outranks the shipped guideline,
 which has no date. The contract ranks a calibration above the guideline sets the same way.
 
@@ -20,6 +26,7 @@ The basis goes with the figure in `Winner`, so a pass or fail built on the figur
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from enum import Enum
 
 from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
@@ -30,7 +37,7 @@ from benchhand_contracts.models.record.manufacturing_guideline_schema import Lim
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, info, warning
-from benchhand_core.record.units import Ordering, compare
+from benchhand_core.record.units import Ordering, Unknown, compare
 
 __all__ = [
     "CALIBRATION_AMBIGUOUS",
@@ -75,17 +82,26 @@ class Selection:
     findings: tuple[Finding, ...]
 
 
-def select(profile: Profile, characteristic: str, scope: Scope, guideline: Limit | None = None) -> Selection:
-    """The winning calibration of `profile` for `characteristic` in exactly `scope`, else `guideline`, else UNKNOWN.
+def select(
+    profile: Profile, characteristic: str, scope: Scope, guideline: Limit | None = None, *, on: date
+) -> Selection:
+    """The winning calibration of `profile` for `characteristic` in exactly `scope` on the date `on`, else
+    `guideline`, else UNKNOWN.
 
-    `guideline` is the shipped guideline's limit for the characteristic; only a limit with a single `quantity` is a
-    figure here, so one without it, or one for another characteristic, is no candidate.
+    `guideline` is the shipped guideline's limit for the characteristic, already resolved and applicable: the caller
+    (the Phase 4 process check) has applied `applies_to` and resolved any relative value against the part. Only a
+    limit with a single `quantity` is a figure here, so one without it, or one for another characteristic, is no
+    candidate.
     """
-    covering = [
-        c for c in profile.calibrations if c.characteristic == characteristic and _same_scope(c.scope, scope)
-    ]
+    live = [c for c in profile.calibrations if c.characteristic == characteristic and not _expired(c, on)]
+    matches = [(c, _same_scope(c.scope, scope)) for c in live]
+    covering = [c for c, match in matches if match is True]
+    unresolved = [(c, match) for c, match in matches if isinstance(match, Unknown)]
     findings = [_not_measured(c) for c in covering if c.source.kind in _NOT_MEASURED_KINDS]
     for basis in Basis:
+        doubtful = [(c, unknown) for c, unknown in unresolved if _tier(c) is basis]
+        if doubtful:
+            return Selection(None, (*findings, _unit_unknown(*doubtful[0])))
         candidates = [c for c in covering if _tier(c) is basis]
         if not candidates:
             continue
@@ -99,6 +115,11 @@ def select(profile: Profile, characteristic: str, scope: Scope, guideline: Limit
     return Selection(winner, tuple(findings))
 
 
+def _expired(calibration: Calibration, on: date) -> bool:
+    """`valid_until` is an ISO date, so a string comparison orders it; the day itself is still valid."""
+    return calibration.valid_until is not None and calibration.valid_until < on.isoformat()
+
+
 def _tier(calibration: Calibration) -> Basis | None:
     kind = calibration.source.kind
     if kind in _NOT_MEASURED_KINDS:
@@ -107,7 +128,7 @@ def _tier(calibration: Calibration) -> Basis | None:
         return Basis.supplier
     if kind is Kind.guideline:
         return Basis.guideline
-    return Basis.measured if calibration.result.samples is not None else None
+    return Basis.measured
 
 
 def _guideline_figure(guideline: Limit | None, characteristic: str) -> Quantity | Quantity4 | None:
@@ -116,25 +137,33 @@ def _guideline_figure(guideline: Limit | None, characteristic: str) -> Quantity 
     return guideline.quantity.root
 
 
-def _same_scope(a: Scope, b: Scope) -> bool:
+def _same_scope(a: Scope, b: Scope) -> bool | Unknown:
+    """Whether the two scopes are one; UNKNOWN when no field differs for certain but a quantity can't be compared."""
     if any(getattr(a, name) != getattr(b, name) for name in _PLAIN_SCOPE_FIELDS):
         return False
-    return all(_same_quantity(getattr(a, name), getattr(b, name)) for name in _QUANTITY_SCOPE_FIELDS)
+    unknown: Unknown | None = None
+    for name in _QUANTITY_SCOPE_FIELDS:
+        same = _same_quantity(getattr(a, name), getattr(b, name))
+        if same is False:
+            return False
+        if isinstance(same, Unknown):
+            unknown = unknown or same
+    return True if unknown is None else unknown
 
 
-def _same_quantity(a: CommonQuantity | None, b: CommonQuantity | None) -> bool:
+def _same_quantity(a: CommonQuantity | None, b: CommonQuantity | None) -> bool | Unknown:
     """Both absent, or both present and equal in the canonical unit (a scope of 1 mm covers one of 1000 um)."""
     if a is None or b is None:
         return a is b
-    return compare(a.root, b.root) is Ordering.equal
+    ordering = compare(a.root, b.root)
+    return ordering if isinstance(ordering, Unknown) else ordering is Ordering.equal
 
 
 def _not_measured(calibration: Calibration) -> Finding:
     return info(
         CALIBRATION_NOT_MEASURED,
         documents.manufacturing("capabilities").path,
-        f"calibration {calibration.id} has source kind {calibration.source.kind.value}, "
-        "so it is not a measured figure and is not selected",
+        f"calibration {calibration.id} is estimated or calculated, so it is not a measured figure and is not selected",
         subject=calibration.id,
     )
 
@@ -146,4 +175,14 @@ def _ambiguous(tied: list[Calibration]) -> Finding:
         documents.manufacturing("capabilities").path,
         f"calibrations {ids} are of one tier and one date, so none is selected",
         subject=tied[0].id,
+    )
+
+
+def _unit_unknown(calibration: Calibration, unknown: Unknown) -> Finding:
+    return warning(
+        unknown.code,
+        documents.manufacturing("capabilities").path,
+        f"calibration {calibration.id} has a scope that can't be compared with the requested one, "
+        f"so none is selected: {unknown.message}",
+        subject=calibration.id,
     )
