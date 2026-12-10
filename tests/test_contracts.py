@@ -430,6 +430,7 @@ SEAL = "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json
 PARTS_PAYLOAD = f"{PARTS}#/$defs/VersionPartsPayload"
 SEAL_PAYLOAD = f"{SEAL}#/$defs/VersionSealPayload"
 NOT_CARRIED_REASONS = {"other_build", "changed_input", "manifest_unverified", "writer_unverified"}
+RECOVERY_STEPS = {"claim", "carried_checks", "managed_files", "staging_cleanup"}
 
 
 def _payload_example(contract: str, definition: str, index: int = 0) -> dict[str, Any]:
@@ -485,6 +486,56 @@ def test_a_changed_input_reason_without_its_changed_inputs_is_refused() -> None:
 def test_the_not_carried_reasons_are_exactly_the_four_the_spec_names() -> None:
     doc = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
     assert set(doc["$defs"]["not_carried_reason"]["enum"]) == NOT_CARRIED_REASONS
+
+
+def test_a_recovered_seal_lists_the_recovery_steps_it_completed() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    assert payload["recovered"]["completed"] == [
+        "claim",
+        "carried_checks",
+        "managed_files",
+        "staging_cleanup",
+    ]
+    payload["recovered"]["completed"] = ["claim", "staging_cleanup"]
+    assert list(violations(SEAL_PAYLOAD, payload)) == []
+
+
+def test_a_recovery_that_completed_no_step_reports_an_empty_list() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    payload["recovered"]["completed"] = []
+    assert list(violations(SEAL_PAYLOAD, payload)) == []
+
+
+def test_a_recovered_seal_without_its_completed_list_is_refused() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    del payload["recovered"]["completed"]
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        ("/recovered", f"{SEAL}#/$defs/recovered_seal/required")
+    ]
+
+
+def test_a_recovery_step_outside_the_closed_set_is_refused() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    payload["recovered"]["completed"] = ["claim", "gc"]
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        ("/recovered/completed/1", f"{SEAL}#/$defs/recovery_step/enum")
+    ]
+
+
+def test_a_recovery_step_is_never_listed_twice() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    payload["recovered"]["completed"] = ["claim", "claim"]
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        ("/recovered/completed", f"{SEAL}#/$defs/recovered_seal/properties/completed/uniqueItems")
+    ]
+
+
+def test_the_recovery_steps_are_exactly_the_four_the_data_model_names() -> None:
+    doc = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
+    assert set(doc["$defs"]["recovery_step"]["enum"]) == RECOVERY_STEPS
+    data_model = (Path(__file__).resolve().parents[1] / "specs/003-project-storage/data-model.md").read_text()
+    for step in RECOVERY_STEPS:
+        assert f"| `{step}` |" in data_model
 
 
 def test_a_prototype_version_read_where_it_lies_gives_its_parts_with_no_outputs() -> None:
