@@ -16,6 +16,7 @@ validate.py at release.toml reference_commit 412b5d9, lines 871-898). The digest
 - a check bundle of the frozen version that packet collection refuses, for a missing result or manifest, a manifest
   that does not read, another build, a result that does not parse, is no packet or breaks its contract;
 - a checks folder, or its hw/checks parent, that is no directory, or a sources folder that does not read;
+- a ledger entry citing a bundle manifest by a sha256 the manifest does not read as;
 - an inventory that cannot form;
 - a manifest or packet that does not parse or is nested too deep;
 - a frozen version that is not built.
@@ -66,6 +67,10 @@ REFUSALS = {
         CANNOT_CHECK
         + "a manifest or check result of the frozen version does not parse, breaks its contract or is nested too "
         "deep",
+        RESTORE_ACTION,
+    ),
+    DigestRefusal.MISMATCHED: (
+        CANNOT_CHECK + "a ledger entry cites a bundle manifest by a sha256 the manifest does not read as",
         RESTORE_ACTION,
     ),
 }
