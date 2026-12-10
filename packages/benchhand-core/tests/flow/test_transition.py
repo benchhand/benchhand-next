@@ -1,0 +1,420 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Gate state and the slot activations, on the reference lamp-arm record (spec 001, research R2, R10; data-model.md,
+"Flow activation" and "State transitions"; FR-012, FR-015, FR-017, FR-060; SC-009)."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts import violations
+from benchhand_contracts.base import ContractModel
+from benchhand_contracts.models.flow.activation_schema import (
+    ConceptHandoffFacts,
+    CritiqueFacts,
+    CritiqueFindings,
+    LightReviewFacts,
+    LightReviewFinding,
+    LightReviewFindings,
+    ReviewReturn,
+)
+from benchhand_contracts.models.flow.flow_schema import GateDecisionRequest
+from benchhand_contracts.models.record.decision_schema import GateDecision
+from benchhand_core.flow import activation, facts
+from benchhand_core.flow.activation import (
+    GateContext,
+    SealedVersion,
+    bindings,
+    edge_activation,
+    gate_activation,
+    read_sealed_version,
+)
+from benchhand_core.flow.boundary import WriteBoundary
+from benchhand_core.flow.decisions import RecordStoreDecisionWriter
+from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.flow.facts import FactReader, NoLateFacts
+from benchhand_core.flow.gates import DerivedGate, derive_gates
+from benchhand_core.flow.loader import load_flow
+from benchhand_core.flow.policy import EffectivePolicy, PolicyService
+from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.record.evidence.obligations import required_checks
+from benchhand_core.record.evidence.view import view
+from benchhand_core.record.model import Decision, Record, as_json
+from benchhand_core.record.store import render_new_decision
+from pydantic import ValidationError
+from record.evidence.conftest import build, seal
+
+from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
+
+ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
+GATE_STATE = "https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json"
+STAGE_OF = {"intent": "intent", "layout_freeze": "layout", "parts": "parts", "detail": "detail"}
+
+
+@pytest.fixture
+def flow(flow_folder: Path) -> LoadedFlow:
+    load = load_flow(flow_source(flow_folder), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(flow_folder))
+    assert load.flow is not None, load.issues
+    return load.flow
+
+
+def _decide(root: Path, number: int, gate: str, status: str, **fields: Any) -> None:
+    """Write gate decision DR-<number> on v1, with any other front-matter `fields` (`version=None` for none), as
+    the record store renders a new one. Only an approval carries the user's approval; a VOID names in
+    `supersedes` the decision it withdraws."""
+    front: dict[str, Any] = {
+        "id": f"DR-{number:03d}",
+        "kind": "gate",
+        "title": f"{gate} {status}",
+        "date": "2026-12-01",
+        "status": status,
+        "gate": gate,
+        "stage": STAGE_OF[gate],
+    }
+    front.update({"version": "v1", **fields})
+    front = {key: value for key, value in front.items() if value is not None}
+    if status == "approved":
+        front["approval"] = {"channel": "chat", "by": "owner", "quote": f"{status} {gate}"}
+    path, text = render_new_decision(
+        Decision(f"{gate.replace('_', '-')}-{status}", GateDecision.model_validate(front), "Body.\n")
+    )
+    (root / path).write_text(text, encoding="utf-8")
+
+
+def _packet(record: Record, result: str) -> dict[str, Any]:
+    """A manufacturing-check-result for LMP-0001's CAD readback, the record's own obligation, with `result`."""
+    obligations = {o.id: as_json(o) for o in required_checks(view(record)).obligations}
+    readback = obligations["cad.readback@LMP-0001"]
+    return {
+        "schema_version": 1,
+        "record_version": record.product.record_version,
+        "producer": "TST producer 1.0",
+        "scope": [{"PN": "LMP-0001"}],
+        "expected": [readback],
+        "outcomes": [
+            {"obligation": readback["id"], "outcome": result, "method": "TST", "coverage": "the STEP"}
+        ],
+        "findings": [],
+        "dependencies": {"geometry": "a" * 64},
+        "complete": True,
+        "result": result,
+    }
+
+
+def _bundle(root: Path, version: str, name: str, data: dict[str, Any], version_sha: str | None) -> None:
+    """Write hw/checks/<version>/<name>/result.json, sealed to `version_sha`; None leaves it staged, unsealed."""
+    bundle = root / "hw" / "checks" / version / name
+    bundle.mkdir(parents=True, exist_ok=True)
+    (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
+    if version_sha is not None:
+        seal(bundle, version_manifest_sha256=version_sha)
+
+
+def _record(root: Path) -> Record:
+    read = read_evaluation_record(root)
+    assert read.record is not None, read.findings
+    return read.record
+
+
+def _full_checks(root: Path, record: Record, *labels: str) -> dict[str, Any]:
+    sealed = {label: read_sealed_version(root, record, label) for label in labels}
+    return {label: s.full_check for label, s in sealed.items() if s is not None and s.full_check is not None}
+
+
+def _gates(
+    root: Path, flow: LoadedFlow, reader: FactReader | None = None, *labels: str
+) -> dict[str, DerivedGate]:
+    record = _record(root)
+    full = _full_checks(root, record, *labels)
+    derived = derive_gates(flow, record, SyntaxOnlyCel(), full, reader or NoLateFacts())
+    return {gate.id: gate for gate in derived}
+
+
+def _policy(root: Path, flow: LoadedFlow) -> EffectivePolicy:
+    load = PolicyService(WriteBoundary(root, RecordStoreDecisionWriter()), flow.flow).load()
+    assert load.policy is not None, load.findings
+    return load.policy
+
+
+def _valid(model: str, built: ContractModel) -> dict[str, object]:
+    data = bindings(built)
+    found = violations(f"{ACTIVATION}#/$defs/{model}", data)
+    assert found == [], [str(violation) for violation in found]
+    return data
+
+
+# --- gate state ----------------------------------------------------------------------------------------------
+
+
+def test_a_gate_with_no_decision_is_open(lamp_arm: Path, flow: LoadedFlow) -> None:
+    gates = _gates(lamp_arm, flow)
+
+    assert {gate.state for gate in gates.values()} == {"open"}
+    assert (
+        violations(GATE_STATE, gates["layout_freeze"].contract().model_dump(mode="json", exclude_none=True))
+        == []
+    )
+
+
+def test_a_provisional_decision_without_a_full_check_is_provisional(lamp_arm: Path, flow: LoadedFlow) -> None:
+    build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+
+    gate = _gates(lamp_arm, flow, None, "v1")["layout_freeze"]
+
+    assert (gate.state, gate.version, gate.decision) == ("provisional", "v1", "DR-011")
+
+
+def test_a_passing_full_check_on_the_provisional_version_is_full_passed(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"
+
+
+def test_an_approved_decision_is_approved(lamp_arm: Path, flow: LoadedFlow) -> None:
+    _decide(lamp_arm, 11, "intent", "approved", version=None)
+
+    gate = _gates(lamp_arm, flow)["intent"]
+
+    assert (gate.state, gate.approved, gate.facts().approved) == ("approved", True, True)
+
+
+def test_a_void_decision_is_void(lamp_arm: Path, flow: LoadedFlow) -> None:
+    _decide(lamp_arm, 11, "layout_freeze", "approved")
+    _decide(lamp_arm, 12, "layout_freeze", "void", supersedes=["DR-011"])
+
+    assert _gates(lamp_arm, flow)["layout_freeze"].state == "void"
+
+
+def test_a_failing_full_check_is_a_pending_void_before_any_void_is_written(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
+
+    gate = _gates(lamp_arm, flow, None, "v1")["layout_freeze"]
+
+    assert (gate.state, gate.version, gate.decision) == ("void", "v1", None)
+
+
+class _MajorReview(NoLateFacts):
+    def light_reviews(self, version: str) -> LightReviewFacts | None:
+        return LightReviewFacts(findings=LightReviewFindings(items=[LightReviewFinding(severity="major")]))
+
+
+def test_a_major_light_review_finding_is_a_pending_void(lamp_arm: Path, flow: LoadedFlow) -> None:
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+
+    assert _gates(lamp_arm, flow, _MajorReview())["layout_freeze"].state == "void"
+
+
+def test_a_full_check_on_another_version_does_not_count(lamp_arm: Path, flow: LoadedFlow) -> None:
+    sha = build(lamp_arm)
+    build(lamp_arm, "v2")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional", version="v2")
+    record = _record(lamp_arm)
+
+    v2 = read_sealed_version(lamp_arm, record, "v2")
+    gate = _gates(lamp_arm, flow, None, "v1", "v2")["layout_freeze"]
+
+    assert v2 is not None
+    assert v2.full_check is None
+    assert (gate.state, gate.version) == ("provisional", "v2")
+
+
+def test_staged_check_results_that_no_seal_carries_do_not_count(lamp_arm: Path, flow: LoadedFlow) -> None:
+    build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    record = _record(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(record, "pass"), None)
+    _bundle(lamp_arm, "v1", "cad", _packet(record, "pass"), None)
+
+    sealed = read_sealed_version(lamp_arm, record, "v1")
+
+    assert sealed is not None
+    assert (sealed.full_check, sealed.version.fast_checks) == (None, [])
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+
+
+def test_a_void_reopens_the_stages_its_void_scope_selects(lamp_arm: Path, flow: LoadedFlow) -> None:
+    _decide(lamp_arm, 11, "intent", "approved", version=None)
+    _decide(lamp_arm, 12, "layout_freeze", "approved", version="v1")
+    _decide(lamp_arm, 13, "parts", "approved", version="v1")
+    _decide(lamp_arm, 14, "detail", "approved", version="v2")
+    before = _gates(lamp_arm, flow)
+    _decide(lamp_arm, 15, "layout_freeze", "void", version="v1", supersedes=["DR-012"])
+
+    after = _gates(lamp_arm, flow)
+
+    assert {gate: before[gate].state for gate in STAGE_OF} == dict.fromkeys(STAGE_OF, "approved")
+    # parts is built on the voided v1 and reopens; detail is built on v2 and intent is an earlier stage.
+    assert {gate: after[gate].state for gate in STAGE_OF} == {
+        "intent": "approved",
+        "layout_freeze": "void",
+        "parts": "open",
+        "detail": "approved",
+    }
+
+
+def test_deleting_state_and_caches_changes_no_derived_state(lamp_arm: Path, flow: LoadedFlow) -> None:
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "intent", "approved", version=None)
+    _decide(lamp_arm, 12, "layout_freeze", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    state = lamp_arm / ".benchhand"
+    state.mkdir(exist_ok=True)
+    (state / "state.sqlite").write_bytes(b"")
+    before = _gates(lamp_arm, flow, None, "v1")
+
+    shutil.rmtree(state)
+    after = _gates(lamp_arm, flow, None, "v1")
+
+    assert after == before
+    assert (after["intent"].state, after["layout_freeze"].state) == ("approved", "full_passed")
+
+
+# --- activations ---------------------------------------------------------------------------------------------
+
+
+def _context(root: Path, flow: LoadedFlow, reader: FactReader) -> GateContext:
+    record = _record(root)
+    gates = derive_gates(flow, record, SyntaxOnlyCel(), {}, reader)
+    return GateContext(flow, record, _policy(root, flow), gates, reader)
+
+
+def _request(**fields: Any) -> GateDecisionRequest:
+    return GateDecisionRequest.model_validate(
+        {"gate": "intent", "status": "approved", "channel": "chat", **fields}
+    )
+
+
+def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path, flow: LoadedFlow) -> None:
+    sha = build(lamp_arm)
+    record = _record(lamp_arm)
+    _bundle(lamp_arm, "v1", "cad", _packet(record, "pass"), sha)
+    _bundle(lamp_arm, "v1", "full", _packet(record, "pass"), sha)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    context = _context(lamp_arm, flow, NoLateFacts())
+    sealed = read_sealed_version(lamp_arm, record, "v1")
+    assert sealed is not None
+
+    gate = _valid("GateActivation", gate_activation(context, "layout_freeze", sealed, _request(quote="yes")))
+    _valid("GateActivation", gate_activation(context, "intent"))
+    edge = _valid("EdgeActivation", edge_activation(context.record, context.facts))
+
+    assert gate["version"] == {
+        "label": "v1",
+        "manifest_sha256": sha,
+        "fast_checks": [{"id": "cad", "status": "pass", "current": True}],
+        "drawings": [],
+        "failed": [],
+        "outputs": [],
+        "expected_checks": [],
+        "results": [],
+    }
+    assert gate["full_check"] == {
+        "status": "pass",
+        "version": "v1",
+        "cases": [],
+        "sweep": {"unproved_intervals": []},
+    }
+    assert gate["provisional"] == {"id": "DR-011"}
+    assert gate["prev_human_gate"] == {"id": "variant", "kind": "single-human", "approved": False}
+    assert (gate["light_review"], edge["critique"]) == ({}, {})
+
+
+@pytest.mark.parametrize(
+    ("fields", "approved"),
+    [
+        ({"quote": "Yes, approve it."}, True),
+        ({}, False),  # an empty answer: no words of the user's
+        ({"status": "void", "quote": "No, not this one."}, False),  # declined
+    ],
+)
+def test_only_an_approval_with_the_users_words_reads_approved(
+    lamp_arm: Path, flow: LoadedFlow, fields: dict[str, Any], approved: bool
+) -> None:
+    built = gate_activation(_context(lamp_arm, flow, NoLateFacts()), "intent", request=_request(**fields))
+
+    assert built.answer is not None
+    assert (built.answer.present, built.answer.approved) == (True, approved)
+
+
+def test_a_blank_answer_never_reaches_the_activation() -> None:
+    with pytest.raises(ValidationError):
+        _request(quote="   ")
+
+
+def _passes(flow: LoadedFlow, gate: str, step: str, data: dict[str, object], text: str) -> bool:
+    requirement = next(r for r in flow.requirements(gate, step) if r.expression == text)
+    try:
+        return SyntaxOnlyCel().eval(requirement.program, data) is True
+    except RuntimeError:
+        return False
+
+
+def test_the_default_fact_reader_gives_no_late_fact_and_a_requirement_on_one_fails(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    reader = NoLateFacts()
+    data = _valid("GateActivation", gate_activation(_context(lamp_arm, flow, reader), "variant"))
+
+    assert (reader.concept_handoff(), reader.light_reviews("v1"), reader.critique()) == (None, None, None)
+    assert "STUB(bhn-e3aj)" in inspect.getsource(facts.NoLateFacts)
+    assert "handoff" not in data["record"]["concept"]  # type: ignore[index]
+    assert not _passes(flow, "variant", "human", data, "record.concept.handoff.checked")
+
+
+def test_the_version_reader_carries_its_stub_marker() -> None:
+    assert "STUB(bhn-2pbd)" in inspect.getsource(activation.read_sealed_version)
+    assert "STUB(bhn-2pbd)" in inspect.getsource(activation.sealed_version)
+
+
+class _Synthetic(NoLateFacts):
+    """Schema-valid synthetic late facts, as a Phase 4 producer gives them."""
+
+    def concept_handoff(self) -> ConceptHandoffFacts | None:
+        return ConceptHandoffFacts(checked=True)
+
+    def light_reviews(self, version: str) -> LightReviewFacts | None:
+        returned = ReviewReturn(returned=True)
+        return LightReviewFacts(mechanical=returned, dfm=returned, findings=LightReviewFindings(items=[]))
+
+    def critique(self) -> CritiqueFacts | None:
+        return CritiqueFacts(findings=CritiqueFindings(items=[]))
+
+
+def test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    build(lamp_arm)
+    record = _record(lamp_arm)
+    context = _context(lamp_arm, flow, _Synthetic())
+    sealed = read_sealed_version(lamp_arm, record, "v1")
+    assert isinstance(sealed, SealedVersion)
+
+    variant = _valid("GateActivation", gate_activation(context, "variant"))
+    layout = _valid("GateActivation", gate_activation(context, "layout_freeze", sealed))
+    edge = _valid("EdgeActivation", edge_activation(context.record, context.facts))
+
+    assert variant["record"]["concept"] == {"handoff": {"checked": True}}  # type: ignore[index]
+    assert _passes(flow, "variant", "human", variant, "record.concept.handoff.checked")
+    assert layout["light_review"] == {
+        "mechanical": {"returned": True},
+        "dfm": {"returned": True},
+        "findings": {"items": []},
+    }
+    assert edge["critique"] == {"findings": {"items": []}}
