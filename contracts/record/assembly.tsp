@@ -13,7 +13,7 @@ namespace Records.Assembly;
 /** The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing. */
 @summary("benchhand assembly record (design/assembly.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json")
-@extension("x-version", "1.3.0")
+@extension("x-version", "1.4.0")
 model Assembly {
   /** Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded */
   @oneOf
@@ -185,6 +185,9 @@ model torque_path {
     clamp,
     pin,
     adhesive,
+    weld,
+    braze,
+    solder,
   };
 
   @minItems(1)
