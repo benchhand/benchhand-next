@@ -89,6 +89,7 @@ from benchhand_core.record.errors import (
     RECORD_VERSION,
     RecordColumnError,
     RecordError,
+    RecordMigratedGateError,
     RecordMissingError,
     RecordReadError,
     RecordRowWidthError,
@@ -918,7 +919,9 @@ def render_new_decision(decision: Decision) -> tuple[str, str]:
 def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str | None]:
     """The decision file's path and new text (None when unchanged), after checking its front matter, that
     its id is `key`, the id the record holds it under, and that no other file holds that id. It compares with
-    and merges into the file already at its path."""
+    and merges into the file already at its path. A trace the file lacks, or states otherwise, or one the file
+    holds that the decision lacks, is refused with `decision.migrated_gate` (FR-053): only `record migrate` writes
+    the trace, so a save that keeps it as it is succeeds."""
     path, front = _checked_decision(key, decision)
     _check_one_file_per_decision(root, key, path)
     try:
@@ -927,10 +930,20 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
         raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except RecordTooLargeError:
         raise
-    except (RecordError, FormatError):
+    except RecordMissingError:
         current_front, current_body = None, None
+    except (RecordError, FormatError):
+        # An existing file that can't be read may hold a trace, so a save over it is refused rather than
+        # treating it as new and dropping that trace (FR-053).
+        raise RecordMigratedGateError(path, unreadable=True) from None
+    if current_body is not None and not isinstance(
+        current_front, dict
+    ):  # a file that is there: null front too
+        raise RecordMigratedGateError(path, unreadable=True)
     if current_body == decision.body and same(front, current_front):
         return path, None
+    if front.get("migrated_gate") != (current_front or {}).get("migrated_gate"):
+        raise RecordMigratedGateError(path)
     text = join_front_matter(ordered_like(front, current_front), decision.body)
     _check_publishable(path, text)
     try:
