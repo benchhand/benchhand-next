@@ -68,12 +68,13 @@ def _frozen(root: Path) -> Path:
     return root
 
 
-def _cite(root: Path, evidence: str) -> None:
-    """The first row of design/verification.csv with its evidence cell naming `evidence`."""
+def _cite(root: Path, *evidence: str) -> None:
+    """The first rows of design/verification.csv with their evidence cells naming `evidence`, one each."""
     matrix = root / "design/verification.csv"
     with matrix.open(encoding="utf-8", newline="") as stream:
         rows = list(csv.reader(stream))
-    rows[1][rows[0].index("evidence")] = evidence
+    for row, path in zip(rows[1:], evidence, strict=False):
+        row[rows[0].index("evidence")] = path
     with matrix.open("w", encoding="utf-8", newline="") as stream:
         csv.writer(stream, lineterminator="\n").writerows(rows)
 
@@ -126,10 +127,10 @@ def test_legacy_record_on_verifies_the_prototype_history_where_it_lies_and_chang
 
 def test_legacy_record_off_opens_no_hw_file(lamp_arm: Path, hw_opens: list[str]) -> None:
     """With the flag off the frozen version reads as not built, its anchor fails closed, a verification row citing
-    a file under hw/ has the finding of a missing file, and no path under hw/ is opened or listed: the reader never
+    a file under hw/, or under a case alias such as HW/, has the finding of a missing file, and no path under hw/ is opened or listed: the reader never
     opens the project anchor, so no relative open from a held folder either."""
     root = _frozen(lamp_arm)
-    _cite(root, "hw/checks/v1/cad/result.json")
+    _cite(root, "hw/checks/v1/cad/result.json", "HW/checks/v1/cad/manifest.json")
     record = load_record(root)
     hw = str(root.resolve() / "hw")
     hw_opens.clear()
@@ -140,11 +141,17 @@ def test_legacy_record_off_opens_no_hw_file(lamp_arm: Path, hw_opens: list[str])
     findings = validate(root)
     [anchor] = [f for f in findings if f.code == EVIDENCE_ANCHOR]
     assert anchor.message == UNBUILT
-    [cited] = [f for f in findings if f.path == "design/verification.csv" and "hw/checks" in f.message]
-    assert cited.code == "verification.evidence_missing"
-    # the legacy root is walked as "hw" from the project anchor, and a held folder is listed by its handle
+    cited = [
+        f for f in findings if f.path == "design/verification.csv" and "hw/checks" in f.message.casefold()
+    ]
+    assert [f.code for f in cited] == ["verification.evidence_missing"] * 2
+    # the legacy root is walked as "hw" from the project anchor, and a held folder is listed by its handle; a
+    # case alias such as HW/ names the same folder on a case-blind disk
+    under_hw = (hw.casefold(), str(root / "hw").casefold())
     opened = [
-        path for path in hw_opens if path.startswith((hw, str(root / "hw"))) or path in ("hw", "checks")
+        path
+        for path in hw_opens
+        if path.casefold().startswith(under_hw) or path.casefold() in ("hw", "checks")
     ]
     assert opened == []
     assert not any(path.isdigit() for path in hw_opens)

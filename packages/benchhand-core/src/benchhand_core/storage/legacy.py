@@ -27,7 +27,7 @@ from typing import Literal
 
 from benchhand_core.storage.inside import FileOverCapError
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
+from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, relative_parts
 
 type EntryKind = Literal["file", "folder"]
 
@@ -65,8 +65,10 @@ class LegacyTree:
         return self._root
 
     def _contained(self, inner: str) -> str | None:
-        """`inner` with its links resolved, below `hw/`, when its target stays inside `hw/`; None otherwise."""
-        if self._path is None:
+        """`inner` with its links resolved, below `hw/`, when its target stays inside `hw/`; None otherwise. Only a
+        well-formed path is resolved (FR-063: no empty, `.` or `..` part and no backslash), so the resolved path
+        differs from `inner` only through a link, and a malformed path stays refused."""
+        if self._path is None or "\\" in inner or isinstance(relative_parts(inner), PathRefusal):
             return None
         base = os.path.realpath(self._path)
         target = os.path.realpath(os.path.join(base, inner))

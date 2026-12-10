@@ -408,3 +408,29 @@ def test_legacy_tree_reads_a_link_whose_target_stays_inside_hw(tmp_path: Path, l
         assert tree.kind(target) == "file"
         assert tree.sha256(target) == hashlib.sha256(b"{}\n").hexdigest()
         assert tree.names("hw/checks/v2" if linked == "folder" else "hw/checks/v1")
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        "hw/versions//v1/manifest.json",
+        "hw/versions/./v1/manifest.json",
+        "hw/checks/../versions/v1/manifest.json",
+    ],
+)
+def test_legacy_tree_refuses_a_malformed_path_without_resolving_it(tmp_path: Path, malformed: str) -> None:
+    """A path with an empty, `.` or `..` part is refused with storage.path_refused (FR-063), never normalised
+    and read at the file it would name."""
+    (tmp_path / "hw" / "versions" / "v1").mkdir(parents=True)
+    (tmp_path / "hw" / "checks").mkdir()
+    (tmp_path / "hw" / "versions" / "v1" / "manifest.json").write_text("{}\n", encoding="utf-8")
+    with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
+        assert tree is not None
+        for read in (
+            lambda: tree.read(malformed, 100),
+            lambda: tree.kind(malformed),
+            lambda: tree.sha256(malformed),
+        ):
+            with pytest.raises(LegacyPathRefusedError) as refused:
+                read()
+            assert refused.value.refusal.finding.code == PATH_REFUSED

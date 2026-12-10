@@ -140,7 +140,7 @@ def _cell(root: Path, row: MatrixRow, cell: str, legacy_record: bool) -> Finding
     parts = cell.removeprefix("/").split("/")
     if "\0" in cell or any(part in ("", "..") for part in parts):
         return _finding("verification.evidence_location", row, None, _NOT_PLAIN)
-    legacy = location.rel.split("/")[0] == documents.LEGACY
+    legacy = location.rel.split("/")[0].casefold() == documents.LEGACY  # HW/ names hw/ on a case-blind disk
     found = _probe(root, location.rel) if legacy_record or not legacy else _Found.MISSING
     if found is _Found.REGULAR:
         return None
