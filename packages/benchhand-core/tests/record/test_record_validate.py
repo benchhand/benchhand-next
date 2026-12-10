@@ -1277,7 +1277,11 @@ def assessed(root: Path) -> list[dict[str, Any]]:
     """The evidence assessment's findings on `root`'s record, built and sealed as v1 after its edits."""
     build(root)
     record = load_record(root)
-    result = assess(record, read_built_version(root, record, "v1", shipped_guidelines=None), date(2026, 6, 1))
+    result = assess(
+        record,
+        read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True),
+        date(2026, 6, 1),
+    )
     return result.model_dump(mode="json", exclude_none=True)["findings"]
 
 

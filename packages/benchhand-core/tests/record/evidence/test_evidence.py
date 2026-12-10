@@ -48,7 +48,7 @@ EVIDENCE = Path("design/manufacturing/evidence.yaml")
 
 def run(root: Path, today: date = TODAY, shipped: Path | None = None) -> dict[str, Any]:
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=shipped)
+    built = read_built_version(root, record, "v1", shipped_guidelines=shipped, legacy_record=True)
     return assess(record, built, today).model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
@@ -96,7 +96,7 @@ def packet(
 
 def current_fingerprints(root: Path, subject: dict[str, Any], shipped: Path | None = None) -> dict[str, str]:
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=shipped)
+    built = read_built_version(root, record, "v1", shipped_guidelines=shipped, legacy_record=True)
     placed, _ = inventory(record.assembly, record.parts)
     return fp.fingerprints(
         with_guideline_digests(view(record), built.guidelines), placed, subject, built.current_geometry
@@ -367,7 +367,8 @@ def test_uncomputed_build_staleness_never_counts_as_pass(
     write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
     record = load_record(root)
     built_version = replace(
-        read_built_version(root, record, "v1", shipped_guidelines=None), staleness=NotComputed("TST")
+        read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True),
+        staleness=NotComputed("TST"),
     )
     result = assess(record, built_version, TODAY).model_dump(mode="json", exclude_none=True)
     assert result["build_staleness"] == "not_computed"
@@ -381,7 +382,9 @@ def test_a_snapshot_that_does_not_read_leaves_staleness_not_computed(built: tupl
     root, _ = built
     (root / "hw/versions/v1/record/product.yaml").write_text("record_version: 2\n", encoding="utf-8")
     seal(root / "hw/versions/v1", version="v1")
-    built_version = read_built_version(root, load_record(root), "v1", shipped_guidelines=None)
+    built_version = read_built_version(
+        root, load_record(root), "v1", shipped_guidelines=None, legacy_record=True
+    )
     assert isinstance(built_version.staleness, NotComputed)
 
 
@@ -494,7 +497,7 @@ def test_a_guideline_with_an_unreadable_quantity_is_refused(
     bad.pop("extends", None)
     write_yaml(lamp_arm / "design/manufacturing/guidelines/fdm.nozzle.reversed.yaml", bad)
     record = load_record(lamp_arm)
-    built_version = read_built_version(lamp_arm, record, "v1", shipped_guidelines=shipped)
+    built_version = read_built_version(lamp_arm, record, "v1", shipped_guidelines=shipped, legacy_record=True)
     assert "fdm.nozzle.reversed" not in built_version.guidelines.sets
     assert "fdm.nozzle.reversed" in built_version.guidelines.blocked
     result = assess(record, built_version, TODAY).model_dump(mode="json", exclude_none=True)
@@ -518,7 +521,7 @@ def test_a_guideline_with_a_factor_too_large_for_a_float_is_refused(
     relative["factor"] = int("9" * 401)
     write_yaml(shipped / "fdm.nozzle.huge.yaml", bad)
     record = load_record(lamp_arm)
-    built_version = read_built_version(lamp_arm, record, "v1", shipped_guidelines=shipped)
+    built_version = read_built_version(lamp_arm, record, "v1", shipped_guidelines=shipped, legacy_record=True)
     assert "fdm.nozzle.huge" in built_version.guidelines.blocked
     result = assess(record, built_version, TODAY).model_dump(mode="json", exclude_none=True)
     [finding] = [f for f in result["findings"] if f["code"] == "intent.guideline"]
@@ -1139,7 +1142,7 @@ def test_physical_evidence_without_its_test_credits_nothing(built: tuple[Path, s
         view(record),
         placed,
         expected_by_id,
-        read_built_version(root, record, "v1", shipped_guidelines=None),
+        read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True),
         TODAY,
     )
     entry = {"id": "EV-001", "obligation": TRIAL, "subject": {"PN": "LMP-0001", "operation": "print"}}
@@ -1580,4 +1583,4 @@ def test_a_source_name_that_is_no_strict_utf8_refuses_the_acceptance_digest_on_b
     acceptance = run(root)["acceptance"]
     assert acceptance["status"] == "refused"
     assert acceptance["reason"] == UNSAFE_NAME_REASON
-    assert version_digest(root, load_record(root), "v1").refusal is DigestRefusal.UNFORMED
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is DigestRefusal.UNFORMED

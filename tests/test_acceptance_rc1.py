@@ -6,8 +6,12 @@
 wheels outside this checkout. The release gate runs it as `pytest -m rc1`.
 
 Migrate is deprecated (spec 003 FR-002): no benchhand code path writes under `hw/`. So the installed wheels' dry
-run on the reference lamp-arm record succeeds and writes nothing, `apply` refuses with `migrate.deprecated` and
-writes nothing, and `validate()` reads `design/` only. It never reads a prototype `hw/` record.
+run on the reference lamp-arm record succeeds and writes nothing, and `apply` refuses with `migrate.deprecated` and
+writes nothing. `validate()` reads a prototype `hw/` record only with `legacy_record`, the record-migration flag
+the edge decides (bhn-86zf): with it off a project with only `hw/` is `record.missing`; with it on the record is
+read where it lies, read only, and its findings name the files under `hw/`.
+
+Superseded by bhn-86zf. History: `validate()` reads `design/` only. It never reads a prototype `hw/` record.
 
 The wheels come from tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the release's own.
 """
@@ -25,9 +29,10 @@ LAMP_ARM_HW = ROOT / "reference" / "examples" / "lamp-arm" / "hw"
 pytestmark = [pytest.mark.wheel, pytest.mark.rc1, pytest.mark.skipif(UV is None, reason="needs uv")]
 
 # Runs in the fresh venv on a copy of the prototype's lamp-arm record under hw/ (spec 003 FR-002): the dry run
-# succeeds and writes nothing, apply refuses with migrate.deprecated and writes nothing, validate() reads design/
-# only (a project with only hw/ is a record.missing refusal, never a clean pass), and an unreadable authored
-# file under design/ is still record.unreadable.
+# succeeds and writes nothing, apply refuses with migrate.deprecated and writes nothing, validate() with the flag
+# off reads design/ only (a project with only hw/ is a record.missing refusal, never a clean pass), with it on
+# reads hw/ where it lies and writes nothing, and an unreadable authored file under design/ is still
+# record.unreadable.
 MIGRATE_AND_VALIDATE = """
 import sys
 from pathlib import Path
@@ -58,6 +63,11 @@ assert tree(project) == before
 assert not (project / "design").exists() and not (project / ".benchhand").exists()
 missing = {finding.code for finding in validate(project)}
 assert missing == {"record.missing"}, missing
+legacy = validate(project, legacy_record=True)
+assert legacy and "record.missing" not in {finding.code for finding in legacy}, legacy
+assert all(finding.path is None or finding.path.startswith("hw/") for finding in legacy), legacy
+assert tree(project) == before
+assert not (project / "design").exists() and not (project / ".benchhand").exists()
 (project / "design").mkdir()
 (project / "design" / "product.yaml").write_text("product: [unclosed\\n", encoding="utf-8")
 codes = {finding.code for finding in validate(project)}

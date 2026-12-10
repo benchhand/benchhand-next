@@ -54,7 +54,7 @@ def _edit_yaml(path: Path, change: Callable[[Any], object]) -> None:
 def _acceptance(root: Path) -> dict[str, Any]:
     """The acceptance the evidence assessment forms, or refuses, for v1."""
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     return assess(record, built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
 
 
@@ -84,7 +84,7 @@ def _frozen(lamp_arm: Path) -> Path:
 
 
 def _anchor_findings(root: Path) -> list[Finding]:
-    return [finding for finding in validate(root) if finding.code in ANCHOR_CODES]
+    return [finding for finding in validate(root, legacy_record=True) if finding.code in ANCHOR_CODES]
 
 
 def _append_late_plan(root: Path) -> None:
@@ -219,7 +219,7 @@ def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Pat
     [finding] = _anchor_findings(root)
     assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [packet] = built.packet_findings
     assert packet.message == "hw/checks/v1: is not a folder; no packet is read from it"
     assert _acceptance(root)["status"] == "refused"
@@ -228,19 +228,18 @@ def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Pat
 def test_a_checks_folder_that_fails_to_list_is_refused_and_assess_does_not_crash(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A concurrent rename between resolving the checks folder and listing it: a refusal, never an exception."""
+    """A concurrent rename between opening the checks folder and listing it: a refusal, never an exception."""
     root = _frozen(lamp_arm)
-    checks = (root / "hw" / "checks" / "v1").resolve()
-    listing = Path.iterdir
+    listing = os.listdir
 
-    def gone(self: Path) -> Any:
-        if self == checks:
+    def gone(path: Any = ".") -> Any:
+        if isinstance(path, int):  # only the legacy tree lists a held folder, by its handle
             raise PermissionError(13, "listing failed")
-        return listing(self)
+        return listing(path)
 
-    monkeypatch.setattr(Path, "iterdir", gone)
+    monkeypatch.setattr(os, "listdir", gone)
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [packet] = built.packet_findings
     assert packet.path == "hw/checks/v1" and "cannot be listed" in packet.message
     assert _acceptance(root)["status"] == "refused"
@@ -310,17 +309,17 @@ def test_a_file_past_the_text_cap_is_refused_by_assess_and_validate_with_no_dige
 
 
 def test_a_snapshot_that_links_out_of_the_project_is_not_read(lamp_arm: Path, tmp_path: Path) -> None:
-    """A version's record/ resolves outside the project: its staleness is not computed, with the refusal as the
-    reason, and nothing below it is read."""
+    """A version's record/ is a link out of the project: the walk refuses it (storage.path_refused), its
+    staleness is not computed, with the refusal as the reason, and nothing below it is read."""
     write_case(lamp_arm, built_as=3)
     snapshot = lamp_arm / "hw" / "versions" / "v1" / "record"
     outside = tmp_path / "outside-record"
     shutil.move(snapshot, outside)
     snapshot.symlink_to(outside, target_is_directory=True)
     record = load_record(lamp_arm)
-    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
     assert built.staleness == NotComputed(
-        "the record snapshot hw/versions/v1/record resolves outside the project"
+        "the record snapshot hw/versions/v1/record is refused: storage.path_refused"
     )
     codes = [f.code for f in assess(record, built, date(2026, 6, 1)).findings]
     assert "evidence.staleness_not_computed" in codes
@@ -335,12 +334,9 @@ def test_a_checks_folder_that_links_out_of_the_project_is_refused_and_not_listed
     shutil.move(checks, outside)
     checks.symlink_to(outside, target_is_directory=True)
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [finding] = built.packet_findings
-    assert (finding.path, finding.message) == (
-        "hw/checks/v1",
-        "hw/checks/v1: resolves outside the project; no packet is read from it",
-    )
+    assert (finding.code, finding.path) == ("storage.path_refused", "hw/checks/v1")
     assert _acceptance(root)["status"] == "refused"
     [anchor] = _anchor_findings(root)
     assert anchor.code == EVIDENCE_ANCHOR and UNSEALED in anchor.message
@@ -384,7 +380,7 @@ def test_a_product_without_its_use_case_is_refused_by_its_contract_and_never_sta
     root = _frozen(lamp_arm)
     _append_late_plan(root)
     _edit_yaml(root / "design" / "product.yaml", lambda product: product.pop("use_case"))
-    codes = [finding.code for finding in validate(root)]
+    codes = [finding.code for finding in validate(root, legacy_record=True)]
     assert "record.schema" in codes
     assert not set(ANCHOR_CODES) & set(codes)
 

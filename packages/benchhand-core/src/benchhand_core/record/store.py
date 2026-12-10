@@ -324,11 +324,12 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 # --- reading -----------------------------------------------------------------------------------------
 
 
-def _read_bytes(root: Path, path: str) -> bytes:
-    """The bytes of the record file `path` under `root`, by `read_regular`: past `MAX_DOCUMENT_BYTES` is
-    RecordTooLargeError, a file that isn't regular an OSError, and an absent one FileNotFoundError."""
+def _read_bytes(root: Path, path: str, at: str | None = None) -> bytes:
+    """The bytes of the record file `path` under `root`, read at the project path `at` when it is given, by
+    `read_regular`: past `MAX_DOCUMENT_BYTES` is RecordTooLargeError, a file that isn't regular an OSError, and
+    an absent one FileNotFoundError. An error names `path`."""
     try:
-        return read_regular(root / path, MAX_DOCUMENT_BYTES.value)
+        return read_regular(root / (at or path), MAX_DOCUMENT_BYTES.value)
     except FileOverCapError:
         raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES) from None
 
@@ -348,10 +349,11 @@ def _decoded(path: str, data: bytes) -> str:
         raise RecordReadError(path, f"cannot read: {str(error)[:200]}") from error
 
 
-def read_text(root: Path, path: str) -> str:
-    """The file's text with its line endings as written; past `MAX_DOCUMENT_BYTES`, RecordTooLargeError."""
+def read_text(root: Path, path: str, at: str | None = None) -> str:
+    """The file's text with its line endings as written; past `MAX_DOCUMENT_BYTES`, RecordTooLargeError. With
+    `at`, the file is read there and an error still names `path`."""
     try:
-        data = _read_bytes(root, path)
+        data = _read_bytes(root, path, at)
     except FileNotFoundError:
         raise RecordMissingError(path) from None
     except OSError as failure:
@@ -364,10 +366,10 @@ def decoded_text(path: str, data: bytes) -> str:
     return _decoded(path, data)
 
 
-def _optional_text(root: Path, path: str) -> str | None:
-    """The text of an optional file, None when it is absent."""
+def _optional_text(root: Path, path: str, at: str | None = None) -> str | None:
+    """The text of an optional file, None when it is absent; `at` as for `read_text`."""
     try:
-        data = _read_bytes(root, path)
+        data = _read_bytes(root, path, at)
     except FileNotFoundError:
         return None
     except OSError as failure:
@@ -614,9 +616,31 @@ def _part_folders(root: Path, directory: Path) -> list[str]:
 
 
 class _Reader:
-    def __init__(self, root: Path) -> None:
+    """One read pass. With `from_legacy`, each document path under design/ is read at its place under hw/, the
+    prototype record root, and every error still names the design/ path."""
+
+    def __init__(self, root: Path, *, from_legacy: bool = False) -> None:
         self.root = root
+        self.from_legacy = from_legacy
         self.read = RecordRead()
+
+    def at(self, path: str) -> str:
+        """Where the project path `path`, under design/, is read."""
+        return documents.legacy(path) if self.from_legacy else path
+
+    def text(self, path: str) -> str:
+        return read_text(self.root, path, self.at(path))
+
+    def document(self, spec: DocumentSpec) -> Any:
+        if self.from_legacy:
+            return document_from_text(spec, self.text(spec.path))
+        return read_document(self.root, spec)
+
+    def decision(self, file_name: str) -> Decision:
+        if self.from_legacy:
+            _decision_match(file_name)  # a misnamed file is refused before it is read
+            return decision_from_text(file_name, self.text(documents.decision_path(file_name)))
+        return read_decision(self.root, file_name)
 
     def keep(self, error: RecordError) -> None:
         """Keep `error`; one past a work bound also names its path in `refused_paths`."""
@@ -626,7 +650,7 @@ class _Reader:
 
     def attempt(self, spec: DocumentSpec) -> Any:
         try:
-            return read_document(self.root, spec)
+            return self.document(spec)
         except RecordError as error:
             self.keep(error)
             return None
@@ -635,7 +659,7 @@ class _Reader:
         """An optional document: None when it is absent. A file the system refuses to read gives a fixed
         message with the errno's name, never its own text, which can name a host path."""
         try:
-            text = _optional_text(self.root, spec.path)
+            text = _optional_text(self.root, spec.path, self.at(spec.path))
             return None if text is None else document_from_text(spec, text)
         except RecordError as error:
             self.keep(error)
@@ -644,7 +668,7 @@ class _Reader:
     def verification(self) -> None:
         """The matrix, every row of it, and its faults; the strict rows only when it has no fault."""
         try:
-            matrix, errors = matrix_from_text(read_text(self.root, documents.VERIFICATION.path))
+            matrix, errors = matrix_from_text(self.text(documents.VERIFICATION.path))
         except RecordError as error:
             self.keep(error)
             return
@@ -654,7 +678,7 @@ class _Reader:
             self.read.verification = [row.model for row in matrix.rows if row.model is not None]
 
     def parts(self) -> None:
-        directory = self.root / documents.PARTS_DIR
+        directory = self.root / self.at(documents.PARTS_DIR)
         if not directory.is_dir():
             self.read.errors.append(RecordMissingError(documents.PARTS_DIR, "parts directory is missing"))
             return
@@ -676,7 +700,7 @@ class _Reader:
         part.yaml past its byte, depth or alias bound puts `name` in `refused_parts`."""
         spec = documents.part(name)
         try:
-            text = _optional_text(self.root, spec.path)
+            text = _optional_text(self.root, spec.path, self.at(spec.path))
             return None if text is None else document_from_text(spec, text)
         except RecordError as error:
             self.keep(error)
@@ -685,11 +709,11 @@ class _Reader:
         return None
 
     def decisions(self) -> None:
-        directory = self.root / documents.DECISIONS_DIR
+        directory = self.root / self.at(documents.DECISIONS_DIR)
         names = [path.name for path in _scan(self.root, directory, "DR-*.md")] if directory.is_dir() else []
         for file_name in names:
             try:
-                decision = read_decision(self.root, file_name)
+                decision = self.decision(file_name)
             except RecordError as error:
                 self.keep(error)
                 if (candidate := DECISION_ID.match(file_name)) is not None:
@@ -714,23 +738,24 @@ class _Reader:
             document = self.optional(documents.manufacturing(name))
             if document is not None:
                 self.read.manufacturing[name] = document
-        directory = self.root / documents.GUIDELINES_DIR
+        directory = self.root / self.at(documents.GUIDELINES_DIR)
         for path in _scan(self.root, directory, "*.yaml") if directory.is_dir() else []:
             document = self.attempt(documents.guideline(path.stem))
             if document is not None:
                 self.read.guidelines[path.stem] = document
 
 
-def read_record(root: Path) -> RecordRead:
+def read_record(root: Path, *, from_legacy: bool = False) -> RecordRead:
     """Every record document under `root/design` that reads and meets its contract, and every error met, all of one
     committed state (FR-081): read once more when the transaction state changed from its first file to its last,
     and given up on the second change. A transaction open when a pass starts, a second change, or a transaction
     state that can't be read gives one `RecordTransactionError` and no document. It takes no lock and writes
-    nothing."""
+    nothing. With `from_legacy`, the documents are read where a prototype record lies, under `root/hw`, with the
+    same caps, and each document and error keeps its design/ path (spec 003, FR-002)."""
     try:
         for _ in range(READ_PASSES):
             before = settled_transaction_state(root)
-            read = _read_once(root)
+            read = _read_once(root, from_legacy=from_legacy)
             if transaction_state(root) == before:
                 return read
     except RecordTransactionError as refusal:
@@ -744,8 +769,8 @@ def read_inconsistent() -> RecordTransactionError:
     return RecordTransactionError(TXN_GENERATION, message, code=READ_INCONSISTENT)
 
 
-def _read_once(root: Path) -> RecordRead:
-    reader = _Reader(root)
+def _read_once(root: Path, *, from_legacy: bool) -> RecordRead:
+    reader = _Reader(root, from_legacy=from_legacy)
     read = reader.read
     read.product = reader.attempt(documents.PRODUCT)
     read.requirements = reader.attempt(documents.REQUIREMENTS)

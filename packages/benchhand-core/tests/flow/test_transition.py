@@ -143,7 +143,7 @@ def _record(root: Path) -> Record:
 
 
 def _sealed(root: Path, record: Record, *labels: str) -> dict[str, SealedVersion]:
-    sealed = {label: read_sealed_version(root, record, label) for label in labels}
+    sealed = {label: read_sealed_version(root, record, label, legacy_record=True) for label in labels}
     return {label: s for label, s in sealed.items() if s is not None}
 
 
@@ -222,7 +222,7 @@ def test_an_unknown_full_check_is_not_full_passed_while_the_full_step_holds(
     sha = build(lamp_arm)
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "unknown"), sha)
-    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1")
+    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1", legacy_record=True)
     assert sealed is not None and sealed.full_check is not None
     data = bindings(gate_activation(_context(lamp_arm, load.flow, NoLateFacts()), "layout_freeze", sealed))
 
@@ -235,7 +235,7 @@ def test_a_passing_full_check_of_another_version_is_not_full_passed(lamp_arm: Pa
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
     record = _record(lamp_arm)
-    sealed = read_sealed_version(lamp_arm, record, "v1")
+    sealed = read_sealed_version(lamp_arm, record, "v1", legacy_record=True)
     assert sealed is not None and sealed.full_check is not None
     # A passing v2 packet, indexed under the provisional decision's v1.
     mislabelled = replace(sealed, full_check=sealed.full_check.model_copy(update={"version": "v2"}))
@@ -312,7 +312,7 @@ def test_a_full_check_on_another_version_does_not_count(lamp_arm: Path, flow: Lo
     _decide(lamp_arm, 11, "layout_freeze", "provisional", version="v2")
     record = _record(lamp_arm)
 
-    v2 = read_sealed_version(lamp_arm, record, "v2")
+    v2 = read_sealed_version(lamp_arm, record, "v2", legacy_record=True)
     gate = _gates(lamp_arm, flow, None, "v1", "v2")["layout_freeze"]
 
     assert v2 is not None
@@ -327,7 +327,7 @@ def test_staged_check_results_that_no_seal_carries_do_not_count(lamp_arm: Path, 
     _bundle(lamp_arm, "v1", "full", _packet(record, "pass"), None)
     _bundle(lamp_arm, "v1", "cad", _packet(record, "pass"), None)
 
-    sealed = read_sealed_version(lamp_arm, record, "v1")
+    sealed = read_sealed_version(lamp_arm, record, "v1", legacy_record=True)
 
     assert sealed is not None
     assert (sealed.full_check, sealed.version.fast_checks) == (None, [])
@@ -383,7 +383,7 @@ def test_an_ignored_provisional_decision_on_another_gate_leaves_the_activation_i
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _decide(lamp_arm, 12, "intent", "provisional", supersedes=["DR-011"])
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
-    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1")
+    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1", legacy_record=True)
     assert sealed is not None
 
     # The intent decision counts for nothing, so it supersedes nothing: the replay and the activation both keep
@@ -468,7 +468,7 @@ def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path,
     _bundle(lamp_arm, "v1", "full", _packet(record, "pass"), sha)
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     context = _context(lamp_arm, flow, NoLateFacts())
-    sealed = read_sealed_version(lamp_arm, record, "v1")
+    sealed = read_sealed_version(lamp_arm, record, "v1", legacy_record=True)
     assert sealed is not None
 
     gate = _valid("GateActivation", gate_activation(context, "layout_freeze", sealed, _request(quote="yes")))
@@ -554,7 +554,7 @@ def _passing_full_check(root: Path, gate: str) -> SealedVersion:
     sha = build(root)
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
     _decide(root, 11, gate, "provisional")
-    sealed = read_sealed_version(root, _record(root), "v1")
+    sealed = read_sealed_version(root, _record(root), "v1", legacy_record=True)
     assert sealed is not None and sealed.full_check is not None
     return sealed
 
@@ -635,7 +635,7 @@ def test_a_sealed_bundle_whose_name_is_no_check_id_leaves_the_fast_checks_incomp
     record = _record(lamp_arm)
     _bundle(lamp_arm, "v1", "cad", _packet(record, "pass"), sha)
     _bundle(lamp_arm, "v1", "LMP-0001", _packet(record, "fail"), sha)
-    sealed = read_sealed_version(lamp_arm, record, "v1")
+    sealed = read_sealed_version(lamp_arm, record, "v1", legacy_record=True)
     assert sealed is not None
     data = _valid(
         "GateActivation",
@@ -668,7 +668,7 @@ def test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation(
     build(lamp_arm)
     record = _record(lamp_arm)
     context = _context(lamp_arm, flow, _Synthetic())
-    sealed = read_sealed_version(lamp_arm, record, "v1")
+    sealed = read_sealed_version(lamp_arm, record, "v1", legacy_record=True)
     assert isinstance(sealed, SealedVersion)
 
     variant = _valid("GateActivation", gate_activation(context, "variant"))

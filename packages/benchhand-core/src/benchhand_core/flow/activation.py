@@ -219,14 +219,17 @@ def sealed_version(label: str, manifest_sha256: str, packets: Sequence[Packet]) 
     return SealedVersion(facts, _full_check(label, packets))
 
 
-def read_sealed_version(root: Path, record: Record, label: str) -> SealedVersion | None:
+def read_sealed_version(
+    root: Path, record: Record, label: str, *, legacy_record: bool = False
+) -> SealedVersion | None:
     """Built `label` of the project at `root`, read as the evidence service reads it: only the check bundles
     bound to its sealed manifest, so staged results that no seal carries never count (lead 007-Q1). None when
-    `label` is not built.
+    `label` is not built, as with `legacy_record` off, the record-migration flag the edge decided: the sealed
+    history lies under hw/.
 
     STUB(bhn-2pbd): spec 003's sealed-version reader replaces this read."""
     try:
-        built = read_built_version(root, record, label, shipped_guidelines=None)
+        built = read_built_version(root, record, label, shipped_guidelines=None, legacy_record=legacy_record)
     except BuiltVersionError:
         return None
     return sealed_version(label, built.manifest_sha256, built.packets)

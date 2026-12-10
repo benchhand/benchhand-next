@@ -109,7 +109,7 @@ def with_class(record: RecordView, value: str) -> RecordView:
 
 def finding_codes(root: Path) -> set[str]:
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     return {finding.code for finding in assess(record, built, TODAY).findings}
 
 

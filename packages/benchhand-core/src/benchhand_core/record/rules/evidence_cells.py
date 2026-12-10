@@ -14,7 +14,8 @@ Every filled-in cell is checked, whatever the row's result, and its first fault 
 3. that the file is read as a regular file, through the fixed text cap (`read_regular`), below the project folder
    (`inside`): a path that resolves outside it, as a link out does, is outside; a link that resolves inside is
    followed;
-4. that the file exists; a file that cannot be opened is a finding of its own.
+4. that the file exists; a file that cannot be opened is a finding of its own. A cell under hw/ is not opened
+   without `legacy_record`, the record-migration flag the edge decided (spec 003, FR-002): it does not exist.
 
 A `pass` row needs a filled-in cell. Validate calls no git: whether git tracks the file stays the assessment's
 judgement alone. A file past the text cap exists and is regular, so it is not this rule's finding."""
@@ -128,7 +129,7 @@ _FOUND_CODES = {
 }
 
 
-def _cell(root: Path, row: MatrixRow, cell: str) -> Finding | None:
+def _cell(root: Path, row: MatrixRow, cell: str, legacy_record: bool) -> Finding | None:
     """The one finding on a filled-in cell, its first fault; None for a cell that names a current file."""
     form = _form_fault(cell)
     if form is not None:
@@ -139,7 +140,8 @@ def _cell(root: Path, row: MatrixRow, cell: str) -> Finding | None:
     parts = cell.removeprefix("/").split("/")
     if "\0" in cell or any(part in ("", "..") for part in parts):
         return _finding("verification.evidence_location", row, None, _NOT_PLAIN)
-    found = _probe(root, location.rel)
+    legacy = location.rel.split("/")[0].casefold() == documents.LEGACY  # HW/ names hw/ on a case-blind disk
+    found = _probe(root, location.rel) if legacy_record or not legacy else _Found.MISSING
     if found is _Found.REGULAR:
         return None
     return _finding(_FOUND_CODES[found], row, location.rel, found.value)
@@ -150,10 +152,11 @@ def _skipped(column: str, why: str) -> Finding:
     return info("record.check_skipped", VERIFICATION, message, line=1, subject=column)
 
 
-def check(root: Path, matrix: VerificationMatrix) -> list[Finding]:
+def check(root: Path, matrix: VerificationMatrix, *, legacy_record: bool = False) -> list[Finding]:
     """The evidence-cell findings on the matrix of the project at `root`. A row with the wrong number of fields,
     or whose evidence or result cell breaks the row contract, has its own finding and is not judged again. A
-    column the header lacks or names twice is named as skipped when a row has a cell it would judge."""
+    column the header lacks or names twice is named as skipped when a row has a cell it would judge. A cell under
+    hw/ is opened only with `legacy_record`."""
     if not matrix.rows:
         return []
     unusable = dict.fromkeys(matrix.missing, "missing") | dict.fromkeys(
@@ -161,7 +164,7 @@ def check(root: Path, matrix: VerificationMatrix) -> list[Finding]:
     )
     if EVIDENCE in unusable:
         return [_skipped(EVIDENCE, unusable[EVIDENCE])]
-    return _rows(root.resolve(), matrix, unusable)
+    return _rows(root.resolve(), matrix, unusable, legacy_record)
 
 
 def _empty(row: MatrixRow) -> Finding:
@@ -169,7 +172,9 @@ def _empty(row: MatrixRow) -> Finding:
     return error("verification.evidence_empty", VERIFICATION, message, pointer=pointer(row.index, EVIDENCE))
 
 
-def _rows(root: Path, matrix: VerificationMatrix, unusable: dict[str, str]) -> list[Finding]:
+def _rows(
+    root: Path, matrix: VerificationMatrix, unusable: dict[str, str], legacy_record: bool
+) -> list[Finding]:
     findings: list[Finding] = []
     unjudged = False
     for row in matrix.rows:
@@ -178,7 +183,7 @@ def _rows(root: Path, matrix: VerificationMatrix, unusable: dict[str, str]) -> l
             continue
         text = cell.strip()
         if text:
-            finding = _cell(root, row, text)
+            finding = _cell(root, row, text, legacy_record)
             findings.extend([finding] if finding is not None else [])
         elif RESULT in unusable:
             unjudged = True
