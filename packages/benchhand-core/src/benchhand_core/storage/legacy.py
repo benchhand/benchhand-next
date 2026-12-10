@@ -7,9 +7,10 @@ FR-005, research R13).
 
 `legacy_tree` opens `hw/` only when the layout names it, that is with `legacy_record`, the value of the
 `record-migration` flag the edge decided. With the flag off it gives None and opens nothing under `hw/`. Every
-read walks from the root's handle one part at a time without following a link (bhn-kumu), so a link anywhere in
-the prototype tree is refused: `LegacyPathRefusedError`, which carries the `storage.path_refused` finding. The
-root allows reads only, so nothing here can write under `hw/`.
+read walks from the root's handle one part at a time without following a link (bhn-kumu). A path the walk refuses
+for a link is resolved once: when its target stays inside `hw/`, the read walks that target, again through the
+root (T006); a link whose target leaves `hw/` is refused: `LegacyPathRefusedError`, which carries the
+`storage.path_refused` finding. The root allows reads only, so nothing here can write under `hw/`.
 
 Paths are project-relative, `hw/...`, as the evidence reader names them.
 """
@@ -19,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
@@ -40,10 +41,13 @@ class LegacyPathRefusedError(OSError):
 
 
 class LegacyTree:
-    """The folder `hw/`, held open, or an absent one (`root` None), from which every read finds nothing."""
+    """The folder `hw/` at `path`, held open, or an absent one (`root` None), from which every read finds nothing."""
 
-    def __init__(self, root: SafeRoot | None, refused: PathRefusal | None = None) -> None:
+    def __init__(
+        self, root: SafeRoot | None, path: Path | None = None, refused: PathRefusal | None = None
+    ) -> None:
         self._root = root
+        self._path = path
         self._refused = refused  # `hw/` itself was refused: every read raises it
 
     def _inner(self, rel: str) -> str | None:
@@ -60,14 +64,35 @@ class LegacyTree:
             raise FileNotFoundError("the project has no hw/ folder")
         return self._root
 
+    def _contained(self, inner: str) -> str | None:
+        """`inner` with its links resolved, below `hw/`, when its target stays inside `hw/`; None otherwise."""
+        if self._path is None:
+            return None
+        base = os.path.realpath(self._path)
+        target = os.path.realpath(os.path.join(base, inner))
+        if not target.startswith(base + os.sep):
+            return None
+        return Path(target).relative_to(base).as_posix()
+
+    def _at[T](self, inner: str, act: Callable[[SafeRoot, str], T | PathRefusal]) -> T:
+        """`act` on `inner` through the root, or, when the walk refused it and its resolved target is another path
+        inside `hw/`, on that target, through the root again. A refusal left raises `LegacyPathRefusedError`."""
+        held = self._held()
+        found = act(held, inner)
+        if isinstance(found, PathRefusal):
+            resolved = self._contained(inner)
+            if resolved is None or resolved == inner:
+                raise LegacyPathRefusedError(found)
+            found = act(held, resolved)
+            if isinstance(found, PathRefusal):
+                raise LegacyPathRefusedError(found)
+        return found
+
     def _open(self, rel: str) -> int:
         inner = self._inner(rel)
         if inner is None:
             raise IsADirectoryError(rel)
-        fd = self._held().open_file(inner)
-        if isinstance(fd, PathRefusal):
-            raise LegacyPathRefusedError(fd)
-        return fd
+        return self._at(inner, SafeRoot.open_file)
 
     def read(self, rel: str, cap: int) -> bytes:
         """The bytes of the regular file `rel`, at most `cap` of them; past it, `FileOverCapError`."""
@@ -100,16 +125,15 @@ class LegacyTree:
             if inner is None:
                 self._held()
                 return "folder"
-            found = self._held().stat(inner)
+            found = self._at(inner, SafeRoot.stat)
         except FileNotFoundError:
             return None
-        if isinstance(found, PathRefusal):
-            raise LegacyPathRefusedError(found)
         return "folder" if stat.S_ISDIR(found.st_mode) else "file"
 
     def names(self, rel: str) -> list[str]:
         """The entry names of the folder `rel`, in name order; `FileNotFoundError` when it is absent."""
-        held = self._held().folder(self._inner(rel))
+        inner = self._inner(rel)
+        held = self._held().folder(None) if inner is None else self._at(inner, SafeRoot.folder)
         if isinstance(held, PathRefusal):
             raise LegacyPathRefusedError(held)
         with held:
@@ -138,4 +162,4 @@ def legacy_tree(layout: ProjectLayout) -> Iterator[LegacyTree | None]:
             yield LegacyTree(None, refused=root)
             return
         with root:
-            yield LegacyTree(root)
+            yield LegacyTree(root, layout.legacy_root)

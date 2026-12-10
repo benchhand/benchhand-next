@@ -8,7 +8,8 @@ FR-005, FR-013, research R13; US1 scenario 3; quickstart.md scenario 2).
 The edge decides the record-migration flag and passes it as legacy_record. With it on, a prototype tree's sealed
 versions verify where they lie and no byte under hw/versions/, hw/checks/ or hw/releases/ changes. With it off,
 nothing under hw/ is opened. Every read under hw/ walks the read-only legacy SafeRoot, so a link planted in the
-prototype tree is refused with storage.path_refused.
+prototype tree whose target leaves hw/ is refused with storage.path_refused, and one whose target stays inside is
+read there.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record.evidence.assess import assess
+from benchhand_core.record.evidence.built import ChangedSinceBuild
 from benchhand_core.record.evidence.reader import (
     BuiltVersionError,
     read_built_version,
@@ -168,13 +170,30 @@ def test_legacy_record_tripwire_an_unreadable_hw_tree_is_never_read_with_the_fla
             folder.chmod(0o755)
 
 
-def test_legacy_record_link_to_the_version_manifest_is_refused_with_storage_path_refused(
-    lamp_arm: Path,
-) -> None:
-    """A link inside the prototype tree, even one to a file in the project, is refused before it is read."""
+def test_legacy_record_link_to_the_version_manifest_inside_hw_is_read(lamp_arm: Path) -> None:
+    """A link inside the prototype tree whose target stays inside hw/ is read there, through the legacy root."""
     root = _frozen(lamp_arm)
     manifest = root / "hw/versions/v1/manifest.json"
+    sealed = sha256(manifest)
     copy = root / "hw/manifest-copy.json"
+    shutil.copyfile(manifest, copy)
+    manifest.unlink()
+    manifest.symlink_to(copy)
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    assert built.manifest_sha256 == sealed
+    assert [packet.bundle for packet in built.packets] == ["hw/checks/v1/cad"]
+    assert [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR] == []
+
+
+def test_legacy_record_link_to_the_version_manifest_outside_hw_is_refused_with_storage_path_refused(
+    lamp_arm: Path,
+) -> None:
+    """A link inside the prototype tree whose target leaves hw/, even for a file in the project, is refused before
+    it is read."""
+    root = _frozen(lamp_arm)
+    manifest = root / "hw/versions/v1/manifest.json"
+    copy = root / "manifest-copy.json"
     shutil.copyfile(manifest, copy)
     manifest.unlink()
     manifest.symlink_to(copy)
@@ -187,10 +206,26 @@ def test_legacy_record_link_to_the_version_manifest_is_refused_with_storage_path
     assert anchor.severity.value == "error"
 
 
-def test_legacy_record_link_to_a_check_result_is_a_refused_packet_and_no_digest(lamp_arm: Path) -> None:
+def test_legacy_record_link_to_a_check_result_inside_hw_is_read(lamp_arm: Path) -> None:
     root = _frozen(lamp_arm)
     result = root / "hw/checks/v1/cad/result.json"
     copy = root / "hw/result-copy.json"
+    shutil.copyfile(result, copy)
+    result.unlink()
+    result.symlink_to(copy)
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    assert built.packet_findings == ()
+    assert [packet.bundle for packet in built.packets] == ["hw/checks/v1/cad"]
+    assert [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR] == []
+
+
+def test_legacy_record_link_to_a_check_result_outside_hw_is_a_refused_packet_and_no_digest(
+    lamp_arm: Path,
+) -> None:
+    root = _frozen(lamp_arm)
+    result = root / "hw/checks/v1/cad/result.json"
+    copy = root / "result-copy.json"
     shutil.copyfile(result, copy)
     result.unlink()
     result.symlink_to(copy)
@@ -204,6 +239,15 @@ def test_legacy_record_link_to_a_check_result_is_a_refused_packet_and_no_digest(
     assert version_digest(root, record, "v1", legacy_record=True).digest is None
     [anchor] = [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR]
     assert anchor.severity.value == "error"
+
+
+def test_legacy_record_stray_file_in_the_snapshot_parts_leaves_staleness_computed(lamp_arm: Path) -> None:
+    """A file such as .DS_Store beside the part folders of a sealed snapshot is no part: staleness is computed."""
+    root = _frozen(lamp_arm)
+    (root / "hw/versions/v1/record/parts/.DS_Store").write_bytes(b"\0")
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    assert isinstance(built.staleness, ChangedSinceBuild), built.staleness
 
 
 def test_legacy_record_flag_is_read_only_at_the_edge() -> None:

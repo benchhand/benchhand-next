@@ -16,7 +16,8 @@ directories; it can replace this reader without touching the rules.
 The sealed history lies under hw/, where the prototype left it, and is read only with `legacy_record`, the
 record-migration flag the edge decided (spec 003, FR-002, FR-005, research R13): with it off, no file under hw/
 is opened and every version reads as not built. Every read under hw/ goes through its read-only `SafeRoot`
-(`storage.legacy`), so a link in the prototype tree is refused with `storage.path_refused`. A file under design/
+(`storage.legacy`), so a link in the prototype tree whose target leaves hw/ is refused with
+`storage.path_refused`, and one whose target stays inside is read there. A file under design/
 is read through `inside`.
 """
 
@@ -88,7 +89,7 @@ from benchhand_core.storage.inside import (
     sha256_regular,
 )
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree, legacy_tree
+from benchhand_core.storage.legacy import EntryKind, LegacyPathRefusedError, LegacyTree, legacy_tree
 from benchhand_core.storage.paths import PATH_REFUSED
 
 SNAPSHOT_MANUFACTURING = ("capabilities", "materials", "selection")
@@ -331,15 +332,19 @@ class _Snapshot:
         return decoded_text(rel, data)
 
     def is_file(self, rel: str) -> bool:
+        return self.kind(rel) == "file"
+
+    def kind(self, rel: str) -> EntryKind | None:
         try:
-            return self.tree.kind(f"{self.path}/{rel}") == "file"
+            return self.tree.kind(f"{self.path}/{rel}")
         except LegacyPathRefusedError as error:
             raise RecordReadError(rel, error.refusal.finding.message, code=PATH_REFUSED) from None
         except OSError:
             raise RecordReadError(rel, "cannot be read") from None
 
     def parts(self) -> list[str]:
-        """The part folders that hold a part.yaml, in name order."""
+        """The part folders that hold a part.yaml, in name order; an entry that is no folder, such as a
+        .DS_Store, is no part."""
         try:
             names = self.tree.names(f"{self.path}/parts")
         except LegacyPathRefusedError as error:
@@ -348,7 +353,11 @@ class _Snapshot:
             return []
         except OSError:
             raise RecordReadError("parts", "cannot be listed") from None
-        return [name for name in names if self.is_file(f"parts/{name}/part.yaml")]
+        return [
+            name
+            for name in names
+            if self.kind(f"parts/{name}") == "folder" and self.is_file(f"parts/{name}/part.yaml")
+        ]
 
 
 def _snapshot_document(

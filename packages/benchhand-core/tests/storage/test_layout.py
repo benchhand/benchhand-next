@@ -365,16 +365,18 @@ def test_legacy_tree_with_no_hw_reads_nothing(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("linked", ["file", "folder", "root"])
 def test_legacy_tree_refuses_a_link_in_the_prototype_tree(tmp_path: Path, linked: str) -> None:
-    """A link anywhere on the path, even one to a file inside the project, is refused with storage.path_refused
-    before a byte is read (bhn-kumu)."""
+    """A link on the path whose target leaves hw/, even for a file inside the project, and a linked hw/ itself,
+    are refused with storage.path_refused before a byte is read (bhn-kumu, T006)."""
     hw = tmp_path / "hw"
     (hw / "checks" / "v1").mkdir(parents=True)
     (hw / "checks" / "v1" / "result.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "result.json").write_text("{}\n", encoding="utf-8")
     if linked == "file":
-        (hw / "checks" / "v1" / "linked.json").symlink_to(hw / "checks" / "v1" / "result.json")
+        (hw / "checks" / "v1" / "linked.json").symlink_to(tmp_path / "outside" / "result.json")
         target = "hw/checks/v1/linked.json"
     elif linked == "folder":
-        (hw / "checks" / "v2").symlink_to(hw / "checks" / "v1", target_is_directory=True)
+        (hw / "checks" / "v2").symlink_to(tmp_path / "outside", target_is_directory=True)
         target = "hw/checks/v2/result.json"
     else:
         hw.rename(tmp_path / "real-hw")
@@ -386,3 +388,23 @@ def test_legacy_tree_refuses_a_link_in_the_prototype_tree(tmp_path: Path, linked
             with pytest.raises(LegacyPathRefusedError) as refused:
                 read()
             assert refused.value.refusal.finding.code == PATH_REFUSED
+
+
+@pytest.mark.parametrize("linked", ["file", "folder"])
+def test_legacy_tree_reads_a_link_whose_target_stays_inside_hw(tmp_path: Path, linked: str) -> None:
+    """A link on the path whose target stays inside hw/ is read at that target, through the legacy root (T006)."""
+    hw = tmp_path / "hw"
+    (hw / "checks" / "v1").mkdir(parents=True)
+    (hw / "checks" / "v1" / "result.json").write_text("{}\n", encoding="utf-8")
+    if linked == "file":
+        (hw / "checks" / "v1" / "linked.json").symlink_to(hw / "checks" / "v1" / "result.json")
+        target = "hw/checks/v1/linked.json"
+    else:
+        (hw / "checks" / "v2").symlink_to(hw / "checks" / "v1", target_is_directory=True)
+        target = "hw/checks/v2/result.json"
+    with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
+        assert tree is not None
+        assert tree.read(target, 100) == b"{}\n"
+        assert tree.kind(target) == "file"
+        assert tree.sha256(target) == hashlib.sha256(b"{}\n").hexdigest()
+        assert tree.names("hw/checks/v2" if linked == "folder" else "hw/checks/v1")
