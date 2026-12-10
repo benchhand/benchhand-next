@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 import shutil
 from dataclasses import replace
 from importlib.resources import files
@@ -560,6 +561,29 @@ def test_drawings_not_assessed_refuse_the_detail_full_step(lamp_arm: Path, shipp
     assert _holds(shipped_flow, "detail", "full", data, "full_check.status")
     assert not _holds(shipped_flow, "detail", "full", data, "version.drawings")
     assert _gates(lamp_arm, shipped_flow, None, "v1")["detail"].state == "provisional"
+
+
+# The one read of each placeholder fact that the not-assessed stub fails (activation.py, STUB(bhn-2pbd)).
+_PLACEHOLDER_READS = {"version.drawings": ".all(", "full_check.sweep.unproved_intervals": ".size() == 0"}
+
+
+def test_no_shipped_step_relies_on_the_presence_of_a_sweep_interval_or_drawing(
+    shipped_flow: LoadedFlow,
+) -> None:
+    # flow/activation requires both facts, so a not-assessed one is a placeholder: a presence-style read such as
+    # version.drawings.size() > 0 would hold on it.
+    expressions = [
+        requirement.expression
+        for gate in shipped_flow.flow.gates
+        for step in type(gate.requires).model_fields
+        if getattr(gate.requires, step) is not None
+        for requirement in shipped_flow.requirements(gate.id, step)
+    ]
+
+    for fact, read in _PLACEHOLDER_READS.items():
+        uses = [text[found.end() :] for text in expressions for found in re.finditer(re.escape(fact), text)]
+        assert uses, fact
+        assert [use for use in uses if not use.startswith(read)] == [], fact
 
 
 def test_a_sealed_bundle_whose_name_is_no_check_id_leaves_the_fast_checks_incomplete(

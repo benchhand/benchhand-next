@@ -89,9 +89,11 @@ FULL_CHECK_BUNDLE = "full"
 # STUB(bhn-bdbzh): spec 005's profile check has no producer yet, so one blocking finding stands in for its
 # unknown findings, and `record.profile.findings.size() == 0` fails.
 _PROFILE_UNAVAILABLE = ProfileFinding(code=PROFILE_CHECK_UNAVAILABLE)
-# STUB(bhn-2pbd): no sweep or drawing is assessed yet. One unproved interval makes
-# `full_check.sweep.unproved_intervals.size() == 0` fail, and one unpublished drawing makes
-# `version.drawings.all(d, d.published)` fail: not assessed never reads as assessed with none.
+# STUB(bhn-2pbd): no sweep or drawing is assessed yet, but flow/activation requires `full_check.sweep` with its
+# `unproved_intervals` and `version.drawings`, so neither can be left absent, and an empty list would read as assessed
+# with none. One unproved interval makes `full_check.sweep.unproved_intervals.size() == 0` fail, and one unpublished
+# drawing makes `version.drawings.all(d, d.published)` fail. A presence-style predicate such as
+# `version.drawings.size() > 0` would hold on them, so no shipped step may use one.
 _SWEEP_NOT_ASSESSED = "sweep.not_assessed"
 _DRAWING_NOT_ASSESSED = DrawingFacts(id="drawings.not_assessed", published=False)
 # STUB(bhn-2pbd): a sealed bundle whose name is no check id leaves the fast checks incomplete, so this one failing,
