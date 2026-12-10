@@ -618,8 +618,8 @@ the stamp.
   C7; checklist api CHK003, CHK004, CHK006; spec 008 FR-034, FR-035.)
 - **FR-065**: This spec's own finding codes MUST be these, each with severity `error`. A record, inventory or
   guideline problem keeps the code of the spec that owns its loader (specs 005, 006 and 007).
-  - Selection: `selection.assessment_stale`, `selection.choice_eliminated`, `selection.confirm_stale` and
-    `selection.confirm_ineligible`.
+  - Selection: `selection.assessment_stale`, `selection.choice_eliminated`, `selection.confirm_stale`,
+    `selection.confirm_ineligible` and `selection.occurrence_unresolved` (FR-025; IR-068).
   - Impact: `impact.version_unknown`.
   - Recheck: `recheck.git_unavailable`, `recheck.snapshot_unavailable`, `recheck.snapshot_moved`,
     `recheck.comparison_incomplete`, `recheck.read_limit`, `recheck.decision_not_staged`, `recheck.packet_refused`,
@@ -630,7 +630,8 @@ the stamp.
   Superseded by FR-070, FR-071 and FR-073 (bead bhn-h0b4.speckit.analyze). History: the recheck list held
   `recheck.snapshot_changed` and `recheck.unstaged_changes`, and neither `recheck.snapshot_moved` nor
   `recheck.comparison_incomplete`. Superseded by FR-077 (bead bhn-h0b4.speckit.analyze). History: the recheck
-  list had no `recheck.no_target`.
+  list had no `recheck.no_target`. Superseded by bhn-q7vxx (review r1). History: the Selection list had no
+  `selection.occurrence_unresolved`.
 
   (Source: checklist api CHK005; spec 008.)
 - **FR-066**: A missing use-case fact could change the choice or safety when its open question has

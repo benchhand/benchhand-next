@@ -7,24 +7,26 @@
 It is a thin layer over spec 006's `Inventory.resolve` and `Inventory.endpoint` (`record/rules/assembly.py`) and
 walks no inventory of its own. An `@occurrence` reference, or a bare PN, maps to its occurrence and so to its
 part; one that doesn't resolve is one `selection.occurrence_unresolved` finding that names the reference and the
-inventory's reason. Every reader takes the resolved part, so a requirement on an occurrence keeps its
-requirement.
+inventory's reason. Every reader takes the resolved part, so a requirement on an occurrence, or on an interface
+whose pair names occurrences, keeps its requirement. A refused inventory (one that may hold a guess, such as a
+duplicate occurrence id) resolves nothing: its own findings come back and no part is mapped.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from benchhand_contracts.models.record import common_schema, requirements_schema
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer
-from benchhand_core.record.model import Record, Requirements
+from benchhand_core.record.model import Interfaces, Record, Requirements
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory
 
 OCCURRENCE_UNRESOLVED = "selection.occurrence_unresolved"
 REQUIREMENTS = documents.REQUIREMENTS.path
+INTERFACES = documents.INTERFACES.path
 
 Subject = common_schema.Subject1 | common_schema.Subject2 | common_schema.Subject3 | common_schema.Subject4
 
@@ -32,15 +34,26 @@ Subject = common_schema.Subject1 | common_schema.Subject2 | common_schema.Subjec
 @dataclass(frozen=True)
 class RequirementParts:
     """The parts each requirement and preference is on, by its id, in part-number order, and one finding on each
-    reference that names no occurrence."""
+    reference that names no occurrence. A refused inventory maps nothing: every id has no part and the findings
+    are the inventory's own."""
 
     parts: dict[str, tuple[str, ...]]
     findings: tuple[Finding, ...]
 
 
-def placement(record: Record) -> Inventory:
-    """The assembly inventory of `record`. Its own findings are the record validation's to report."""
-    return inventory(record.assembly, record.parts)[0]
+@dataclass(frozen=True)
+class Placement:
+    """The assembly inventory of a record and the findings that built it."""
+
+    inventory: Inventory
+    findings: tuple[Finding, ...]
+
+
+def placement(record: Record) -> Placement:
+    """The assembly inventory of `record`, with its own findings (a duplicate occurrence id, a part model frame
+    it does not allow). Its `refused` flag says the inventory may hold a guess, so nothing resolves through it."""
+    placed, findings = inventory(record.assembly, record.parts)
+    return Placement(placed, tuple(findings))
 
 
 def occurrence_of(
@@ -54,9 +67,36 @@ def occurrence_of(
     return error(OCCURRENCE_UNRESOLVED, path, found, pointer=where, subject=ref)
 
 
+@dataclass
+class _Context:
+    """What one pass over the requirements resolves through: the inventory, each interface's parts and findings
+    by id, and the interfaces a subject named (the findings of those, and only those, are reported, once)."""
+
+    placed: Inventory
+    interfaces: dict[str, tuple[set[str], list[Finding]]]
+    named: set[str] = field(default_factory=set)
+
+
+def _interface_parts(placed: Inventory, interfaces: Interfaces) -> dict[str, tuple[set[str], list[Finding]]]:
+    """The parts of each interface's `pair`: each endpoint, a PN or an `@occurrence`, resolves to one occurrence."""
+    found: dict[str, tuple[set[str], list[Finding]]] = {}
+    for index, interface in enumerate(interfaces.interfaces):
+        parts: set[str] = set()
+        findings: list[Finding] = []
+        for position, ref in enumerate(interface.pair or []):
+            at = pointer("interfaces", index, "pair", position)
+            occurrence = occurrence_of(placed, ref.root, at, path=INTERFACES)
+            if isinstance(occurrence, Finding):
+                findings.append(occurrence)
+            else:
+                parts.add(occurrence.pn)
+        found[interface.id] = (parts, findings)
+    return found
+
+
 def _subject_part(placed: Inventory, subject: Subject, where: str) -> str | Finding | None:
     """The PN a subject is on: its own PN, checked against its occurrence when it names one; None for a subject
-    that is no part (the product, an interface, an assembly operation)."""
+    with no PN (the product, an interface, an assembly operation)."""
     if subject.pn is None:
         return None
     if subject.occurrence is None:
@@ -66,16 +106,20 @@ def _subject_part(placed: Inventory, subject: Subject, where: str) -> str | Find
 
 
 def _subjects_parts(
-    placed: Inventory, subjects: Sequence[Subject] | None, where: tuple[str | int, ...]
+    context: _Context, subjects: Sequence[Subject] | None, where: tuple[str | int, ...]
 ) -> tuple[set[str], list[Finding]]:
+    """The parts of the subjects: each one's PN, and the parts of the interface it names."""
     parts: set[str] = set()
     findings: list[Finding] = []
     for index, subject in enumerate(subjects or []):
-        found = _subject_part(placed, subject, pointer(*where, "subjects", index))
+        found = _subject_part(context.placed, subject, pointer(*where, "subjects", index))
         if isinstance(found, Finding):
             findings.append(found)
         elif found is not None:
             parts.add(found)
+        if subject.interface in context.interfaces:
+            context.named.add(subject.interface)
+            parts |= context.interfaces[subject.interface][0]
     return parts, findings
 
 
@@ -98,19 +142,29 @@ def _visibility_parts(
     return parts, findings
 
 
-def requirement_parts(requirements: Requirements, placed: Inventory) -> RequirementParts:
+def requirement_parts(
+    requirements: Requirements, interfaces: Interfaces, placed: Placement
+) -> RequirementParts:
     """Each requirement's and preference's parts: every PN a subject names, with the occurrence a subject names
-    checked to be of that PN, and every part a visibility binding's `@occurrence` or PN resolves to."""
+    checked to be of that PN, the parts of an interface a subject names, and every part a visibility binding's
+    `@occurrence` or PN resolves to. A refused inventory maps no part: its own findings are returned."""
+    ids = [preference.id for preference in requirements.preferences or []]
+    ids += [requirement.id for requirement in requirements.requirements]
+    if placed.inventory.refused:
+        return RequirementParts({identifier: () for identifier in ids}, placed.findings)
+    context = _Context(placed.inventory, _interface_parts(placed.inventory, interfaces))
     parts: dict[str, tuple[str, ...]] = {}
     findings: list[Finding] = []
     for number, preference in enumerate(requirements.preferences or []):
-        on, problems = _subjects_parts(placed, preference.subjects, ("preferences", number))
+        on, problems = _subjects_parts(context, preference.subjects, ("preferences", number))
         parts[preference.id] = tuple(sorted(on))
         findings.extend(problems)
     for number, requirement in enumerate(requirements.requirements):
         where = ("requirements", number)
-        on, problems = _subjects_parts(placed, requirement.subjects, where)
-        seen, more = _visibility_parts(placed, requirement, where)
+        on, problems = _subjects_parts(context, requirement.subjects, where)
+        seen, more = _visibility_parts(context.placed, requirement, where)
         parts[requirement.id] = tuple(sorted(on | seen))
         findings.extend(problems + more)
+    for named in sorted(context.named):
+        findings.extend(context.interfaces[named][1])
     return RequirementParts(parts, tuple(findings))
