@@ -16,11 +16,13 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Obligation
 
+from benchhand_core.record import documents
+from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.guidelines import digests_for
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, Inventory, refuse_too_large
@@ -212,6 +214,46 @@ def record_artifacts(record: RecordView) -> dict[str, Any]:
     )
 
 
+# The `source` value of a cited file that is missing or does not read: no sha256 is this string, so a fingerprint
+# formed over it never matches one formed while the file read.
+ABSENT = "absent"
+
+
+def cited_file_state(files: Mapping[str, FileState], rel: str) -> str:
+    """The sha256 the reader read for the cited file design/`rel` (no-follow, as a regular file under its root),
+    or ABSENT. The one read behind every `source` value of the current record."""
+    state = files.get(f"{documents.DESIGN}/{rel}")
+    return state.sha256 if state is not None and state.sha256 is not None else ABSENT
+
+
+def with_cited_files(record: RecordView, files: Mapping[str, FileState]) -> RecordView:
+    """`record` with the state of every source artifact it names, from `files`: a cited file removed or changed
+    with no record edit then changes the `source` fingerprint of every subject that relies on it."""
+    return replace(
+        record, cited_files={rel: cited_file_state(files, rel) for rel in record_artifacts(record)}
+    )
+
+
+def as_read(declared: Any, read: str) -> Any:
+    """The fingerprint input of a citation naming `declared` for a file read as `read` (a sha256 or ABSENT):
+    `declared` itself when they match, so a stored fingerprint over a matching file is unchanged, and both
+    otherwise. Neither the file alone nor the citation alone can then change back to the sealed value."""
+    return declared if declared == read else f"{declared} read as {read}"
+
+
+def citations_as_read(value: Any, cited_files: Mapping[str, str]) -> Any:
+    """`value` with the sha256 beside each `artifact` it cites taken through `as_read` against the state in
+    `cited_files` (`with_cited_files`): a file that matches its citation leaves `value` as it was."""
+    if isinstance(value, Mapping):
+        found = {key: citations_as_read(child, cited_files) for key, child in value.items()}
+        if isinstance(value.get("artifact"), str) and "sha256" in value:
+            found["sha256"] = as_read(value["sha256"], cited_files.get(value["artifact"], ABSENT))
+        return found
+    if isinstance(value, list):
+        return [citations_as_read(child, cited_files) for child in value]
+    return value
+
+
 class _Values:
     """The values each domain of a subject depends on (impact.py:263 `_Record`)."""
 
@@ -253,12 +295,20 @@ class _Values:
         sources = artifacts_named(
             [values["material"], values["capability"], part.get("procurement"), values["criterion"]]
         )
-        values["source"] = {path: self.artifacts.get(path, sha) for path, sha in sorted(sources.items())}
+        values["source"] = {path: self._source(path, sha) for path, sha in sorted(sources.items())}
         values["source"].update(self._guideline_sources(pn))
         mounting = self.mounting_inputs(pn)
         if mounting is not None:
             values["occurrences"] = mounting
         return values
+
+    def _source(self, path: str, named: Any) -> Any:
+        """The `source` value of a cited file: the sha256 the record names, through `as_read` against the file
+        read now; a sealed snapshot's view reads no file, so its value is the first sha256 the record names."""
+        declared = self.artifacts.get(path, named)
+        if self.record.cited_files is None:
+            return declared
+        return as_read(declared, self.record.cited_files.get(path, ABSENT))
 
     def _guideline_sources(self, pn: str) -> dict[str, str]:
         """`guideline:<id@revision>` -> sha256 of every guideline set a capability profile of the part's
@@ -458,7 +508,10 @@ class _Values:
         members = {pn: self.part_values(pn) for pn in self.members(key)}
         combined: dict[str, Any] = {d: {pn: v.get(d) for pn, v in members.items()} for d in DOMAINS}
         combined["use_case"] = _without(self.use_case, "status", "decision")
-        combined.update(self._subject_view(key, combined))
+        own = self._subject_view(key, combined)
+        # the subject's own criterion and operation cite files directly, not only through its member parts
+        cited = self.record.cited_files
+        combined.update(own if cited is None else citations_as_read(own, cited))
         combined.pop("lot", None)
         for domain in OPT_IN:
             combined.pop(domain, None)

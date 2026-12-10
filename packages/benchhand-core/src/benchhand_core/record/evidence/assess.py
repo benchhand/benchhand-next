@@ -430,7 +430,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055): no
     status, facet or digest is formed over it."""
     refuse_too_large(as_json(record.assembly))
-    record_view = with_guideline_digests(view(record), built.guidelines)
+    record_view = fp.with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
     placed, _ = inventory(record.assembly, record.parts)
     checks = required_checks(record_view)
     expected = checks.obligations
