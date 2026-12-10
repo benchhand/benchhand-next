@@ -66,13 +66,19 @@ analyze to fix. Neither mark says whether the feature works.
   FR-042, FR-061; US4 scenario 3] **Pass after analyze 2026-12-10 (FR-061, FR-064).** Gap was: The freeze decision confirms only removals. A changed item or a migrated
   decision still refuses it, and no FR names the step that confirms them first.
 - [x] CHK015 - Is the order of confirmations and checks at a freeze stated, with a test? [Completeness: FR-061]
-  **Pass (FR-061):** The freeze lists every unconfirmed item. Its decision confirms the removals it listed, in the same
+  **Pass (FR-061, FR-064):** The freeze lists every unconfirmed entry. Its decision must confirm every entry it
+  listed, in the same transaction, and the check applies those confirmations first and then runs on what remains. An
+  entry the owner wasn't shown can't be confirmed, and one test covers a changed item, a removal and a migrated
+  decision on the same freeze. Superseded by FR-061 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330).
+  History: "The freeze lists every unconfirmed item. Its decision confirms the removals it listed, in the same
   transaction, and the check then runs on what remains. A removal the owner wasn't shown can't be confirmed, and a
-  named test covers the order.
+  named test covers the order."
 - [x] CHK016 - Are migrated gate approvals found, listed, confirmed and enforced from the record alone?
   [Completeness: FR-039 to FR-042, FR-046, FR-053] **Pass (FR-039 to FR-042, FR-046):** The engine finds them by the
-  migrate trace, and they cover no items. The next gate lists only them. The approval names them in `confirms`, and
-  the freeze and the unconfirmed list read `confirms` on decisions of either kind.
+  migrate trace, and they cover no items. The next gate's "migrated decisions" section lists only them, and FR-064
+  governs the rest of the card. The approval names them in `confirms`, and the freeze and the unconfirmed list read
+  `confirms` on decisions of either kind. Superseded by FR-040 (bead `bhn-px53.speckit.analyze`, review r1 of
+  PR #330). History: "The next gate lists only them."
 
 ## Provisional step
 

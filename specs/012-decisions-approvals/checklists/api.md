@@ -54,9 +54,13 @@ analyze to fix. Neither mark says whether the feature works.
   it on a VOID the user named and leaves it out on the engine's own VOIDs. Validate reports a `void` approved through
   `auto`.
 - [x] CHK010 - Do FR-015, FR-016, FR-017, FR-054 and SC-003 give one rule for a gate decision without a transition?
-  [Consistency: FR-015 to FR-017, FR-054; SC-003] **Pass (FR-054, SC-003):** Only the edgeless release gate may leave
-  out `transition`. The writer refuses that omission on any other gate, validate reports it, and SC-003 exempts the
-  release decision from the count.
+  [Consistency: FR-015 to FR-017, FR-054; SC-003] **Pass (FR-054, FR-063, SC-003):** Only the edgeless release gate
+  may leave out `transition` on a new write, and the writer refuses that omission on any other gate. A stored legacy
+  decision in the 2.0.0 shape without a transition loads with validate's warning `decision.transition_missing` and
+  never authorises an edge. SC-003 exempts the release decision from the count. Superseded by FR-063 (bead
+  `bhn-px53.speckit.analyze`, review r1 of PR #330). History: "Only the edgeless release gate may leave out
+  `transition`. The writer refuses that omission on any other gate, validate reports it, and SC-003 exempts the
+  release decision from the count."
 - [x] CHK011 - Is the `form` asymmetry stated: refused in a request, still accepted in a stored record?
   [Clarity: FR-002] **Pass (FR-002):** The request refuses `form`. The record contract still accepts it for existing
   records.

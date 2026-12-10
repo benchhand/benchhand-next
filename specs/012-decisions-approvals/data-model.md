@@ -15,11 +15,11 @@ contracts.
 
 | Field | Meaning | Rule |
 | --- | --- | --- |
-| `to` | the stage the step moves to | optional only when one declared edge leaves the current stage; absent on the edgeless release gate (FR-062) |
+| `to` | the stage the step moves to | `release` for the edgeless release gate, its one exception; for a recorded step of a staged gate, the recorded transition's `to` or absent; otherwise optional only when one declared edge leaves the current stage (FR-062) |
 | `version` | the built version the step decides on | required for a provisional step (FR-020) |
 | `decision` | `void`, a VOID the user names | needs `approval` and a provisional to withdraw (FR-010) |
 | `approval` | `{channel, by, quote}` | channel `chat` or `app`; `by` and `quote` non-blank; never `form` or `auto` (FR-002) |
-| `listing_sha256` | the digest of the gate listing the user saw | required on a request that approves a human gate; rechecked inside the write boundary (FR-065) |
+| `listing_sha256` | the digest of the gate view the user saw | required on a request that approves a human gate; the human-gate next action carries it in `arguments`; rechecked inside the write boundary (FR-065, FR-073) |
 
 The request has no item list (R4) and no interval citation (FR-004).
 
@@ -57,14 +57,32 @@ Added, each optional:
 ### Approval scope and item state (`flow/flow`, read)
 
 `ApprovalScope.items[]` is `{kind, id, fingerprint, reapproves?}`, and may be empty (FR-057): an empty scope covers no items, and a missing `scope` marks an unscoped decision. `reapproves` names the item's baseline decision when the item is re-approved (FR-066). `ApprovedItemState` is `{kind, id, decision, status,
-fingerprint}`, with `status` `approved`, `changed_since_approval`, `removed` or `unreadable`; a removed or unreadable item has no current fingerprint (FR-056, FR-059, FR-069, plan D7). `decision` is the item's baseline. `ApprovedItemKind` holds nine kinds: `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and `scores` (FR-058, plan D6). A confirming gate decision lists confirmed removals in `removes` (FR-059). Both stay `x-status: provisional` until the
+fingerprint}`, with `status` `approved`, `changed_since_approval`, `removed` or `unreadable`; a removed or unreadable item has no current fingerprint (FR-056, FR-059, FR-069, plan D7). `decision` is the item's baseline and stays required, so an item that was never approved is never an `ApprovedItemState`: when it can't be fingerprinted it goes in the gate view's `incomplete_scope` (FR-069). `ApprovedItemKind` holds nine kinds: `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and `scores` (FR-058, plan D6). A confirming gate decision lists confirmed removals in `removes` (FR-059). Both stay `x-status: provisional` until the
 owner decides after B7.
 
 ### The selector's activation model (`flow/activation`, B1)
 
 `reapproval_scope` reads `item`, one approved item `{kind, id, fingerprint}`, and `change`, a message whose `items`
 holds the `{kind, id}` of each item whose fingerprint differs from its baseline. It gives a `bool` (FR-067, lead
-ruling 002-M11, bead `bhn-8pg19`).
+ruling 002-M11, bead `bhn-8pg19`). It runs once per approval and once per gate view, over every approved item in
+scope, also when `change.items` is empty.
+
+### Gate view (`flow/flow`, B1) and its carrier (spec 001's `flow/transition`)
+
+`GateView` is `{gate, transition?, version, entries, incomplete_scope, evidence_sha256?, listing_sha256}`
+(FR-065, FR-073):
+
+| Field | Meaning |
+| --- | --- |
+| `gate`, `transition`, `version` | the gate, its resolved edge `{from, to}` (none on the edgeless release gate) and the version |
+| `entries` | every listed entry: its kind, id and state, its baseline decision id and its diff identity (the baseline's version and fingerprint, and the current fingerprint); an `unreadable` or `removed` entry has no fingerprint field |
+| `incomplete_scope` | `{kind, id, path?}` for each never-approved item that can't be fingerprinted; an approval is refused while it isn't empty (FR-069) |
+| `evidence_sha256` | the current evidence digest; absent when spec 007 gives none, and an approval is then refused with `approval.evidence_unavailable` (FR-068) |
+| `listing_sha256` | `digest()` over the canonical view: all the fields above |
+
+Spec 001's `TransitionPayload` gains an optional `gate_view`: the view the human-gate next action offers, and the
+fresh view of an `approval.view_stale` refusal, whose replay next action carries the fresh `listing_sha256` in
+`arguments`. `common/finding` doesn't change.
 
 ## In-process entities, which are not wire shapes
 
@@ -75,9 +93,10 @@ ruling 002-M11, bead `bhn-8pg19`).
 - **Unconfirmed items**: the derived list of B8: every `changed_since_approval` and `unreadable` item, every
   unconfirmed removal, every evidence blocker (FR-068), and every migrated gate approval that no effective decision's
   `confirms` lists (FR-066). Spec 001's commitment staleness reads it (FR-049).
-- **Gate listing**: what each human gate shows, with its `listing_sha256` (FR-065). It holds the changed items with
-  their diffs against their baselines, the additions, the removals, the unreadable items, the evidence blockers and
-  the unconfirmed migrated decisions. The `gate-packet` capability renders it.
+- **Gate listing**: what each human gate shows, built in process and published as the `GateView` above, with its
+  `listing_sha256` (FR-065). It holds the changed items with their diffs against their baselines, the additions, the
+  removals, the unreadable items, the incomplete scope, the evidence blockers and, in its "migrated decisions"
+  section, the unconfirmed migrated decisions (FR-040, FR-064). The `gate-packet` capability renders it.
 
 ## State of one approved item
 
@@ -100,7 +119,7 @@ A freeze is refused while any item is `changed_since_approval` or `unreadable`, 
 unconfirmed, or an evidence blocker is listed, after the entries the freeze decision confirms (FR-036, FR-042,
 FR-061). The stage and `flow.stage` never move on a change (FR-029).
 
-Superseded by analyze 2026-12-10 (critique C6, checklist approvals CHK010): a deleted item goes to `removed`, not to
+Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C6, checklist approvals CHK010): a deleted item goes to `removed`, not to
 `changed_since_approval`, and the freeze line counts removals, unreadable items and evidence blockers. History: the
 diagram's middle arrow read "fingerprint now ≠ F0, or item gone", and the freeze line read "A freeze is refused
 while any item is `changed_since_approval` or any migrated decision is unconfirmed (FR-036, FR-042)."

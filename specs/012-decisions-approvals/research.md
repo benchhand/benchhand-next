@@ -33,7 +33,7 @@ as FR-006 says. The record store's one allocator, `next_decision_id` (`record/st
 project lock, for the boundary and for spec 005's `RecordTransaction` alike. The writer's documentation and its
 result state the rule (IR-240).
 
-Superseded by analyze 2026-12-10 (checklist data CHK014): ADR-0026 removed the commit publish, so the file-name rule
+Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, checklist data CHK014): ADR-0026 removed the commit publish, so the file-name rule
 is the only one. History: "Under the boundary that is the parent's number plus one, or before the first commit one
 more than the highest id in any file name, readable or not."
 
@@ -65,7 +65,7 @@ REQ-9 forbids without a compatibility review).
 **Decision**: Every item of the nine `ApprovedItemKind` kinds of FR-058 present in the record at the approved
 version (Q3 as widened by plan D6, FR-024). The engine reads them from the version's record, not from the request.
 
-Superseded by analyze 2026-12-10 (checklist approvals CHK001; plan D6). History: "Every item of the five
+Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, checklist approvals CHK001; plan D6). History: "Every item of the five
 `ApprovedItemKind` kinds present in the record at the approved version (Q3, FR-024)."
 
 **Why**: The user approves the gate as a whole, as the owner decided. A request with an item list would let the agent
@@ -86,9 +86,12 @@ fingerprints only, and the listing says why.
 **Decision**: The flow loader compiles it through spec 002's pipeline at start (FR-030), with the scope that
 spec 002's swap `bhn-efb0` declares over the activation model B1 adds (`item` and `change`, FR-067). Until that
 scope exists, the loader refuses a flow that sets it (`flow.load.reapproval_scope_unsupported`, spec 001 FR-004).
-The engine evaluates it per approved item whose own fingerprint matches, when the change isn't empty. It can only
-add items to the changed set, never clear one, and an evaluation error marks the item changed (FR-067). An
-expression that doesn't compile fails the load with a finding that names it.
+The engine evaluates it once per approval and once per gate view, over every approved item in scope whose own
+fingerprint matches, also when `change.items` is empty. It can only add items to the changed set, never clear one,
+and an evaluation error marks the item changed (FR-067). An expression that doesn't compile fails the load with a
+finding that names it. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): the selector
+runs even when the change is empty. History: "The engine evaluates it per approved item whose own fingerprint
+matches, when the change isn't empty."
 
 **Why**: Every flow condition is CEL (D14, ADR-0014), and spec 002's FR-002 already lists the slot.
 
@@ -103,11 +106,13 @@ rewrite. Text in code spans and fenced blocks is left alone.
 ## R8. Contract bump sequencing
 
 **Decision**: One bump per file per delta. One `record/decision` minor bump carries every field of this spec (plan,
-Contract deltas). Whichever of specs 001, 005 and 012 merges second takes the next minor and rebases, with a `STUB`
-marker until the parallel PR lands. `flow/flow` removes `GateDecisionRequest` (D2), a breaking change that the
+Contract deltas), from the 2.0.0 on `main`. `flow/flow` removes `GateDecisionRequest` (D2), a breaking change that the
 breaking check reports (`PYTHONPATH=tools/gen uv run python -m contracts_gen breaking --base origin/main`) and
 `docs/contract/versioning.md` announces under the pre-release rule; it is provisional, so it takes the next minor of
-`0.x`. No contract PR opens until B1 is ready, and the lead is asked first.
+`0.x`. No contract PR opens until B1 is ready, and the lead is asked first. Superseded by analyze 2026-12-10 (bead
+`bhn-px53.speckit.analyze`, review r1 of PR #330): spec 001's and spec 005's changes are on `main`, so nothing is
+sequenced against an open PR. History: "Whichever of specs 001, 005 and 012 merges second takes the next minor and
+rebases, with a `STUB` marker until the parallel PR lands."
 
 **Why**: Specs 001 and 005 also change `record/decision`. One bump gives spec 001's swap tasks one version to wait
 on.

@@ -98,6 +98,36 @@ The analyze bead's note records each one.
   candidates are the input, and release packaging reads it in Phase 4.
 - **T2.** The `approvals.all(... answer.confirms(i))` example clause stays out.
 
+## Review r1 (PR #330)
+
+An independent review of the analyze, on 2026-12-10 at `f6059a61`, returned BLOCK with 10 P1 and 3 P2 findings. The
+lead ruled each one, and the fixes follow those rulings. The owner cut security to resilience, so each fix guards
+against a crash, bad input or an ordinary concurrent edit, and none adds tamper-proofing.
+
+| Finding | Ruling | FR or row changed |
+| --- | --- | --- |
+| P1, FR-062 rejects spec 001's `to: release` | `to: release` stays, as the one edgeless target and the one exception to edge selection. Spec 001's caller and replay contract (001 `spec.md:215`, its FR-057) stays unchanged | FR-062 step 1; data-model `to`; `bhn-pah5n` |
+| P1, current-stage edge selection breaks a staged gate's continuation | An approval, a provisional repeat or a user VOID whose gate's provisional step already advanced the stage resolves against the recorded gate, edge and version first. Only a request with no recorded step falls through to edge selection | FR-062 steps 2 and 3; plan B2, B5 and B9 rows. Tests on the hybrid `layout_freeze` (`layout → parts`): the approval in `bhn-3jc`, the repeat in `bhn-xuc`, the VOID in `bhn-pah5n` |
+| P1, the digest doesn't bind the whole view (SEC-001) | `listing_sha256` is `digest()` over the canonical view: gate, resolved edge, version, each entry with its baseline id and diff identity, the incomplete scope and the evidence digest. An entry with no fingerprint is encoded by its status | FR-065; data-model `GateView`. Tests in `bhn-3jc`: another edge through the same gate, a changed baseline with the same current fingerprint |
+| P1, the digest has no caller contract | The view is a `GateView` in `flow/flow`. Spec 001's human-gate next action carries `listing_sha256` in `arguments`, and `TransitionPayload.gate_view` carries the view, also the fresh one on `approval.view_stale`. `common/finding` doesn't change. An approval-only caller now needs one replay, a 0.x break | New FR-073, and FR-065. Plan contract deltas (`GateView`, `TransitionPayload.gate_view`, owner B1), B1 and B9 rows. Data-model and quickstart section 6. The end-to-end test is in `bhn-3jc` and the contract tests in `bhn-e8i`. Spec 001 follow-up below |
+| P1, C1 still conflicts (D7, FR-040, FR-061) | D7's bullet superseded. FR-040's "only those" is the card's migrated decisions section, and FR-064 governs the rest. FR-061's "MAY" is a MUST, and the freeze applies the draft approval's confirmations before it checks what remains | Plan D7, FR-040, FR-061 and FR-064. Checklist approvals CHK015 and CHK016. One combined test in `bhn-gtik9` |
+| P1, the selector's state and evaluation rules conflict (SEC-002) | The selector runs once per approval and once per view, over every item in scope, also when `change.items` is empty. The fingerprint-only and exactly-one guarantees hold only when the selector added nothing | FR-067; FR-028, FR-029 and SC-005 superseded; research R6 superseded; data-model selector. Restore and evaluation-error tests in `bhn-cy7` |
+| P1, no outcome when the assessment gives no digest | No current digest is the refusal `approval.evidence_unavailable`, with no write. A legacy decision with no stored digest is accepted with FR-063's warning, apart from a digest that was checked and matched | FR-068; FR-072; data-model `GateView`. Tests in `bhn-s500q` |
+| P1, a never-approved unreadable item needs a made-up baseline | It goes in the view's separate `incomplete_scope` list, never in `ApprovedItemState`, and the approval is refused while that list isn't empty | FR-069 and FR-064. Plan contract deltas: `GateView.incomplete_scope`, and `ApprovedItemState.decision` stays required. Plan B6 row and Key Entities. Tests in `bhn-0mn` |
+| P1, retitle recovery omits the conflict outcome (SEC-006) | A third outcome: a linked document edited after a partial publish leaves the journal and every file untouched, refused with `record.recovery_conflict` (005 `spec.md:813-818`). `flow.write.conflict` stays for an edit caught before publication | FR-071; FR-072. Test in `bhn-pl62` |
+| P1, FR-072's request codes can't be delivered | Spec 011's validation catches the shape errors with `chain.validation.argument_invalid` and the argument's pointer. FR-072 lists only the writer's, validate's and the engine steps' codes | FR-072 (`decision.request_channel` and `decision.request_blank` dropped); plan B1 row; quickstart section 1. Tool-boundary test in `bhn-e8i`; `bhn-pah5n` superseded |
+| P2, obsolete sequencing reads as current | Moved under History, and the one-bump rule kept | plan "Sequencing `record/decision`"; research R8 |
+| P2, the legacy read still reads as release-only | FR-054 and CHK010 state FR-063's split: a new write is refused, and a legacy decision loads with a warning and authorises no edge | FR-054; checklist API CHK010; checklists approvals CHK015, CHK016 |
+| P2, the supersession markers omit the bead | Every analyze marker names bead `bhn-px53.speckit.analyze`, and the r1 markers take the form `Superseded by FR-0xx (bead …)` | every marker in `spec.md`, `plan.md`, `research.md`, `data-model.md` and the checklists |
+
+New FR: FR-073 (the gate view's contract surfaces and the caller). Changed in place: FR-062, FR-064, FR-065, FR-067,
+FR-068, FR-069, FR-071 and FR-072, all new in this PR. Superseded, with the old text under History: FR-028, FR-029,
+FR-040, FR-054, SC-005, plan D7, research R6, research R8, the plan's sequencing rules, checklist API CHK010 and
+checklist approvals CHK015 and CHK016. FR-061's live text took "MUST" in place of "MAY".
+
+Task beads changed, each with an "Analyze r1 2026-12-10" paragraph after the old text: `bhn-e8i`, `bhn-pah5n`,
+`bhn-xuc`, `bhn-3jc`, `bhn-gtik9`, `bhn-cy7`, `bhn-s500q`, `bhn-0mn` and `bhn-pl62`. No task or edge was added.
+
 ## Checklists
 
 | | Before | After |
@@ -115,8 +145,16 @@ The analyze bead's note records each one.
 - **Spec 001, `bhn-bdbzh`** (fills `UnconfirmedDecisions` from `bhn-570ki`): the service now also lists evidence
   blockers and `unreadable` items (FR-068, FR-069). Whether the activation's `unconfirmed_decisions` carries an
   evidence blocker's decision id is spec 001's call. The freeze check of FR-036 refuses on it either way.
-- **Spec 001, FE-4 (`bhn-fcc`)**: `flow.transition` resolves its target by FR-062. On an approving request, the
-  interpreter's write boundary calls this spec's listing rebuild inside its lock span (FR-065).
+- **Spec 001, FE-4 (`bhn-fcc`)**: `flow.transition` resolves its target by FR-062: `to: release` first, then a
+  staged gate's recorded step, then the edges that leave the current stage. On an approving request, the
+  interpreter's write boundary calls this spec's view rebuild inside its lock span (FR-065). Callers change: an
+  approval that omits `listing_sha256` is refused with `approval.view_stale`, and the refusal gives the digest. So
+  the existing approval-only caller, the release next action of the stage check included, needs one replay. This is
+  a 0.x break of the provisional request (FR-073).
+- **Spec 001 follow-up, for the lead to file (review r1)**: spec 001's `flow/transition` `TransitionPayload` gains
+  an optional `gate_view`, a `GateView` from `flow/flow`, and its human-gate next action carries `listing_sha256`
+  in `arguments`. The `approval.view_stale` refusal carries the fresh view in `gate_view` and a replay next action
+  with the fresh digest (FR-073). The plan's contract deltas list the field with owner B1.
 - **Spec 007**: until it files the concept, envelope and joint subjects task that `bhn-og48l` waits on, records
   holding those kinds can't get a human-gate approval (FR-069). The lead still has to file that task, as the tasks
   step reported.
