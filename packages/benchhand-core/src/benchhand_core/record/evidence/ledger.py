@@ -23,7 +23,7 @@ from benchhand_contracts.models.record.common_schema import Obligation
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.built import BuiltVersion
-from benchhand_core.record.evidence.digest import MANIFEST
+from benchhand_core.record.evidence.digest import MANIFEST, citation_mismatch
 from benchhand_core.record.evidence.obligations import (
     location,
     obligation_anchor,
@@ -216,6 +216,18 @@ def _cited(entry: JsonMap) -> dict[str, object]:
     return {str(path): sha for path, sha in claimed.items()}
 
 
+def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """A cited bundle whose manifest reads with another sha256 than the entry cites, or does not read, is not the
+    bundle the entry names: whatever its result, the entry credits nothing (FR-034, FR-039)."""
+    found = citation_mismatch(entry, ctx.built.files)
+    if found is None:
+        return None
+    ident = entry.get("id")
+    finding = entry_finding("evidence.hash_mismatch", index, f"{ident} cites {found.message()}")
+    shown = "does not match" if found.read is not None else "that does not read"
+    return EntryJudgement("unknown", (f"{ident} cites a bundle manifest {shown}",), (finding,))
+
+
 def _bytes(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
     """Cited bytes that changed make the evidence stale; evidence sealed for another version needs an
     approving impact decision (evidence.py:991-1005)."""
@@ -252,6 +264,9 @@ def judge_entry(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement
         about = obligation.id if obligation else None
         found = tuple(entry_finding(p.code, index, f"{ident}: {p.message}", about) for p in refused)
         return EntryJudgement("unknown", (f"{ident} cites files the record cannot hold",), found)
+    cited = _citation(entry, index, ctx)
+    if cited is not None:
+        return cited
     if result in ("planned", "unknown"):
         return EntryJudgement(str(result), (f"{ident} is {result}",))
     if result == "waived":
