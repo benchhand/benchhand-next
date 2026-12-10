@@ -683,7 +683,7 @@ capabilities:
     owner:
       - packages/benchhand-core
     contracts:
-      - flow/flow.schema.json#/$defs/GateDecisionRequest
+      - flow/flow.schema.json#/$defs/TransitionRequest
       - record/decision.schema.json
     prototype:
       - skills/cad-record/scripts/decision_records.py
@@ -695,7 +695,7 @@ capabilities:
       - 18
       - 19
     note: The engine supplies the citation of the interval-acceptance
-      decision from the record, and GateDecisionRequest has no field
+      decision from the record, and TransitionRequest has no field
       for it; the owner decided this on 2026-11-27
       (docs/phases/phase-0-1.md:132, docs/contract/flow.md:60).
   - id: scoped-reapproval
@@ -3319,7 +3319,7 @@ tools:
   - name: flow.record_decision
     capability: decision-records
     access: write
-    input: flow/flow.schema.json#/$defs/GateDecisionRequest
+    input: not yet defined
     output: not yet defined
     envelope: sync
     gate: none
@@ -3342,11 +3342,11 @@ tools:
     status: dropped
     source:
       kind: contract
-      ref: contracts/envelope/envelope.tsp:123
+      ref: docs/contract/flow.md:62
     note: The owner dropped it on 2026-11-27 for flow.transition, whose
       provisional step the engine records itself (docs/contract/flow.md:62).
-      The envelope example still names it until the Phase 2 contract
-      change.
+      The envelope example names flow.transition since envelope/envelope
+      0.4.1 (spec 012, FR-003).
   - name: flow.advance
     capability: flow-engine
     access: write
@@ -3368,7 +3368,7 @@ tools:
   - name: flow.transition
     capability: flow-engine
     access: write
-    input: not yet defined
+    input: flow/flow.schema.json#/$defs/TransitionRequest
     output: not yet defined
     envelope: sync
     gate: none
@@ -3378,8 +3378,8 @@ tools:
       kind: contract
       ref: docs/contract/flow.md:62
     note: The one tool that moves the flow, flow.transition {to?, version?,
-      decision?, approval?}. Its request is GateDecisionRequest, which
-      Phase 2 turns into the transition request.
+      decision?, approval?, listing_sha256?}. Its request is
+      TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and FR-003).
   - name: flow.gate_packet
     capability: gate-packet
     access: read

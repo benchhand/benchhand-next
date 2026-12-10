@@ -51,15 +51,15 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 
 ## Gate decisions
 
-`GateDecisionRequest` is what the flow engine takes to record a human-gate decision. The engine writes the decision record itself, in the [decision](generated/record/decision.md) shape.
+`TransitionRequest`, `{to?, version?, decision?, approval?, listing_sha256?}`, is the request of `flow.transition`, which moves the flow and records a gate decision (spec 012, FR-001). The engine writes the decision record itself, in the [decision](generated/record/decision.md) shape. Superseded by `bhn-e8i` (flow/flow 0.5.0), which removes `GateDecisionRequest`; the old text is under [History](#history-gate-decisions).
 
-- `status` is `approved`, or `void` for a change the user names at the human gate. A `void` needs a human channel, `app` or `chat`, and cites the provisional decision it withdraws. The interpreter records the other VOIDs itself, after a failing full check or a MAJOR light-review finding, without this request.
-- `channel` uses the decision record's channel values. A request refuses `form`, because v1 doesn't use form elicitation (ADR-0018). The record contract still accepts `form`.
-- Every channel except `auto` names who decided (`by`) and quotes their words (`quote`). Both have at least one character that isn't whitespace, `NonblankText`, because an empty answer is no answer (plan section 11) and a blank name is nobody. Whitespace there is every Unicode `White_Space` character, which includes every `Zs` character and U+0085 NEXT LINE. It also covers U+FEFF, from the ECMAScript whitespace class, and U+001C to U+001F, from Python's `str.isspace`. The pattern lists them as code points, because the regex engines read `\s` differently. An `auto` decision quotes nobody.
-- `provisional` cites the provisional decision of a `provisional+full+human` gate.
-- The request has no field for the decision that accepts unproved between-sample intervals that the full sweep left. The engine supplies that citation from the record: the decision on the same version that accepts them. The owner decided this on 2026-11-27, at the Phase 0 and 1 gate.
+- `decision` is `void`, for a change the user names at the human gate, or spec 001's release marker `{gate: release, status: approved}`, which goes with `to: release` (FR-062). A `void` carries the user's approval, and the engine finds the provisional decision it withdraws by gate and version. The interpreter records the other VOIDs itself, after a failing full check or a MAJOR light-review finding, without this request.
+- `approval` is `{channel, by, quote}`, with channel `app` or `chat`. A request refuses `form`, because v1 doesn't use form elicitation (ADR-0018), and `auto`, which only the engine records (FR-002). The record contract still accepts both.
+- `by` and `quote` have at least one character that isn't whitespace, `NonblankText`, because an empty answer is no answer (plan section 11) and a blank name is nobody. Whitespace there is every Unicode `White_Space` character, which includes every `Zs` character and U+0085 NEXT LINE. It also covers U+FEFF, from the ECMAScript whitespace class, and U+001C to U+001F, from Python's `str.isspace`. The pattern lists them as code points, because the regex engines read `\s` differently.
+- `to` is the stage the step moves to, `version` the built version the step decides on, and `listing_sha256` the digest of the `GateView` the user saw, which a request that approves a human gate carries (FR-065).
+- The request names no items, and it has no field for the decision that accepts unproved between-sample intervals that the full sweep left. The engine supplies that citation from the record: the decision on the same version that accepts them. The owner decided this on 2026-11-27, at the Phase 0 and 1 gate.
 
-**Decided 2026-11-27: one transition tool.** The owner decided that one tool, `flow.transition {to?, version?, decision?, approval?}`, moves the flow. It replaces `flow.record_decision`, `flow.record_provisional` and the proposed `flow.advance`, and `GateDecisionRequest` becomes its request. The shape above stays on `main` until the Phase 2 contract change.
+**Decided 2026-11-27: one transition tool.** The owner decided that one tool, `flow.transition {to?, version?, decision?, approval?}`, moves the flow. It replaces `flow.record_decision`, `flow.record_provisional` and the proposed `flow.advance`, and `TransitionRequest` is its request. Superseded by `bhn-e8i` (flow/flow 0.5.0). History: "and `GateDecisionRequest` becomes its request. The shape above stays on `main` until the Phase 2 contract change."
 
 - Which steps need an approval comes from the gate's `kind` in `flow.yaml` and its mode in `design/policy.yaml`. A plain edge needs no approval.
 - The provisional step of a staged gate needs `version`. It is refused unless every fast check for that version passed and is current: their fingerprints match. Each fast check the step requires, `version.provisional_checks`, must be among them. The engine writes the provisional decision itself, with `channel: auto`, and cites the evidence. The step is idempotent per gate and version, and never takes an `approval`.
@@ -167,3 +167,17 @@ The approval-scope selector and the design parameters have no scope yet. The sel
   - The list is wrapped in a message, so `has(version.findings)` tells findings not yet built from a version with none, as with `light_review.findings`. A finding is a fact of the version and never a commitment's basis item (FR-068, FR-069).
 
 `tests/test_flow_activation_contract.py` types each model with the generator's structural walk. It then resolves every member read of the prototype fixture's expressions and rule lists against those types, so the contract and the fixture can't drift.
+
+<a id="history-gate-decisions"></a>
+
+## History: gate decisions
+
+Before flow/flow 0.5.0 (bead `bhn-e8i`), the "Gate decisions" section read:
+
+> `GateDecisionRequest` is what the flow engine takes to record a human-gate decision. The engine writes the decision record itself, in the [decision](generated/record/decision.md) shape.
+>
+> - `status` is `approved`, or `void` for a change the user names at the human gate. A `void` needs a human channel, `app` or `chat`, and cites the provisional decision it withdraws. The interpreter records the other VOIDs itself, after a failing full check or a MAJOR light-review finding, without this request.
+> - `channel` uses the decision record's channel values. A request refuses `form`, because v1 doesn't use form elicitation (ADR-0018). The record contract still accepts `form`.
+> - Every channel except `auto` names who decided (`by`) and quotes their words (`quote`). Both have at least one character that isn't whitespace, `NonblankText`, because an empty answer is no answer (plan section 11) and a blank name is nobody. Whitespace there is every Unicode `White_Space` character, which includes every `Zs` character and U+0085 NEXT LINE. It also covers U+FEFF, from the ECMAScript whitespace class, and U+001C to U+001F, from Python's `str.isspace`. The pattern lists them as code points, because the regex engines read `\s` differently. An `auto` decision quotes nobody.
+> - `provisional` cites the provisional decision of a `provisional+full+human` gate.
+> - The request has no field for the decision that accepts unproved between-sample intervals that the full sweep left. The engine supplies that citation from the record: the decision on the same version that accepts them. The owner decided this on 2026-11-27, at the Phase 0 and 1 gate.
