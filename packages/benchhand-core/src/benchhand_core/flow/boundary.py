@@ -34,11 +34,11 @@ import dataclasses
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.record.decision_schema import DesignDecision
 
-from benchhand_core.flow.decisions import DecisionWriter
 from benchhand_core.flow.files import (
     FlowFileError,
     ProjectAnchor,
@@ -62,6 +62,9 @@ from benchhand_core.record.store import (
     settle_journal,
 )
 from benchhand_core.storage.lock import BUSY, ProjectLock
+
+if TYPE_CHECKING:  # flow.decisions imports this module for its update operation
+    from benchhand_core.flow.decisions import DecisionWriter
 
 _CHANGED = "this file changed after the call read it"
 _TAKEN = "a file appeared at the decision's new name while the call wrote it"
@@ -195,8 +198,27 @@ class WriteSession:
         _check_effects(self.state, effects)
         if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
             return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
+        return self._guarded(lambda: self._write(decision, effects))
+
+    def commit_update(self, old_path: str, decision: Decision, rewrites: Mapping[str, str]) -> WriteOutcome:
+        """Replace the decision file the call read at `old_path` with `decision` under its own id, and write
+        each text of `rewrites`, by project path, in one record transaction. `decision` renders at its own
+        name: a new slug creates that file and removes the old one, in the same transaction, and never
+        replaces a file at the new name. Every path of `rewrites` is another file the call read. A file the
+        call read that changed by the time the decision is rendered gives `flow.write.conflict`, as `commit`
+        does; then nothing is written."""
+        if not self._open:
+            raise RuntimeError("a write session commits once, while its lock is held")
+        self._open = False
+        if self.state.files.get(old_path) is None or old_path in rewrites:
+            raise ValueError("an update replaces a decision file the call read, and rewrites other files")
+        if any(self.state.files.get(path) is None for path in rewrites):
+            raise ValueError("every rewrite target is a file the call read")
+        return self._guarded(lambda: self._write_update(old_path, decision, rewrites))
+
+    def _guarded(self, write: Callable[[], str]) -> WriteOutcome:
         try:
-            return WriteOutcome(self._write(decision, effects))
+            return WriteOutcome(write())
         except _ConflictError as conflict:  # raised in the transaction's body: nothing is written
             return WriteOutcome(
                 None, tuple(error(CONFLICT, safe_path(path), _CHANGED) for path in conflict.paths)
@@ -214,6 +236,27 @@ class WriteSession:
             if _digests({path: read_confined(root, path)})[path] != digest
         ]
 
+    def _refuse_changed(self) -> None:
+        changed = self._changed()
+        if changed:
+            raise _ConflictError(changed)
+
+    def _write_update(self, old_path: str, decision: Decision, rewrites: Mapping[str, str]) -> str:
+        root = self._boundary.root
+        at = root.path if isinstance(root, ProjectAnchor) else root
+        with RecordTransaction(at, lock=self.lock) as transaction:
+            path, text = self._boundary.writer.render(decision)
+            _check_decision_path(path, decision.id)
+            if path == old_path:
+                transaction.write(path, text)
+            else:
+                transaction.create(path, text)
+                transaction.remove(old_path)
+            for target, new_text in rewrites.items():
+                transaction.write(target, new_text)
+            self._refuse_changed()  # last, as `_write` does, for the same reason
+        return decision.id
+
     def _write(self, decision: Decision, effects: Mapping[str, str]) -> str:
         root = self._boundary.root
         at = root.path if isinstance(root, ProjectAnchor) else root
@@ -228,9 +271,7 @@ class WriteSession:
             # takes its snapshot of each target's bytes into the journal: a save before this read is refused, and
             # one after it is in that snapshot. The short window between the two is an accepted gap (security
             # cut S11: order over more re-checks).
-            changed = self._changed()
-            if changed:
-                raise _ConflictError(changed)
+            self._refuse_changed()
         return key
 
     def close(self) -> None:
