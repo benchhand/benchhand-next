@@ -25,6 +25,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     CritiqueFacts,
     DecisionFacts,
     DecisionRecords,
+    DrawingFacts,
     EdgeActivation,
     FastCheckFacts,
     FullCheckFacts,
@@ -35,6 +36,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     ManufacturingOutputsFacts,
     Presence,
     ProfileFacts,
+    ProfileFinding,
     ProvisionalFacts,
     RecordFacts,
     RecordFlowFacts,
@@ -52,6 +54,7 @@ from pydantic import ValidationError
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
+from benchhand_core.flow.findings import PROFILE_CHECK_UNAVAILABLE
 from benchhand_core.flow.gates import (
     DerivedGate,
     decided_gates,
@@ -82,6 +85,19 @@ __all__ = [
 
 # The bundle folder whose packet is the version's full check (lead ruling, bhn-bmzl Q1).
 FULL_CHECK_BUNDLE = "full"
+
+# STUB(bhn-bdbzh): spec 005's profile check has no producer yet, so one blocking finding stands in for its
+# unknown findings, and `record.profile.findings.size() == 0` fails.
+_PROFILE_UNAVAILABLE = ProfileFinding(code=PROFILE_CHECK_UNAVAILABLE)
+# STUB(bhn-2pbd): no sweep or drawing is assessed yet. One unproved interval makes
+# `full_check.sweep.unproved_intervals.size() == 0` fail, and one unpublished drawing makes
+# `version.drawings.all(d, d.published)` fail: not assessed never reads as assessed with none.
+_SWEEP_NOT_ASSESSED = "sweep.not_assessed"
+_DRAWING_NOT_ASSESSED = DrawingFacts(id="drawings.not_assessed", published=False)
+# STUB(bhn-2pbd): a sealed bundle whose name is no check id leaves the fast checks incomplete, so this one failing,
+# stale check replaces them all: `all(c, c.status == "pass" && c.current)` fails, and so does an `exists` on any
+# check id.
+_FAST_CHECKS_INCOMPLETE = FastCheckFacts(id="fast_checks.incomplete", status=Outcome.fail, current=False)
 
 
 def bindings(activation: ContractModel) -> dict[str, object]:
@@ -129,9 +145,9 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
             for pn in made
         ],
         frozen=Presence(present=record.product.flow.frozen is not None),
-        # STUB(bhn-bdbzh): the approved profile's settings and spec 005's profile-check findings.
+        # STUB(bhn-bdbzh): the approved profile's settings.
         flow=RecordFlowFacts(profile=[]),
-        profile=ProfileFacts(findings=[]),
+        profile=ProfileFacts(findings=[_PROFILE_UNAVAILABLE]),
     )
 
 
@@ -161,9 +177,22 @@ def _full_check(label: str, packets: Sequence[Packet]) -> FullCheckFacts | None:
                 status=status,
                 version=label,
                 cases=[],
-                sweep=SweepFacts(unproved_intervals=[]),
+                sweep=SweepFacts(unproved_intervals=[_SWEEP_NOT_ASSESSED]),
             )
     return None
+
+
+def _fast_checks(packets: Sequence[Packet]) -> list[FastCheckFacts]:
+    """Each bundle but `full` as a fast check named by its folder; only `_FAST_CHECKS_INCOMPLETE` when a bundle's
+    name is no check id, such as LMP-0001, so no check is judged on a partial set."""
+    fast = []
+    for packet in packets:
+        check = _check_id(packet.bundle)
+        if check is None:
+            return [_FAST_CHECKS_INCOMPLETE]
+        if check.root != FULL_CHECK_BUNDLE:
+            fast.append(FastCheckFacts(id=check.root, status=Outcome(packet.data["result"]), current=True))
+    return fast
 
 
 def sealed_version(label: str, manifest_sha256: str, packets: Sequence[Packet]) -> SealedVersion:
@@ -171,17 +200,13 @@ def sealed_version(label: str, manifest_sha256: str, packets: Sequence[Packet]) 
 
     STUB(bhn-2pbd): until the sealed-version reader and the profile's check_evidence mapping (FR-072) land, each
     bundle but `full` is a fast check named by its folder, with the packet's result as its status and current
-    true; `full` is the full check, with no cases and no unproved interval; and the version has no drawing."""
-    fast = [
-        FastCheckFacts(id=check.root, status=Outcome(packet.data["result"]), current=True)
-        for packet in packets
-        if (check := _check_id(packet.bundle)) is not None and check.root != FULL_CHECK_BUNDLE
-    ]
+    true, and a bundle whose name is no check id makes the fast checks incomplete; `full` is the full check, with
+    no cases and a sweep not assessed; and the version has a drawing not assessed."""
     facts = VersionFacts(
         label=label,
         manifest_sha256=manifest_sha256,
-        fast_checks=fast,
-        drawings=[],
+        fast_checks=_fast_checks(packets),
+        drawings=[_DRAWING_NOT_ASSESSED],
         # STUB(bhn-bdbzh): expected.match_expected fills failed, expected_checks and results, and the
         # provisional step's prerequisites fill provisional_checks; an absent provisional_checks fails closed.
         failed=[],

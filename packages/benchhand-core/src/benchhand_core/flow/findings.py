@@ -106,6 +106,9 @@ CHECK_INCOMPLETE = "flow.invariant.check_incomplete"
 RESULT_NOT_PASSED = "flow.invariant.result_not_passed"
 OUTPUT_UNSEALED = "flow.invariant.output_unsealed"
 
+# flow/activation.py
+PROFILE_CHECK_UNAVAILABLE = "flow.profile.unavailable"
+
 # Every value is a plain string literal, never an f-string, a concatenation or a call.
 SUMMARIES: Mapping[str, str] = {
     NOT_YAML: "the file can't be read as YAML",
@@ -176,6 +179,7 @@ SUMMARIES: Mapping[str, str] = {
     CHECK_INCOMPLETE: "a bundle of an expected check lacks an outcome for an expected obligation",
     RESULT_NOT_PASSED: "an applicable result of an expected check isn't a pass or an accepted unknown",
     OUTPUT_UNSEALED: "an applicable output isn't sealed in the version",
+    PROFILE_CHECK_UNAVAILABLE: "the profile check isn't available yet, so its findings are unknown",
 }
 
 

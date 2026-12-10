@@ -369,7 +369,7 @@ def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path,
         "label": "v1",
         "manifest_sha256": sha,
         "fast_checks": [{"id": "cad", "status": "pass", "current": True}],
-        "drawings": [],
+        "drawings": [{"id": "drawings.not_assessed", "published": False}],
         "failed": [],
         "outputs": [],
         "expected_checks": [],
@@ -379,7 +379,7 @@ def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path,
         "status": "pass",
         "version": "v1",
         "cases": [],
-        "sweep": {"unproved_intervals": []},
+        "sweep": {"unproved_intervals": ["sweep.not_assessed"]},
     }
     assert gate["provisional"] == {"id": "DR-011"}
     assert gate["prev_human_gate"] == {"id": "variant", "kind": "single-human", "approved": False}
@@ -457,6 +457,62 @@ def test_a_passing_full_packet_is_not_full_passed_while_the_full_step_fails(
     # The default reader gives neither light review, so parts' full step doesn't hold.
     assert _gates(lamp_arm, shipped_flow, None, "v1")["parts"].state == "provisional"
     assert _gates(lamp_arm, shipped_flow, _Synthetic(), "v1")["parts"].state == "full_passed"
+
+
+def test_the_specify_to_concept_edge_is_refused_while_the_profile_check_is_unavailable(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    data = _valid("EdgeActivation", edge_activation(_record(lamp_arm), NoLateFacts()))
+    (index,) = [i for i, e in enumerate(shipped_flow.flow.edges) if (e.from_, e.to) == ("specify", "concept")]
+
+    record = data["record"]
+    assert isinstance(record, dict)
+    assert (len(record["requirements"]) > 0, record["interfaces"]) == (True, {"present": True})
+    assert record["profile"] == {"findings": [{"code": "flow.profile.unavailable"}]}
+    assert "STUB(bhn-bdbzh)" in inspect.getsource(activation)
+    assert SyntaxOnlyCel().eval(shipped_flow.program(f"/edges/{index}/guard"), data) is False
+
+
+def test_a_sweep_not_assessed_refuses_the_human_step(lamp_arm: Path, shipped_flow: LoadedFlow) -> None:
+    sealed = _passing_full_check(lamp_arm, "layout_freeze")
+    data = _valid(
+        "GateActivation",
+        gate_activation(_context(lamp_arm, shipped_flow, NoLateFacts()), "layout_freeze", sealed),
+    )
+
+    assert _holds(shipped_flow, "layout_freeze", "human", data, "full_check.status")
+    assert not _holds(shipped_flow, "layout_freeze", "human", data, "unproved_intervals")
+
+
+def test_drawings_not_assessed_refuse_the_detail_full_step(lamp_arm: Path, shipped_flow: LoadedFlow) -> None:
+    sealed = _passing_full_check(lamp_arm, "detail")
+    data = _valid(
+        "GateActivation", gate_activation(_context(lamp_arm, shipped_flow, NoLateFacts()), "detail", sealed)
+    )
+
+    assert _holds(shipped_flow, "detail", "full", data, "full_check.status")
+    assert not _holds(shipped_flow, "detail", "full", data, "version.drawings")
+    assert _gates(lamp_arm, shipped_flow, None, "v1")["detail"].state == "provisional"
+
+
+def test_a_sealed_bundle_whose_name_is_no_check_id_leaves_the_fast_checks_incomplete(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    sha = build(lamp_arm)
+    record = _record(lamp_arm)
+    _bundle(lamp_arm, "v1", "cad", _packet(record, "pass"), sha)
+    _bundle(lamp_arm, "v1", "LMP-0001", _packet(record, "fail"), sha)
+    sealed = read_sealed_version(lamp_arm, record, "v1")
+    assert sealed is not None
+    data = _valid(
+        "GateActivation",
+        gate_activation(_context(lamp_arm, shipped_flow, NoLateFacts()), "layout_freeze", sealed),
+    )
+
+    assert data["version"]["fast_checks"] == [  # type: ignore[index]
+        {"id": "fast_checks.incomplete", "status": "fail", "current": False}
+    ]
+    assert not _holds(shipped_flow, "layout_freeze", "provisional", data, "version.fast_checks.size()")
 
 
 class _Synthetic(NoLateFacts):
