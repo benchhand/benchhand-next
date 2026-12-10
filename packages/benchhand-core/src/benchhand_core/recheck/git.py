@@ -12,16 +12,18 @@ captures one snapshot, and then reads its files:
 - *Staged*: HEAD, then the index as a tree (``git write-tree``, which adds tree objects and changes nothing
   else), then HEAD again. A second HEAD that differs from the first, as after a branch switch, is
   ``recheck.snapshot_moved``. The untracked files Git doesn't ignore under the record folder are listed too.
-- *Committed*: HEAD's tree and HEAD's first parent. An unborn HEAD has no tree, and the caller refuses it.
+- *Committed*: HEAD's tree and HEAD's first parent. An unborn HEAD has no tree, and the caller refuses it. A
+  HEAD that is a shallow boundary has a parent Git hides, so its baseline is unknown and the call is refused.
 
 The record files are the files tracked under the record folder in that tree. A file is read as a blob by its
 object id, so a later ``git add`` or a branch switch never changes it, and the working tree is never read. The
 blob id is the one Git reports, in the repository's own hash algorithm (FR-079).
 
-Bounds (``recheck.limits``) hold before any read: the listing and the stray-file scan are cut after
-``RECHECK_MAX_MANIFEST_ENTRIES + 1`` entries by an output cap, the listed sizes are checked against
+Bounds (``recheck.limits``) hold before any read: the listing and the stray-file scan end their Git child at
+entry ``RECHECK_MAX_MANIFEST_ENTRIES + 1``, and by an output cap of bytes, the listed sizes are checked against
 ``RECHECK_MAX_FILE_BYTES`` and ``RECHECK_MAX_READ_BYTES``, and a blob is read with its output capped at its
-listed size. A blob of size 0 is empty with no Git call. Past a bound or the deadline the probe runner ends the
+listed size. A blob of size 0 is empty with no Git call, once Git is known to be there and the deadline hasn't
+passed. Past a bound or the deadline the probe runner ends the
 Git child and the call gives ``recheck.read_limit``.
 
 Git that can't be run gives ``recheck.git_unavailable``. Git that runs and can't give the snapshot, as for an
@@ -71,6 +73,8 @@ _SHORT_OUTPUT_BYTES = 4096
 """A commit id, a tree id or a ref name: one line of at most a path's length."""
 _MAX_ENTRY_BYTES = 4096 + 128
 """A listing entry: a path of at most 4096 bytes (PATH_MAX) and Git's mode, type, id and size fields."""
+_SHALLOW_FILE_BYTES = 1024 * 1024
+"""The most of Git's ``shallow`` file that is read: one object id per line."""
 _NO_REF = 1
 """``git rev-parse --verify -q`` ends with 1, and no output, for a name that isn't there."""
 
@@ -156,16 +160,24 @@ class RecheckGit:
             tree = self._line(["rev-parse", "--verify", f"{head}^{{tree}}"], "HEAD has no tree")
             parents = self._line(["rev-list", "--parents", "-n", "1", head], "HEAD has no history").split()
             baseline = parents[1] if len(parents) > 1 else None
+            if baseline is None and self._is_shallow_boundary(head):
+                raise _Refused(
+                    GitRefusal(
+                        SNAPSHOT_UNAVAILABLE,
+                        "HEAD is the oldest commit of a shallow clone, so its baseline is unknown.",
+                    )
+                )
             return Snapshot(head, baseline, tree, self._tracked_files(tree, record_folder), ())
         except _Refused as refused:
             return refused.refusal
 
     def read(self, file: TrackedFile) -> bytes | GitRefusal:
         """The bytes of ``file``'s blob. Its output is capped at the listed size; a blob of size 0 is empty with
-        no Git call."""
-        if file.size == 0:
-            return b""
+        no Git call, but still needs Git to be there and the deadline to hold."""
         try:
+            self._time_left()
+            if file.size == 0:
+                return b""
             result = self._run(["cat-file", "blob", file.blob], file.size, "RECHECK_MAX_FILE_BYTES")
         except _Refused as refused:
             return refused.refusal
@@ -187,10 +199,27 @@ class RecheckGit:
             return None
         raise _unresolved()
 
+    def _is_shallow_boundary(self, commit: str) -> bool:
+        """Whether ``commit`` is listed in Git's ``shallow`` file: Git hides the parents of such a commit."""
+        path = self._line(["rev-parse", "--git-path", "shallow"], "the git directory is unknown")
+        try:
+            with (self._root / path).open("rb") as handle:
+                content = handle.read(_SHALLOW_FILE_BYTES + 1)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            raise _unresolved() from None
+        if len(content) > _SHALLOW_FILE_BYTES:
+            raise _unresolved()
+        return commit.encode("ascii") in content.split()
+
     def _tracked_files(self, tree: str, record_folder: str) -> tuple[TrackedFile, ...]:
         cap = (limits.RECHECK_MAX_MANIFEST_ENTRIES + 1) * _MAX_ENTRY_BYTES
         result = self._run(
-            ["ls-tree", "-r", "-l", "-z", tree, "--", record_folder], cap, "RECHECK_MAX_MANIFEST_ENTRIES"
+            ["ls-tree", "-r", "-l", "-z", tree, "--", record_folder],
+            cap,
+            "RECHECK_MAX_MANIFEST_ENTRIES",
+            limits.RECHECK_MAX_MANIFEST_ENTRIES + 1,
         )
         if result.returncode != 0:
             raise _unresolved()
@@ -205,6 +234,7 @@ class RecheckGit:
             ["ls-files", "-o", "--exclude-standard", "-z", "--", record_folder],
             cap,
             "RECHECK_MAX_MANIFEST_ENTRIES",
+            limits.RECHECK_MAX_MANIFEST_ENTRIES + 1,
         )
         if result.returncode != 0:
             raise _unresolved()
@@ -229,19 +259,30 @@ class RecheckGit:
     def _text(result: ProbeResult) -> str:
         return result.output.decode("utf-8", "replace").strip()
 
-    def _run(self, args: Sequence[str], max_output_bytes: int, bound: str) -> ProbeResult:
-        """One Git call within the deadline's time left. ``bound`` names what an output past the cap broke;
-        no name means the answer is one short line, and more than that is no answer."""
-        remaining = self._deadline - time.monotonic()
+    def _time_left(self) -> float:
+        """The seconds left of the deadline. Git must be installed and the deadline must not have passed."""
         if self._git is None:
             raise _Refused(
                 GitRefusal(GIT_UNAVAILABLE, "Git is not installed, so no record file can be read.")
             )
+        remaining = self._deadline - time.monotonic()
         if remaining <= 0:
             raise _read_limit("RECHECK_DEADLINE_S")
-        command = [self._git, "--literal-pathspecs", "-C", str(self._root), *args]
+        return remaining
+
+    def _run(
+        self, args: Sequence[str], max_output_bytes: int, bound: str, max_entries: int | None = None
+    ) -> ProbeResult:
+        """One Git call within the deadline's time left. ``bound`` names what an output past the cap, or past
+        ``max_entries`` NUL-terminated entries, broke; no name means the answer is one short line, and more
+        than that is no answer."""
+        remaining = self._time_left()
+        # --no-replace-objects: a replacement ref added after the capture must not change the bytes behind a
+        # captured object id.
+        command = [self._git, "--no-replace-objects", "--literal-pathspecs", "-C", str(self._root), *args]
         try:
-            result = run_probe(command, ProbeLimits(remaining, max_output_bytes), self._environment)
+            limit = ProbeLimits(remaining, max_output_bytes, max_entries)
+            result = run_probe(command, limit, self._environment)
         except (OSError, RuntimeError):  # RuntimeError: the output reader thread could not start
             raise _Refused(
                 GitRefusal(GIT_UNAVAILABLE, "Git could not be run, so no record file can be read.")

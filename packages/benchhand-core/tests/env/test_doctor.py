@@ -478,6 +478,25 @@ def test_output_at_the_cap_is_read_and_one_byte_past_it_is_refused(size: int, ou
 
 
 @pytest.mark.parametrize(
+    ("script", "outcome"),
+    [
+        ("printf 'a\\0b\\0c\\0d\\0'", ProbeOutcome.done),
+        ("printf 'a\\0b\\0c\\0d\\0e\\0'; sleep 30", ProbeOutcome.output),
+        ("yes '' | tr '\\n' '\\0'", ProbeOutcome.output),
+    ],
+    ids=["below", "at-the-limit", "endless"],
+)
+def test_stdout_ends_the_probe_at_its_entry_limit_however_short_the_entries_are(
+    script: str, outcome: ProbeOutcome
+) -> None:
+    limits = ProbeLimits(20, 10**9, max_stdout_entries=5)
+
+    result = run_probe(["/bin/sh", "-c", script], limits, {"PATH": "/usr/bin:/bin"})
+
+    assert result.outcome is outcome
+
+
+@pytest.mark.parametrize(
     ("script", "outcome", "stdout"),
     [
         ("head -c 101 /dev/zero >&2", ProbeOutcome.output, None),

@@ -600,3 +600,107 @@ def test_a_refusal_is_a_finding_with_a_fixed_message(tmp_path: Path) -> None:
         "recheck",
     )
     assert str(tmp_path) not in finding.message
+
+
+def _ends_at_the_entry_cap(calls: Calls, subcommand: str) -> None:
+    index = calls.subcommands().index(subcommand)
+    assert calls.limits[index].max_stdout_entries == 3 + 1
+    assert calls.results[index].outcome is ProbeOutcome.output
+
+
+def test_a_listing_of_short_names_ends_its_git_child_at_the_entry_past_the_bound(
+    tmp_path: Path, calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    for name in "abcdefghij":
+        _write(root, f"design/{name}", "x")
+    _commit(root)
+    monkeypatch.setattr(limits, "RECHECK_MAX_MANIFEST_ENTRIES", 3)
+
+    refusal = _refusal(RecheckGit(root).capture_committed("design"))
+
+    assert refusal.code == READ_LIMIT
+    assert "RECHECK_MAX_MANIFEST_ENTRIES" in refusal.message
+    _ends_at_the_entry_cap(calls, "ls-tree")
+
+
+def test_the_stray_scan_of_short_names_ends_its_git_child_at_the_entry_past_the_bound(
+    tmp_path: Path, calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    for name in "abcdefghij":
+        _write(root, f"design/{name}", "x")
+    monkeypatch.setattr(limits, "RECHECK_MAX_MANIFEST_ENTRIES", 3)
+
+    refusal = _refusal(RecheckGit(root).capture_staged("design"))
+
+    assert refusal.code == READ_LIMIT
+    assert "RECHECK_MAX_MANIFEST_ENTRIES" in refusal.message
+    _ends_at_the_entry_cap(calls, "ls-files")
+
+
+def test_a_depth_one_clone_has_an_unknown_baseline_not_none(tmp_path: Path) -> None:
+    origin = _project(tmp_path)
+    _write(origin, "design/notes.md", "second\n")
+    _commit(origin, "second")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", "--depth", "1", f"file://{origin}", str(clone))
+
+    refusal = _refusal(RecheckGit(clone).capture_committed("design"))
+
+    assert refusal.code == SNAPSHOT_UNAVAILABLE
+    assert "shallow" in refusal.message
+    staged = _snapshot(RecheckGit(clone).capture_staged("design"))
+    assert staged.baseline_commit == staged.commit
+
+
+def test_a_full_clone_of_a_one_commit_repository_still_has_no_baseline(tmp_path: Path) -> None:
+    origin = _project(tmp_path)
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", f"file://{origin}", str(clone))
+
+    snapshot = _snapshot(RecheckGit(clone).capture_committed("design"))
+
+    assert snapshot.baseline_commit is None
+
+
+def test_an_empty_blob_read_without_git_gives_git_unavailable(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    reader = RecheckGit(root, environ={"PATH": str(tmp_path / "no-git-here")})
+
+    refusal = _refusal(reader.read(TrackedFile("design/empty.md", "0" * 40, 0)))
+
+    assert refusal.code == GIT_UNAVAILABLE
+
+
+def test_an_empty_blob_read_past_the_deadline_gives_read_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    monkeypatch.setattr(limits, "RECHECK_DEADLINE_S", 1e-9)
+    reader = RecheckGit(root)
+
+    refusal = _refusal(reader.read(TrackedFile("design/empty.md", "0" * 40, 0)))
+
+    assert refusal.code == READ_LIMIT
+
+
+def test_a_replacement_ref_cannot_change_the_bytes_behind_a_captured_blob(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    reader = RecheckGit(root)
+    snapshot = _snapshot(reader.capture_committed("design"))
+    notes = next(file for file in snapshot.files if file.path == "design/notes.md")
+    swapped = (
+        subprocess.run(
+            ["git", "-C", str(root), "hash-object", "-w", "--stdin"],
+            input=b"other\n",
+            capture_output=True,
+            check=True,
+            timeout=_GIT_SECONDS,
+        )
+        .stdout.decode()
+        .strip()
+    )
+    _git(root, "replace", notes.blob, swapped)
+
+    assert reader.read(notes) == b"notes\n"
