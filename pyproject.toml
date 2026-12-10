@@ -161,6 +161,15 @@ ignore_names = [
   "DOWNLOAD_MAX_BYTES",
   "EXTRACT_MAX_BYTES",
   "EXTRACT_MAX_ENTRIES",
+  # Spec 013's impact and recheck bounds (benchhand_core/record/impact/limits.py and benchhand_core/recheck/limits.py,
+  # FR-061); the impact payload and the recheck stamp and verify read them once they are built (B4, B6), and ADR-0024
+  # records their fixed values.
+  "IMPACT_MAX_ENTRIES",
+  "RECHECK_MAX_CHANGED_INPUTS",
+  "RECHECK_MAX_MANIFEST_ENTRIES",
+  "RECHECK_MAX_FILE_BYTES",
+  "RECHECK_MAX_READ_BYTES",
+  "RECHECK_DEADLINE_S",
 ]
 
 [tool.coverage.run]
