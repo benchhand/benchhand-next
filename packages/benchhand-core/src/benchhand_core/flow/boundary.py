@@ -99,12 +99,18 @@ class _ConflictError(Exception):
 
 
 class _LinkedError(Exception):
-    """A link stands at `path`, a decision file the call read or the decision index: the write stops."""
+    """A link stands where the call read the decision file `path`: the transaction's body stops."""
 
-    def __init__(self, path: str, message: str) -> None:
-        super().__init__("a file the flow write writes or removes is a link")
+    def __init__(self, path: str) -> None:
+        super().__init__("a decision file the flow write read is a link")
         self.path = path
-        self.message = message
+
+
+class _IndexLinkedError(Exception):
+    """A link stands at the decision index: the write stops before it stages anything."""
+
+    def __init__(self) -> None:
+        super().__init__("the decision index is a link")
 
 
 @dataclass(frozen=True)
@@ -254,7 +260,9 @@ class WriteSession:
                 None, tuple(error(CONFLICT, safe_path(path), _CHANGED) for path in conflict.paths)
             )
         except _LinkedError as linked:  # raised before the transaction's writes: nothing is written
-            return WriteOutcome(None, (error(CONFLICT, safe_path(linked.path), linked.message),))
+            return WriteOutcome(None, (error(CONFLICT, safe_path(linked.path), _LINKED),))
+        except _IndexLinkedError:  # likewise
+            return WriteOutcome(None, (error(CONFLICT, INDEX_PATH, _INDEX_LINKED),))
         except RecordTargetExistsError as taken:  # the decision's name was taken: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(taken.path), _TAKEN),))
         except _REFUSED as failure:  # before the transaction's writes: nothing is written
@@ -284,19 +292,20 @@ class WriteSession:
         if changed:
             raise _ConflictError(changed)
 
-    def _refuse_link(self, path: str, message: str = _LINKED) -> None:
+    def _refuse_link(self, path: str) -> None:
         """A link at the decision file `path`: a removal or a write there would reach the file it points to."""
         if (root_path(self._boundary.root) / path).is_symlink():
-            raise _LinkedError(path, message)
+            raise _LinkedError(path)
 
     def _refuse_unplain_index(self) -> None:
         """A link or anything but a regular file at the decision index: the write of the index would reach what
         the link points to, or fail half way."""
-        self._refuse_link(INDEX_PATH, _INDEX_LINKED)
         try:
             mode = (root_path(self._boundary.root) / INDEX_PATH).lstat().st_mode
         except (FileNotFoundError, NotADirectoryError):
             return
+        if stat.S_ISLNK(mode):
+            raise _IndexLinkedError
         if not stat.S_ISREG(mode):
             raise FlowFileError(NOT_REGULAR, INDEX_PATH)
 
