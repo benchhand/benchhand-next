@@ -933,6 +933,10 @@ seal the same label, merge them, and validate.
   makes every seal refuse until setup records a branch again.
 - **The state folder of a moved project.** With `BENCHHAND_STATE_DIR` set, a project that moves gets a new
   subfolder, because its path hash changes. The old subfolder is orphaned, which costs time only.
+- **The open gate's reach.** The shared open gate (`flock` with `LOCK_SH` on the state folder) covers an
+  open and its confirmation, not the connection's lifetime. A reset by another opener can move the file
+  aside under a connection that is already open, and FR-041 says what is lost then: nothing. This is a known
+  limit. Holding `LOCK_SH` for the connection's life isn't needed for this spec's resilience goals.
 - **The storage choice.** Changing the setting changes the managed files at the next seal. It doesn't rewrite
   git history.
 - **STEP headers.** Until Phase 4 fixes the STEP `FILE_NAME` timestamp in kernel export, a rebuilt STEP is a

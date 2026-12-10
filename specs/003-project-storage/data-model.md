@@ -283,6 +283,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `jobs.journal_reset` | info | jobs held only in the moved-aside file, reported once with the kept copy's name; or, when an error or corruption stopped the probe of its `jobs` table or its schema, that its jobs couldn't be checked | FR-041 |
 | `state.kept_table_changed` | warning | a kept table, such as `jobs`, whose statements in the file differ from its owner's; never dropped, the file stays in place and the work runs without it | FR-041 |
 | `state.unavailable` | info | a busy, locked or read-only database, an open failure or a `quick_check` timeout; the file stays in place and the work runs without it | FR-041 |
+| `state.check_skipped` | info | a database past `quick_check_max_pages` (65,536 pages, 256 MiB at SQLite's 4 KiB default page), whose `quick_check` is skipped; the file opens without the check and names the skipped check | FR-041 |
 | `storage.state_unsafe` | superseded | not raised: storage makes no link, owner, mode or identity check on the database or its sidecars (FR-063, ADR-0026) | FR-063 |
 | `state.foreign_project` | info | a state subfolder that records another path, left unread | FR-042 |
 | `lease.held`, `lease.taken_over`, `lease.lost`, `lease.unavailable` | superseded | not raised: the run leases are removed and the project lock replaces them (FR-046 to FR-048, ADR-0026) | FR-069 |
