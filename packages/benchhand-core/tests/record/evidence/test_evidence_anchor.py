@@ -22,9 +22,11 @@ import pytest
 import yaml
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import NotComputed
+from benchhand_core.record.evidence.digest import acceptance_digest, inventory_paths
 from benchhand_core.record.evidence.path_judge import GitView, PathJudge
 from benchhand_core.record.evidence.paths import PathQuery, Verdict
 from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED
@@ -209,6 +211,33 @@ def test_a_check_bundle_that_collection_refuses_is_an_anchor_finding(
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
     assert shown in finding.message and "late" not in finding.message
+
+
+def _inventory_digest(root: Path) -> str:
+    """The digest over the files of v1's acceptance inventory as read, with no citation compared: the anchor a
+    frozen-anchor check that skipped the citation rule would accept."""
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    paths = inventory_paths(view(record), built.bound_bundles, built.files)
+    return acceptance_digest({path: str(built.files[path].sha256) for path in paths})
+
+
+def test_a_bundle_citation_that_does_not_match_is_refused_by_assess_and_the_anchor(lamp_arm: Path) -> None:
+    """FR-039, FR-046: assess and the frozen-anchor check apply one citation rule. A ledger entry citing its
+    bundle manifest by another sha256 is a hash mismatch to assess, and the anchor refuses a freeze anchored on
+    the digest of that inventory rather than accepting it as unchanged."""
+    write_case(lamp_arm, built_as=3)
+    ledger = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
+    _edit_yaml(ledger, lambda data: data["entries"][0]["bundle"].update(manifest_sha256="0" * 64))
+    _freeze(lamp_arm, _inventory_digest(lamp_arm))
+    record = load_record(lamp_arm)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
+    assessed = assess(record, built, date(2026, 6, 1))
+    assert "evidence.hash_mismatch" in {finding.code for finding in assessed.findings}
+    assert _acceptance(lamp_arm)["status"] == "refused"
+    [finding] = _anchor_findings(lamp_arm)
+    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
+    assert "does not read as" in finding.message and "bench" not in finding.message
 
 
 def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Path) -> None:

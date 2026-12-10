@@ -27,7 +27,6 @@ import hashlib
 import json
 import os
 import posixpath
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -61,6 +60,7 @@ from benchhand_core.record.evidence.digest import (
     acceptance_digest,
     acceptance_inventory,
     cited_paths,
+    mismatched_citations,
 )
 from benchhand_core.record.evidence.guideline_files import Layer, holds_shipped_copies
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
@@ -126,6 +126,10 @@ class _Manifest:
     sha256: str
 
 
+# The state of a bundle manifest that packet collection read but could not parse or check against its contract.
+UNREAD_MANIFEST = "does not read as a bundle manifest"
+
+
 def _manifest(tree: LegacyTree, directory: str) -> tuple[_Manifest | None, str | None]:
     """The manifest.json of the sealed project directory `directory`, checked against record/bundle-manifest, or
     why it is none. It is read once, and its files are not re-hashed (a changed seal is `version.verify`'s). A
@@ -144,15 +148,19 @@ def _manifest(tree: LegacyTree, directory: str) -> tuple[_Manifest | None, str |
 
 
 def _bound(
-    tree: LegacyTree, bundle: str, version: str, version_sha: str
+    tree: LegacyTree, bundle: str, version: str, version_sha: str, read: dict[str, FileState]
 ) -> tuple[_Manifest | None, str | None]:
     """A check bundle's manifest, and why the bundle is not bound to this build: no result.json or manifest, a
-    manifest that does not read, or another build (evidence.py:1185-1204)."""
+    manifest that does not read, or another build (evidence.py:1185-1204). The manifest read is recorded in `read`,
+    its sha256 or that it does not read, for the inventory and the ledger citations to use (FR-039)."""
     if tree.kind(bundle) != "folder" or tree.kind(f"{bundle}/result.json") != "file":
         return None, "it has no result.json"
     if tree.kind(f"{bundle}/{MANIFEST}") != "file":
         return None, f"it has no {MANIFEST}"
     manifest, problem = _manifest(tree, bundle)
+    read[f"{bundle}/{MANIFEST}"] = (
+        FileState(problem=UNREAD_MANIFEST) if manifest is None else FileState(sha256=manifest.sha256)
+    )
     if manifest is not None and manifest.data.get("version_manifest_sha256") != version_sha:
         return None, f"stale: it is bound to another build of {version}"
     return manifest, problem
@@ -227,6 +235,7 @@ class _Collection:
     bound: list[str] = field(default_factory=list)
     refusals: list[DigestRefusal] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)
+    manifests: dict[str, FileState] = field(default_factory=dict)  # each bundle manifest collection read
 
     def refuse(self, finding: Finding, kind: DigestRefusal, unread: str | None = None) -> None:
         self.findings.append(finding)
@@ -237,7 +246,7 @@ class _Collection:
 def _collect_bundle(
     tree: LegacyTree, bundle: str, version: str, version_sha: str, found: _Collection
 ) -> None:
-    manifest, problem = _bound(tree, bundle, version, version_sha)
+    manifest, problem = _bound(tree, bundle, version, version_sha, found.manifests)
     data: Any = None
     kind, not_read = DigestRefusal.UNSEALED, manifest is None
     if manifest is not None:
@@ -256,11 +265,7 @@ def _collect_bundle(
     found.packets.append(Packet(bundle, manifest.sha256, data))
 
 
-def _collect(
-    tree: LegacyTree, version: str, version_sha: str
-) -> tuple[
-    tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[DigestRefusal, ...], tuple[str, ...]
-]:
+def _collect(tree: LegacyTree, version: str, version_sha: str) -> _Collection:
     """collect_packets, with one typed refusal per packet finding: UNSEALED for a checks folder that is refused,
     a bundle with no result.json or manifest, a manifest that does not read, a bundle bound to another build or a
     path the walk refuses (storage.path_refused); MALFORMED for a result.json that does not read or parse, is no
@@ -287,13 +292,7 @@ def _collect(
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
         except OSError as error:
             found.refuse(_packet_invalid(bundle, f"cannot be read: {error}"), DigestRefusal.UNSEALED, bundle)
-    return (
-        tuple(found.packets),
-        tuple(found.findings),
-        tuple(found.bound),
-        tuple(found.refusals),
-        tuple(found.unread),
-    )
+    return found
 
 
 def collect_packets(
@@ -305,8 +304,8 @@ def collect_packets(
     bundle without result.json; here a damaged packet cannot disappear that way. Also returns every sealed, bound
     bundle holding a collected packet, which the inventory holds whether or not the packet meets its contract, and
     the paths of the findings for the bundles it did not bind or whose result.json does not read."""
-    packets, findings, bound, _, unread = _collect(tree, version, version_sha)
-    return packets, findings, bound, unread
+    found = _collect(tree, version, version_sha)
+    return tuple(found.packets), tuple(found.findings), tuple(found.bound), tuple(found.unread)
 
 
 @dataclass(frozen=True)
@@ -603,13 +602,20 @@ def _sealed_manifest(tree: LegacyTree, version: str) -> _Manifest:
 
 
 def _acceptance_files(
-    root: Path, tree: LegacyTree, record: RecordView, bound: Sequence[str], *, strict: bool = False
+    root: Path,
+    tree: LegacyTree,
+    record: RecordView,
+    collected: _Collection,
+    *,
+    strict: bool = False,
 ) -> dict[str, FileState]:
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
-    that exist and every file below the sources directory (`strict` as _sources)."""
+    that exist and every file below the sources directory (`strict` as _sources). A bundle manifest packet
+    collection read is taken from that read, not opened again (FR-039)."""
     sources, unsafe = _sources(root, strict=strict)
-    wanted = cited_paths(record, bound) | set(LEDGER_FILES) | set(sources)
-    files = {path: file_state(root, path, tree) for path in sorted(wanted)}
+    wanted = cited_paths(record, collected.bound) | set(LEDGER_FILES) | set(sources)
+    read = collected.manifests
+    files = {path: read[path] if path in read else file_state(root, path, tree) for path in sorted(wanted)}
     if unsafe:
         files[UNSAFE_SOURCE] = FileState(problem=UNSAFE_PROBLEM)
     return {
@@ -641,15 +647,17 @@ def _version_digest(root: Path, tree: LegacyTree | None, record: RecordView, ver
     manifest = _sealed_manifest(tree, version)
     if _checks_refused(tree, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    _, _, bound, refusals, _ = _collect(tree, version, manifest.sha256)
-    files = _acceptance_files(root, tree, record, bound, strict=True)
-    found, _ = acceptance_inventory(record, bound, files)
+    collected = _collect(tree, version, manifest.sha256)
+    files = _acceptance_files(root, tree, record, collected, strict=True)
+    found, _ = acceptance_inventory(record, collected.bound, files)
     missing = tuple(sorted(path for path, state in files.items() if state.problem == MISSING))
-    if refusals:
+    if collected.refusals:
+        refusals = collected.refusals
         refused = DigestRefusal.MALFORMED if DigestRefusal.MALFORMED in refusals else DigestRefusal.UNSEALED
         return VersionDigest(refusal=refused, missing=missing)
     if found is None:
-        return VersionDigest(refusal=DigestRefusal.UNFORMED, missing=missing)
+        refused = DigestRefusal.MISMATCHED if mismatched_citations(record, files) else DigestRefusal.UNFORMED
+        return VersionDigest(refusal=refused, missing=missing)
     return VersionDigest(digest=acceptance_digest(found))
 
 
@@ -677,8 +685,8 @@ def _built_version(
     tree = _legacy(tree, version)
     manifest = _sealed_manifest(tree, version)
     geometry = current_geometry(root)
-    packets, packet_findings, bound, unread = collect_packets(tree, version, manifest.sha256)
-    files = _acceptance_files(root, tree, view(record), bound)
+    collected = _collect(tree, version, manifest.sha256)
+    files = _acceptance_files(root, tree, view(record), collected)
     verdicts = judge_all(root, ledger_queries(view(record)))
     layers = [Layer(root / documents.GUIDELINES_DIR, documents.GUIDELINES_DIR)]
     shipped = [Layer(shipped_guidelines, "shipped", shipped=True)] if shipped_guidelines is not None else []
@@ -698,10 +706,10 @@ def _built_version(
         label=version,
         manifest_sha256=manifest.sha256,
         staleness=staleness,
-        packets=packets,
-        packet_findings=packet_findings,
-        unread_packets=unread,
-        bound_bundles=bound,
+        packets=tuple(collected.packets),
+        packet_findings=tuple(collected.findings),
+        unread_packets=tuple(collected.unread),
+        bound_bundles=tuple(collected.bound),
         current_geometry=geometry,
         files=files,
         path_verdicts=verdicts,

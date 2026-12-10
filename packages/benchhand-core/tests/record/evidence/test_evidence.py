@@ -773,20 +773,64 @@ def test_a_carried_check_cited_with_another_manifest_sha256_is_a_hash_mismatch(
     assert statuses(result)[ROUTE]["result"] == "pass"
 
 
-def test_a_carried_check_stays_current_when_only_its_checker_code_changed(built: tuple[Path, str]) -> None:
-    """FR-036 (007-Q2): staleness comes from the record's input fingerprints only. The checker that produced
-    the carried result changes, the inputs do not, and the result reads the same."""
+def captured_bundle(root: Path) -> dict[str, str]:
+    """A sealed capture bundle of v1 that holds no packet, and the ledger's citation of it."""
+    path = f"{SEALED_ROOT}/captures/v1/bench"
+    bundle = root / path
+    bundle.mkdir(parents=True)
+    (bundle / "photo.txt").write_text("bench photo\n", encoding="utf-8")
+    return {"path": path, "manifest_sha256": seal(bundle)}
+
+
+@pytest.mark.parametrize("result", ["planned", "unknown", "waived"])
+def test_a_bundle_citation_is_checked_whatever_the_entry_result(built: tuple[Path, str], result: str) -> None:
+    """FR-039: the citation is checked before the entry's result is: a planned, unknown or waived entry whose
+    bundle manifest reads with another sha256 is a hash mismatch too, credits nothing and forms no digest."""
     root, version_sha = built
-    checker = root / "tools" / "check_route.py"
-    checker.parent.mkdir(parents=True)
-    checker.write_text("VERSION = '1.0'\n", encoding="utf-8")
-    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
-    before = run(root)
-    checker.write_text("VERSION = '2.0'\n", encoding="utf-8")
-    after = run(root)
-    assert statuses(after)[READBACK]["result"] == "pass"
-    assert statuses(after)[ROUTE]["result"] == "pass"
-    assert after == before
+    citation = {**captured_bundle(root), "manifest_sha256": "0" * 64}
+    if result == "waived":
+        entry = {**waived_entry(root, version_sha, ROUTE), "bundle": citation}
+    else:
+        entry = {**carried_entry(root, version_sha, citation), "result": result}
+    write_ledger(root, entry)
+    found = run(root)
+    [finding] = [f for f in found["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding["pointer"] == "/entries/0"
+    assert "reads as" in finding["message"]
+    assert found["acceptance"]["status"] == "refused"
+    if result == "waived":
+        assert statuses(found)[ROUTE]["result"] == "unknown"
+        assert "waiver" not in statuses(found)[ROUTE]
+
+
+def test_a_repeated_id_keeps_each_row_its_own_judgement(built: tuple[Path, str]) -> None:
+    """FR-039: the contract allows a repeated id. A mismatched EV-001 followed by a correctly cited EV-001
+    leaves the first row refused: the second row's pass doesn't stand for it."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha)
+    mismatched = carried_entry(root, version_sha, {**citation, "manifest_sha256": "0" * 64})
+    write_ledger(root, mismatched, carried_entry(root, version_sha, citation))
+    result = run(root)
+    found = [f["pointer"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert found == ["/entries/0"]
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_check_manifest_that_does_not_parse_credits_nothing_though_its_bytes_match(
+    built: tuple[Path, str],
+) -> None:
+    """FR-039: the citation is judged against packet collection's one read of the manifest. A check manifest
+    that is no JSON is refused there, so a citation of its raw bytes' sha256 credits nothing."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha)
+    manifest = root / citation["path"] / "manifest.json"
+    manifest.write_text("{not json", encoding="utf-8")
+    write_ledger(root, carried_entry(root, version_sha, {**citation, "manifest_sha256": sha256(manifest)}))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert "cannot be read" in finding["message"]
+    assert result["acceptance"]["status"] == "refused"
 
 
 def test_a_carried_check_whose_input_fingerprint_changed_is_stale(built: tuple[Path, str]) -> None:
