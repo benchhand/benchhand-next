@@ -857,14 +857,15 @@ equal, and run the migrate reference test.
   `TransitionPayload.gate_view`, is bead `bhn-mol-g7o.16`'s test.
 
   A `GateView` can outgrow the chat surface even with each `diff` capped. Under spec 008's ordinary cut, next
-  actions stay whole, only lists that a contract marks for slicing are cut, and an unmarked payload field that is
-  too large is replaced with
-  `envelope.part_unshowable` (spec 008 FR-037, FR-039, FR-049). So `items`, `migrated_decisions`, `evidence_blockers` and
+  actions stay whole and only lists that a contract marks for slicing are cut (spec 008 FR-037, FR-039). On
+  retrieval, an item or unmarked field that can't fit even in an empty part is replaced in that retrieved part with
+  `envelope.part_unshowable`, and the part is lossy (spec 008 FR-049). So `items`, `migrated_decisions`, `evidence_blockers` and
   `incomplete_scope` MUST be marked for bounded retrieval under spec 008. Each item keeps its inline `diff`. A caller
   MUST assemble the whole view before it asks the user to approve, and MUST NOT offer the approval replay from a
   partial view. When a section can't be retrieved whole, the caller shows what it has and offers no approval. The
-  engine can't see what the caller displayed. It refuses only an approval whose digest is missing or doesn't match
-  the view it rebuilds (FR-065), so the no-replay rule binds the caller. The chain case of
+  engine can't see what the caller displayed. It returns `approval.view_stale` when the digest is missing or doesn't
+  match the view it rebuilds (FR-065), and its other refusals, such as FR-069's, still apply, so the no-replay rule
+  binds the caller. The chain case of
   a view that is too large, cut on the first call and then fetched whole before the approval, is bead
   `bhn-mol-g7o.16`'s test. Source: reviews r1, r2 and r3 of PR #330.
 
