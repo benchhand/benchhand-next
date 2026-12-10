@@ -128,7 +128,8 @@ class _Manifest:
 
 def _manifest(tree: LegacyTree, directory: str) -> tuple[_Manifest | None, str | None]:
     """The manifest.json of the sealed project directory `directory`, checked against record/bundle-manifest, or
-    why it is none. It is read once, and its files are not re-hashed (a changed seal is `version.verify`'s). A
+    why it is none. Only a prototype manifest, one without `kind`, may bind no version (null): the schema accepts
+    null, so this refuses it on a manifest that names its kind (bhn-ypzt). It is read once, and its files are not re-hashed (a changed seal is `version.verify`'s). A
     refused path raises its LegacyPathRefusedError."""
     try:
         raw = tree.read(f"{directory}/{MANIFEST}", MAX_TEXT_BYTES)
@@ -140,6 +141,8 @@ def _manifest(tree: LegacyTree, directory: str) -> tuple[_Manifest | None, str |
     found = contracts.violations("bundle-manifest", data)
     if found:
         return None, f"{MANIFEST} breaks its contract at {found[0].pointer or '/'}: {described(found[0])}"
+    if "kind" in data and "version_manifest_sha256" in data and data["version_manifest_sha256"] is None:
+        return None, f"{MANIFEST} names its kind but binds no version: version_manifest_sha256 is null"
     return _Manifest(data, hashlib.sha256(raw).hexdigest()), None
 
 

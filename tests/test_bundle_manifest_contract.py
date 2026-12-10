@@ -146,8 +146,10 @@ def test_an_unbound_bundle_the_prototype_published_validates_with_a_null_version
     assert model.version_manifest_sha256 is None
 
 
-def test_a_manifest_that_names_its_kind_is_refused_a_null_version_binding() -> None:
-    assert _pointers(_kinded_unbound_bundle()) == {"/version_manifest_sha256"}
+def test_the_schema_leaves_a_null_version_binding_on_a_manifest_with_kind_to_the_reader() -> None:
+    """Required-whenever-kind is a reader rule (reader.py _manifest), not a schema rule: a conditional on kind
+    would count as a breaking change to record/bundle-manifest."""
+    assert violations(BUNDLE_MANIFEST_ID, _kinded_unbound_bundle()) == []
 
 
 @pytest.mark.parametrize("value", ["not-a-digest", 7, False])
@@ -278,7 +280,7 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
         {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "check": "fea.stale_cases"},
         {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "check": "fea stale"},
         _prototype_concept_screenshot_bundle(),
-        _kinded_unbound_bundle(),
+        {**_prototype_concept_screenshot_bundle(), "version_manifest_sha256": "not-a-digest"},
     ]
     script = (
         f"const {{ validate }} = await import({json.dumps(BUNDLE_MANIFEST_VALIDATOR.as_uri())});\n"
