@@ -79,7 +79,13 @@
           ],
           "staging_retained_bytes": 1048576,
           "recovered": {
-            "version": "v3"
+            "version": "v3",
+            "completed": [
+              "claim",
+              "carried_checks",
+              "managed_files",
+              "staging_cleanup"
+            ]
           }
         },
         {
@@ -151,7 +157,13 @@
             ],
             "staging_retained_bytes": 1048576,
             "recovered": {
-              "version": "v3"
+              "version": "v3",
+              "completed": [
+                "claim",
+                "carried_checks",
+                "managed_files",
+                "staging_cleanup"
+              ]
             }
           }
         },
@@ -210,7 +222,13 @@
             ],
             "staging_retained_bytes": 1048576,
             "recovered": {
-              "version": "v3"
+              "version": "v3",
+              "completed": [
+                "claim",
+                "carried_checks",
+                "managed_files",
+                "staging_cleanup"
+              ]
             },
             "x-conformance-unknown": true
           }
@@ -270,7 +288,13 @@
             ],
             "staging_retained_bytes": 1048576,
             "recovered": {
-              "version": "v3"
+              "version": "v3",
+              "completed": [
+                "claim",
+                "carried_checks",
+                "managed_files",
+                "staging_cleanup"
+              ]
             }
           }
         },
