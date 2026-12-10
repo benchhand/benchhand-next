@@ -415,7 +415,7 @@ def _fixed_findings(findings: Iterable[Finding], path: str, kept: Iterable[str] 
     links the update rewrites, or on a decision file of another id, stays on that file, since the project made its
     name, not the update: a `decision.duplicate` finding keeps its message too, which names the two files that
     carry one id."""
-    kept = frozenset(kept)
+    kept = frozenset(kept) | {documents.decision_path("index.md"), documents.DECISIONS_DIR}
 
     def located(found: Finding) -> str | None:
         if found.path is not None and (found.path in kept or _is_other_decision(found.path, path)):

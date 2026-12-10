@@ -488,6 +488,32 @@ def test_a_decisions_folder_that_cannot_be_searched_refuses_an_update_instead_of
     assert all((finding.path or "").startswith(DECISIONS) for finding in outcome.findings)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_an_update_keeps_an_index_refusal_on_the_decisions_folder(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = lamp_arm / DECISIONS
+    before = tree(lamp_arm)
+    real = store.RecordTransaction.write
+
+    def writing(self: store.RecordTransaction, path: str, text: str, *rest: Any) -> Any:
+        if path == INDEX_PATH:  # the index is staged: the folder stays searchable but stops being listable
+            folder.chmod(0o311)
+        return real(self, path, text, *rest)
+
+    monkeypatch.setattr(store.RecordTransaction, "write", writing)
+    try:
+        outcome = update_decision(boundary(lamp_arm), DecisionUpdate("DR-003", status="accepted"))
+    finally:
+        folder.chmod(0o755)
+
+    assert outcome.decision is None
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("record.unreadable", DECISIONS)
+    ]
+    assert tree(lamp_arm) == before
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
 def test_a_decision_that_becomes_unreadable_after_the_index_read_refuses_the_write_instead_of_raising(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
