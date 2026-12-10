@@ -4,8 +4,9 @@
 
 """Spec 002's fixed bounds (002 FR-048, FR-049 and FR-052; research R20; ADR-0024, ADR-0026): the limits the CEL
 pipeline reads and runs within. Each was a ``cel.*`` setting once; each is now a constant, and ``benchhand.toml`` holds no ``cel`` table.
-Each constant keeps its old default, except the rule-list source cap, which moves from 256 KiB to the shared 4 MiB
-text-read cap, ``record.formats.MAX_TEXT_BYTES`` (ADR-0024; ADR-0026, line 63). Past a compile's time the host
+Each constant keeps its old default, except two. The rule-list source cap moves from 256 KiB to the shared 4 MiB
+text-read cap, ``record.formats.MAX_TEXT_BYTES`` (ADR-0024; ADR-0026, line 63). The expression depth moves from 64
+to the CEL parser's own 32 (bhn-ronp). Past a compile's time the host
 refuses with ``cel.compile.timeout``. A tool's error stream is cut at its bound and the compile goes on. Past any
 other bound the pipeline refuses with ``cel.limit.exceeded``.
 The evaluation cost stays deferred under ``cel-evaluation-cost``, so it has no bound here."""

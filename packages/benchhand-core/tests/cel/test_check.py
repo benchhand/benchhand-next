@@ -8,6 +8,7 @@ rule-list output."""
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -249,16 +250,29 @@ def _nested(depth: int) -> str:
     return "(" * depth + "1" + ")" * depth + " == 1"
 
 
+def _chained(terms: int) -> str:
+    return " + ".join(["1"] * terms) + f" == {terms}"
+
+
+# Two shapes the parser counts the same way: a parenthesis nesting, and a left-leaning chain of additions.
+AT_AND_PAST_THE_BOUND = {"parentheses": _nested, "an-addition-chain": _chained}
+
+
 def test_the_expression_depth_bound_is_the_parsers_own_limit(host: CelHost) -> None:
     """bhn-ronp: FR-048's bound and cel-expr-python's parser limit agree. A library whose parser counts another
     limit fails here, before the bound and the parser can disagree."""
-    with pytest.raises(RuntimeError, match=rf"limit: {MAX_EXPRESSION_DEPTH}\b"):
+    with pytest.raises(
+        RuntimeError, match=rf"Expression recursion limit exceeded\. limit: {MAX_EXPRESSION_DEPTH}\b"
+    ):
         host.load(GATE).env.compile(_nested(MAX_EXPRESSION_DEPTH + 1))
 
 
-def test_nesting_at_the_bound_checks_and_one_level_past_it_gets_the_bounds_code(host: CelHost) -> None:
-    assert host.check(ScopeSlot.gate_requirement, _nested(MAX_EXPRESSION_DEPTH)).issues == ()
-    assert _issue(host, ScopeSlot.gate_requirement, _nested(MAX_EXPRESSION_DEPTH + 1)) == CheckIssue(
+@pytest.mark.parametrize("shape", AT_AND_PAST_THE_BOUND.values(), ids=AT_AND_PAST_THE_BOUND.keys())
+def test_nesting_at_the_bound_checks_and_one_level_past_it_gets_the_bounds_code(
+    host: CelHost, shape: Callable[[int], str]
+) -> None:
+    assert host.check(ScopeSlot.gate_requirement, shape(MAX_EXPRESSION_DEPTH)).issues == ()
+    assert _issue(host, ScopeSlot.gate_requirement, shape(MAX_EXPRESSION_DEPTH + 1)) == CheckIssue(
         LIMIT_EXCEEDED, 1, 1, NESTING_MESSAGE
     )
 
