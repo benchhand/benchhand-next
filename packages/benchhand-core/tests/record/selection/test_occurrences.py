@@ -122,6 +122,20 @@ def test_a_refused_inventory_maps_no_occurrence_and_returns_its_findings(lamp_ar
     assert finding.path == ASSEMBLY
 
 
+def test_a_requirement_id_held_by_two_rows_maps_no_part_and_gives_one_finding(lamp_arm: Path) -> None:
+    """The later row does not overwrite the earlier one, and the earlier one does not stand for both."""
+    requirement(lamp_arm, 0, lambda item: item.update(subjects=[{"PN": RING}]))
+    requirement(lamp_arm, 1, lambda item: item.update(id="REQ-001", subjects=[{"PN": "LMP-0002"}]))
+
+    found = parts_of(lamp_arm)
+
+    [finding] = found.findings
+    assert finding.code == "requirements.duplicate"
+    assert finding.pointer == "/requirements/1/id"
+    assert finding.subject == "REQ-001"
+    assert found.parts["REQ-001"] == ()
+
+
 def test_a_preference_on_an_occurrence_keeps_its_part(lamp_arm: Path) -> None:
     preference = {
         "id": "PRF-001",
@@ -188,13 +202,52 @@ def test_a_bare_part_placed_three_times_names_its_occurrences(lamp_arm: Path) ->
 def test_the_resolver_returns_the_inventory_occurrence(lamp_arm: Path) -> None:
     record = read_typed(lamp_arm).record
     assert record is not None
-    placed = placement(record).inventory
+    placed = placement(record)
 
     found = occurrence_of(placed, "@ring-elbow", "/x")
 
-    assert found == placed.resolve("@ring-elbow")
+    assert found == placed.inventory.resolve("@ring-elbow")
     assert isinstance(found, Occurrence)
     assert found.pn == RING
+
+
+def test_the_resolver_on_a_refused_inventory_gives_its_findings_and_no_part(lamp_arm: Path) -> None:
+    """The duplicate keeps the first `ring-elbow` in the inventory; the public resolver must not hand it out."""
+    edit_yaml(
+        lamp_arm / ASSEMBLY, lambda data: data["occurrences"].append({"id": "ring-elbow", "PN": "LMP-0001"})
+    )
+    record = read_typed(lamp_arm).record
+    assert record is not None
+
+    found = occurrence_of(placement(record), "@ring-elbow", "/x")
+
+    assert not isinstance(found, Occurrence)
+    [finding] = found
+    assert finding.code == "assembly.occurrence"
+    assert finding.message == "occurrence id ring-elbow is used twice"
+
+
+def test_an_interface_id_held_by_two_rows_maps_no_part_and_gives_one_finding(lamp_arm: Path) -> None:
+    """Neither row is chosen by file order: the one with a pair does not stand in for the one without."""
+    first = len(yaml.safe_load((lamp_arm / INTERFACES).read_text(encoding="utf-8"))["interfaces"])
+    paired = clearance(["@ring-elbow", "LMP-0002"])
+    unpaired = {key: value for key, value in paired.items() if key not in ("pair", "min_clearance_mm")}
+
+    def add(data: Any) -> None:
+        data["interfaces"].extend([unpaired, paired])
+
+    edit_yaml(lamp_arm / INTERFACES, add)
+    requirement(lamp_arm, 0, lambda item: item.update(subjects=[{"interface": "IF-090"}]))
+
+    found = parts_of(lamp_arm)
+
+    [finding] = found.findings
+    assert finding.code == "selection.occurrence_unresolved"
+    assert finding.path == INTERFACES
+    assert finding.pointer == f"/interfaces/{first + 1}/id"
+    assert finding.subject == "IF-090"
+    assert finding.message == "interface IF-090 is defined more than once"
+    assert found.parts["REQ-001"] == ()
 
 
 def test_a_list_valued_primary_role_is_a_schema_finding_and_no_crash(lamp_arm: Path) -> None:
