@@ -13,6 +13,9 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.storage import BundleKind, ProjectLayout
+from benchhand_core.storage.inside import FileOverCapError
+from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
+from benchhand_core.storage.paths import PATH_REFUSED
 
 _DIGEST = "0123456789abcdef" * 4
 # A state directory, the edge's BENCHHAND_STATE_DIR: a pure path, as the layout touches nothing on disk.
@@ -325,3 +328,61 @@ def test_a_state_subfolder_needs_an_absolute_project_path() -> None:
     """A relative root would hash to another name from another working directory."""
     with pytest.raises(ValueError, match="absolute"):
         ProjectLayout(Path("project")).state_subfolder(_STATE_DIR)
+
+
+def test_legacy_tree_is_none_without_legacy_record(tmp_path: Path) -> None:
+    """FR-002: with the flag off the legacy tree is never opened, whatever lies under hw/."""
+    (tmp_path / "hw").mkdir()
+    with legacy_tree(ProjectLayout(tmp_path)) as tree:
+        assert tree is None
+
+
+def test_legacy_tree_reads_hw_where_it_lies(tmp_path: Path) -> None:
+    """With legacy_record the tree reads below hw/, capped, and names what it finds; an absent path is none."""
+    sealed = tmp_path / "hw" / "versions" / "v1"
+    sealed.mkdir(parents=True)
+    (sealed / "manifest.json").write_bytes(b"{}\n")
+    with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
+        assert tree is not None
+        assert tree.read("hw/versions/v1/manifest.json", 3) == b"{}\n"
+        with pytest.raises(FileOverCapError):
+            tree.read("hw/versions/v1/manifest.json", 2)
+        assert tree.sha256("hw/versions/v1/manifest.json") == hashlib.sha256(b"{}\n").hexdigest()
+        assert tree.names("hw/versions") == ["v1"]
+        assert (tree.kind("hw/versions/v1"), tree.kind("hw/versions/v1/manifest.json")) == ("folder", "file")
+        assert tree.kind("hw/versions/v2") is None
+        with pytest.raises(FileNotFoundError):
+            tree.read("hw/versions/v2/manifest.json", 10)
+
+
+def test_legacy_tree_with_no_hw_reads_nothing(tmp_path: Path) -> None:
+    with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
+        assert tree is not None
+        assert tree.kind("hw/versions") is None
+        with pytest.raises(FileNotFoundError):
+            tree.names("hw/versions")
+
+
+@pytest.mark.parametrize("linked", ["file", "folder", "root"])
+def test_legacy_tree_refuses_a_link_in_the_prototype_tree(tmp_path: Path, linked: str) -> None:
+    """A link anywhere on the path, even one to a file inside the project, is refused with storage.path_refused
+    before a byte is read (bhn-kumu)."""
+    hw = tmp_path / "hw"
+    (hw / "checks" / "v1").mkdir(parents=True)
+    (hw / "checks" / "v1" / "result.json").write_text("{}\n", encoding="utf-8")
+    if linked == "file":
+        (hw / "checks" / "v1" / "linked.json").symlink_to(hw / "checks" / "v1" / "result.json")
+        target = "hw/checks/v1/linked.json"
+    elif linked == "folder":
+        (hw / "checks" / "v2").symlink_to(hw / "checks" / "v1", target_is_directory=True)
+        target = "hw/checks/v2/result.json"
+    else:
+        hw.rename(tmp_path / "real-hw")
+        hw.symlink_to(tmp_path / "real-hw", target_is_directory=True)
+        target = "hw/checks/v1/result.json"
+    with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
+        assert tree is not None
+        for read in (lambda: tree.read(target, 100), lambda: tree.kind(target), lambda: tree.sha256(target)):
+            with pytest.raises(LegacyPathRefusedError) as refused:
+                read()
+            assert refused.value.refusal.finding.code == PATH_REFUSED

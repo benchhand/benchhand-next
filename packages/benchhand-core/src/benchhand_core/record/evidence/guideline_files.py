@@ -36,6 +36,7 @@ from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree
 
 LINKED = "is a symbolic link"
 NOT_A_FILE = "is not a regular file"
+UNREADABLE = "does not read"
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,8 @@ def _legacy_files(tree: LegacyTree, folder: str) -> list[_File]:
             refused = None if tree.kind(rel) == "file" else NOT_A_FILE
         except LegacyPathRefusedError:
             refused = LINKED
+        except OSError:
+            refused = UNREADABLE
         files.append(_File(name, refused, partial(tree.read, rel, MAX_TEXT_BYTES)))
     return files
 

@@ -271,6 +271,8 @@ def _collect(
     except LegacyPathRefusedError as error:
         names, refused = [], None
         found.refuse(_path_refusal(error, checks), DigestRefusal.UNSEALED, checks)
+    except OSError as error:
+        names, refused = [], f"cannot be listed: {error}"
     if refused is not None:
         message = f"{checks}: {refused}; no packet is read from it"
         packet = {"code": "packet.invalid", "severity": "error", "path": checks, "message": message}
@@ -282,6 +284,8 @@ def _collect(
         except LegacyPathRefusedError as error:
             finding = _path_refusal(error, bundle)
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
+        except OSError as error:
+            found.refuse(_packet_invalid(bundle, f"cannot be read: {error}"), DigestRefusal.UNSEALED, bundle)
     return (
         tuple(found.packets),
         tuple(found.findings),
@@ -331,6 +335,8 @@ class _Snapshot:
             return self.tree.kind(f"{self.path}/{rel}") == "file"
         except LegacyPathRefusedError as error:
             raise RecordReadError(rel, error.refusal.finding.message, code=PATH_REFUSED) from None
+        except OSError:
+            raise RecordReadError(rel, "cannot be read") from None
 
     def parts(self) -> list[str]:
         """The part folders that hold a part.yaml, in name order."""
@@ -436,6 +442,8 @@ def _staleness(
         built = read_snapshot(tree, snapshot, current)
     except LegacyPathRefusedError:
         return NotComputed(f"the record snapshot {snapshot} is refused: {PATH_REFUSED}"), affected
+    except OSError:
+        return NotComputed(f"the record snapshot {snapshot} does not read"), affected
     except RecordError as error:
         return NotComputed(f"the record snapshot does not read: {error.path}: {error.message}"), affected
     refusal = too_large(as_json(built.assembly))
@@ -576,6 +584,10 @@ def _sealed_manifest(tree: LegacyTree, version: str) -> _Manifest:
         manifest, problem = _manifest(tree, rel)
     except LegacyPathRefusedError as refused:
         raise BuiltVersionRefusedError(where, refused) from None
+    except OSError as error:
+        raise BuiltVersionError(
+            where, f"{version}: cannot read {MANIFEST}: {error}; build it again"
+        ) from None
     if manifest is None:
         raise BuiltVersionError(where, f"{version}: {problem}; build a new version")
     return manifest

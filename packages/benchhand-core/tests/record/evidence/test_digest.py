@@ -62,7 +62,7 @@ def test_expected_digest_of_no_obligations_matches_the_prototype() -> None:
     assert expected_digest([]) == "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
 
 
-def test_lamp_arm_acceptance_inventory_matches_the_prototype(tmp_path: Path) -> None:
+def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(tmp_path: Path) -> None:
     """The exact inventory and evidence_sha256 of a real, non-empty case (evidence.py:1283-1323): the
     lamp-arm record with a ledger entry citing an artifact, a sealed bundle, a source and a criterion-source
     artifact; files under manufacturing/sources/; and a sealed check packet the assessment refuses (its
