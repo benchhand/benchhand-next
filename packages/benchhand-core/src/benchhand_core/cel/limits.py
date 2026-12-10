@@ -17,9 +17,10 @@ MAX_ARTIFACT_BYTES = 4_194_304
 MAX_JSON_DEPTH = 64
 """The deepest JSON nesting the pipeline reads. The manifest object is level 1."""
 
-MAX_EXPRESSION_DEPTH = 64
-"""The deepest expression nesting the pipeline checks. Bound for the spec 002 compile pipeline (FR-049), not built
-yet."""
+MAX_EXPRESSION_DEPTH = 32
+"""The deepest expression nesting the pipeline checks: the parser's own limit, as cel-expr-python counts it. Its
+parser refuses deeper nesting ("Expression recursion limit exceeded. limit: 32"), and the host reports that refusal
+as ``cel.limit.exceeded``, so the bound and the parser can't disagree (bhn-ronp; FR-048 had 64)."""
 COMPILE_TIMEOUT_SECONDS = 10
 """The longest one compile may run, in seconds. Bound for the spec 002 compile pipeline (FR-049), not built yet."""
 MAX_OUTPUT_BYTES = 1_048_576
