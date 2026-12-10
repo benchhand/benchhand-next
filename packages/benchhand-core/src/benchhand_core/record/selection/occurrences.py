@@ -9,8 +9,9 @@ walks no inventory of its own. An `@occurrence` reference, or a bare PN, maps to
 part; one that doesn't resolve is one `selection.occurrence_unresolved` finding that names the reference and the
 inventory's reason. Every reader takes the resolved part, so a requirement on an occurrence, or on an interface
 whose pair names occurrences, keeps its requirement. A refused inventory (one that may hold a guess, such as a
-duplicate occurrence id) resolves nothing: its own findings come back and no part is mapped. An interface id
-that two rows hold maps no part and is one finding, whichever row comes first.
+duplicate occurrence id, or a subassembly cycle) resolves nothing: its own findings come back, with the nesting
+check's, and no part is mapped. An interface, requirement or preference id that two rows hold maps no part and
+is one duplicate finding, whichever row comes first; each row's own unresolved occurrences are still reported.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from benchhand_contracts.models.record import common_schema, interfaces_schema, 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import Interfaces, Record, Requirements
+from benchhand_core.record.rules import nesting
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory
 
 OCCURRENCE_UNRESOLVED = "selection.occurrence_unresolved"
@@ -44,16 +46,25 @@ class RequirementParts:
 
 @dataclass(frozen=True)
 class Placement:
-    """The assembly inventory of a record and the findings that built it."""
+    """The assembly inventory of a record and the findings that built it. A refused inventory always has at least
+    one finding, so that a refusal is never silent."""
 
     inventory: Inventory
     findings: tuple[Finding, ...]
 
+    def __post_init__(self) -> None:
+        if self.inventory.refused and not self.findings:
+            raise ValueError("a refused inventory has no finding")
+
 
 def placement(record: Record) -> Placement:
     """The assembly inventory of `record`, with its own findings (a duplicate occurrence id, a part model frame
-    it does not allow). Its `refused` flag says the inventory may hold a guess, so nothing resolves through it."""
+    it does not allow). Its `refused` flag says the inventory may hold a guess, so nothing resolves through it.
+    A refused inventory also carries spec 006's nesting findings: a subassembly cycle is refused by the inventory
+    but reported by the nesting check."""
     placed, findings = inventory(record.assembly, record.parts)
+    if placed.refused:
+        findings = [*findings, *nesting.check(record.assembly, placed)]
     return Placement(placed, tuple(findings))
 
 
@@ -106,26 +117,30 @@ def _pair_parts(
     return parts, findings
 
 
-def _repeated_interface(interface: interfaces_schema.Interface, index: int) -> tuple[set[str], list[Finding]]:
-    """No part and one finding, for an interface id that two rows hold."""
+def _repeated_interface(interface: interfaces_schema.Interface, index: int) -> Finding:
+    """The one finding on the second row of an interface id that two rows hold."""
     message = f"interface {interface.id} is defined more than once"
     at = pointer("interfaces", index, "id")
-    return set(), [error(OCCURRENCE_UNRESOLVED, INTERFACES, message, pointer=at, subject=interface.id)]
+    return error(OCCURRENCE_UNRESOLVED, INTERFACES, message, pointer=at, subject=interface.id)
 
 
 def _interface_parts(placed: Inventory, interfaces: Interfaces) -> dict[str, tuple[set[str], list[Finding]]]:
     """The parts of each interface's `pair`: each endpoint, a PN or an `@occurrence`, resolves to one occurrence.
-    An id two rows hold maps no part and gives one finding: neither row is chosen by file order."""
+    An id two rows hold maps no part and gives one finding, and each row's own unresolved endpoints are still
+    reported: neither row is chosen by file order."""
     found: dict[str, tuple[set[str], list[Finding]]] = {}
     repeated: set[str] = set()
     for index, interface in enumerate(interfaces.interfaces):
-        if interface.id in repeated:
+        parts, problems = _pair_parts(placed, interface, index)
+        if interface.id not in found:
+            found[interface.id] = (parts, problems)
             continue
-        if interface.id in found:
+        findings = found[interface.id][1]
+        if interface.id not in repeated:
             repeated.add(interface.id)
-            found[interface.id] = _repeated_interface(interface, index)
-        else:
-            found[interface.id] = _pair_parts(placed, interface, index)
+            findings.append(_repeated_interface(interface, index))
+        findings.extend(problems)
+        found[interface.id] = (set(), findings)
     return found
 
 
@@ -201,7 +216,8 @@ def requirement_parts(
     """Each requirement's and preference's parts: every PN a subject names, with the occurrence a subject names
     checked to be of that PN, the parts of an interface a subject names, and every part a visibility binding's
     `@occurrence` or PN resolves to. A refused inventory maps no part: its own findings are returned. An id two
-    rows hold maps no part and gives one finding; neither row is chosen by file order."""
+    rows hold maps no part and gives one finding, and each row's own unresolved references are still reported;
+    neither row is chosen by file order."""
     ids = [preference.id for preference in requirements.preferences or []]
     ids += [requirement.id for requirement in requirements.requirements]
     if placed.inventory.refused:
@@ -211,18 +227,16 @@ def requirement_parts(
     parts: dict[str, tuple[str, ...]] = {identifier: () for identifier in repeated}
     findings: list[Finding] = []
     for number, preference in enumerate(requirements.preferences or []):
-        if preference.id in repeated:
-            continue
         on, problems = _subjects_parts(context, preference.subjects, ("preferences", number))
-        parts[preference.id] = tuple(sorted(on))
+        if preference.id not in repeated:
+            parts[preference.id] = tuple(sorted(on))
         findings.extend(problems)
     for number, requirement in enumerate(requirements.requirements):
-        if requirement.id in repeated:
-            continue
         where = ("requirements", number)
         on, problems = _subjects_parts(context, requirement.subjects, where)
         seen, more = _visibility_parts(context.placed, requirement, where)
-        parts[requirement.id] = tuple(sorted(on | seen))
+        if requirement.id not in repeated:
+            parts[requirement.id] = tuple(sorted(on | seen))
         findings.extend(problems + more)
     for named in sorted(context.named):
         findings.extend(context.interfaces[named][1])
