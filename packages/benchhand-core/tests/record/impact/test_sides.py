@@ -181,7 +181,10 @@ def test_a_cycle_of_subassembly_parents_is_named_and_gives_no_side(lamp_arm: Pat
 
 
 def test_an_unknown_subassembly_parent_is_named_and_gives_no_side(lamp_arm: Path) -> None:
-    edit_yaml(lamp_arm / "design/assembly.yaml", lambda data: data["subassemblies"][1].update(parent="mian"))
+    edit_yaml(
+        lamp_arm / "design/assembly.yaml",
+        lambda data: data["subassemblies"][1].update(parent="no-such-subassembly"),
+    )
     found = no_side(current_record(lamp_arm, load_record(lamp_arm)))
     assert not found.refused
     assert codes(found) == [("assembly.subassembly_parent_unknown", "design/assembly.yaml")]
