@@ -718,6 +718,8 @@ def test_the_reapproval_scope_activation_is_one_approved_item_and_the_change(tmp
 def test_the_reapproval_scope_activation_refers_to_the_approved_item() -> None:
     definitions = _schema()["$defs"]
     assert definitions["ReapprovalScopeActivation"]["x-status"] == "provisional"
+    top = definitions["ReapprovalScopeActivation"]
+    assert (set(top["properties"]), set(top["required"])) == ({"item", "change"}, {"item", "change"})
     flow = _published("flow/flow")["$defs"]["ApprovedItem"]["properties"]
     for model in ("ReapprovalItem", "ReapprovalChangedItem"):
         properties = definitions[model]["properties"]
@@ -759,7 +761,7 @@ def test_the_flow_examples_reapproval_scope_reads_only_the_model(scopes: dict[st
     [
         ([{"kind": "interface", "id": "IF-001"}], True),
         ([{"kind": "part", "id": "IF-001"}], False),
-        ([{"kind": "part", "id": "LMP-0003"}], False),
+        ([{"kind": "interface", "id": "IF-002"}], False),
         ([], False),
     ],
     ids=["same-item", "other-kind", "other-item", "empty-change"],
