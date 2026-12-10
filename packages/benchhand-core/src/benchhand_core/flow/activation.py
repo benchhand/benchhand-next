@@ -1,0 +1,259 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The activation of each flow slot, built from the validated record, the gate decisions, the sealed version's
+check results and the effective policy (spec 001, research R2; data-model.md, "Flow activation").
+
+Every instance is a generated `Flow.Activation` model, so it meets the contract by construction, and `bindings`
+gives the variables the CEL program reads. Nothing is cached: each call reads its inputs again (SC-009).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from benchhand_contracts.base import ContractModel
+from benchhand_contracts.models.flow.activation_schema import (
+    AnswerFacts,
+    BomFacts,
+    CheckId,
+    CommitmentStates,
+    ConceptFacts,
+    CritiqueFacts,
+    DecisionFacts,
+    DecisionRecords,
+    EdgeActivation,
+    FastCheckFacts,
+    FullCheckFacts,
+    GateActivation,
+    GateFacts,
+    LightReviewFacts,
+    MadePartFacts,
+    ManufacturingOutputsFacts,
+    Presence,
+    ProfileFacts,
+    ProvisionalFacts,
+    RecordFacts,
+    RecordFlowFacts,
+    RequirementFacts,
+    SelectionFacts,
+    SweepFacts,
+    UnconfirmedDecisions,
+    VersionFacts,
+)
+from benchhand_contracts.models.flow.flow_schema import GateDecisionRequest, GateDecisionStatus
+from benchhand_contracts.models.record.common_schema import Outcome
+from benchhand_contracts.models.record.decision_schema import Status
+from pydantic import ValidationError
+
+from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.flow.facts import FactReader
+from benchhand_core.flow.gates import DerivedGate, effective_gate_decisions, gate_states, previous_human_gate
+from benchhand_core.flow.policy import EffectivePolicy
+from benchhand_core.record.evidence.built import Packet
+from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version
+from benchhand_core.record.model import Record
+
+__all__ = [
+    "FULL_CHECK_BUNDLE",
+    "GateContext",
+    "SealedVersion",
+    "answer_facts",
+    "bindings",
+    "edge_activation",
+    "gate_activation",
+    "read_sealed_version",
+    "record_facts",
+    "sealed_version",
+]
+
+# The bundle folder whose packet is the version's full check (lead ruling, bhn-bmzl Q1).
+FULL_CHECK_BUNDLE = "full"
+
+
+def bindings(activation: ContractModel) -> dict[str, object]:
+    """The CEL variables of `activation`: its JSON form, without the fields it leaves absent."""
+    return activation.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def answer_facts(request: GateDecisionRequest) -> AnswerFacts:
+    """The approval in a human step's request. Only an approval with the user's quoted words approves: an empty
+    answer (no quote), a blank one or a VOID reads `approved: false` (FR-012). The request contract already
+    refuses a blank quote; the strip keeps that true here too."""
+    quote = (request.quote or "").strip()
+    approved = request.status is GateDecisionStatus.approved and quote != ""
+    cites = [request.provisional] if request.provisional is not None else []
+    return AnswerFacts(present=True, approved=approved, cites=cites)
+
+
+def _selection_decided(record: Record) -> bool:
+    selection = record.manufacturing.get("selection")
+    assessment = getattr(selection, "assessment", None)
+    return assessment is not None and assessment.decision is not None
+
+
+def record_facts(record: Record, facts: FactReader) -> RecordFacts:
+    """The record facts the shipped flow reads, derived from the validated `record` (data-model.md,
+    RecordFacts)."""
+    requirements = [
+        RequirementFacts(
+            id=req.id, binds_visibility=getattr(req.verification.step, "value", None) == "visibility"
+        )
+        for req in record.requirements.requirements
+    ]
+    made = sorted(pn for pn, part in record.parts.items() if part.make_buy.value == "make")
+    return RecordFacts(
+        use_case=Presence(present=record.product.use_case.status.value != "unknown"),
+        requirements=requirements,
+        interfaces=Presence(present=True),
+        selection=SelectionFacts(decision=Presence(present=_selection_decided(record))),
+        concept=ConceptFacts(handoff=facts.concept_handoff()),
+        # STUB(bhn-bmzl-retarget): no BOM-to-assembly reconciliation or manufacturing-output completeness on main
+        # yet, so both read false and a requirement on them fails closed.
+        bom=BomFacts(reconciled=False),
+        made_parts=[
+            MadePartFacts(pn=pn, manufacturing_outputs=ManufacturingOutputsFacts(complete=False))
+            for pn in made
+        ],
+        frozen=Presence(present=record.product.flow.frozen is not None),
+        # STUB(bhn-bmzl-retarget): the approved profile's settings and spec 005's profile-check findings.
+        flow=RecordFlowFacts(profile=[]),
+        profile=ProfileFacts(findings=[]),
+    )
+
+
+@dataclass(frozen=True)
+class SealedVersion:
+    """What the gates read of one sealed version: its facts and its full check, when it has one."""
+
+    version: VersionFacts
+    full_check: FullCheckFacts | None
+
+
+def _check_id(bundle: str) -> CheckId | None:
+    try:
+        return CheckId(bundle.rsplit("/", 1)[-1])
+    except ValidationError:
+        return None
+
+
+def _full_check(label: str, packets: Sequence[Packet]) -> FullCheckFacts | None:
+    """The full check of `label`: the packet of its `full` bundle. A packet of another version never counts
+    (FR-015)."""
+    for packet in packets:
+        folder, _, name = packet.bundle.rpartition("/")
+        if name == FULL_CHECK_BUNDLE and folder.rsplit("/", 1)[-1] == label:
+            status = Outcome(packet.data["result"])
+            return FullCheckFacts(
+                status=status, version=label, cases=[], sweep=SweepFacts(unproved_intervals=[])
+            )
+    return None
+
+
+def sealed_version(label: str, manifest_sha256: str, packets: Sequence[Packet]) -> SealedVersion:
+    """The packet-to-facts mapping of one sealed version.
+
+    STUB(bhn-2pbd): until the sealed-version reader and the profile's check_evidence mapping (FR-072) land, each
+    bundle but `full` is a fast check named by its folder, with the packet's result as its status and current
+    true; `full` is the full check, with no cases and no unproved interval; and the version has no drawing."""
+    fast = [
+        FastCheckFacts(id=check.root, status=Outcome(packet.data["result"]), current=True)
+        for packet in packets
+        if (check := _check_id(packet.bundle)) is not None and check.root != FULL_CHECK_BUNDLE
+    ]
+    facts = VersionFacts(
+        label=label,
+        manifest_sha256=manifest_sha256,
+        fast_checks=fast,
+        drawings=[],
+        # STUB(bhn-bmzl-retarget): expected.match_expected fills failed, expected_checks and results, and the
+        # provisional step's prerequisites fill provisional_checks; an absent provisional_checks fails closed.
+        failed=[],
+        outputs=[],
+        expected_checks=[],
+        results=[],
+    )
+    return SealedVersion(facts, _full_check(label, packets))
+
+
+def read_sealed_version(root: Path, record: Record, label: str) -> SealedVersion | None:
+    """Built `label` of the project at `root`, read as the evidence service reads it: only the check bundles
+    bound to its sealed manifest, so staged results that no seal carries never count (lead 007-Q1). None when
+    `label` is not built.
+
+    STUB(bhn-2pbd): spec 003's sealed-version reader replaces this read."""
+    try:
+        built = read_built_version(root, record, label, shipped_guidelines=None)
+    except BuiltVersionError:
+        return None
+    return sealed_version(label, built.manifest_sha256, built.packets)
+
+
+def _decision_facts(record: Record) -> DecisionRecords:
+    # STUB(bhn-bmzl-retarget): no decision field says it accepts a sweep's unproved intervals yet; false fails
+    # closed.
+    items = [
+        DecisionFacts(id=d.id, version=getattr(d.front, "version", None), accepts_unproved_intervals=False)
+        for d in sorted(record.decisions.values(), key=lambda d: d.id)
+    ]
+    return DecisionRecords(items=items)
+
+
+def _provisional(record: Record, gate: str, label: str | None) -> ProvisionalFacts | None:
+    """The gate's latest effective provisional decision on version `label`."""
+    found = [
+        front
+        for front in effective_gate_decisions(record)
+        if front.gate == gate and front.status is Status.provisional and front.version == label
+    ]
+    return ProvisionalFacts(id=found[-1].id) if found and label is not None else None
+
+
+@dataclass(frozen=True)
+class GateContext:
+    """What every gate activation of one call reads: the flow, the record, the effective policy, the derived
+    gate states and the late facts."""
+
+    flow: LoadedFlow
+    record: Record
+    policy: EffectivePolicy
+    gates: tuple[DerivedGate, ...]
+    facts: FactReader
+
+
+def gate_activation(
+    context: GateContext,
+    gate_id: str,
+    sealed: SealedVersion | None = None,
+    request: GateDecisionRequest | None = None,
+) -> GateActivation:
+    """What a requirement of `gate_id` sees, on `sealed` when the step is on a version. `request` is the human
+    step's approval; the other steps have none."""
+    derived = next(gate for gate in context.gates if gate.id == gate_id)
+    label = sealed.version.label if sealed is not None else None
+    light = context.facts.light_reviews(label) if label is not None else None
+    return GateActivation(
+        gate=GateFacts(id=derived.id, kind=derived.kind, stage=derived.stage),
+        version=sealed.version if sealed is not None else None,
+        full_check=sealed.full_check if sealed is not None else None,
+        light_review=light if light is not None else LightReviewFacts(),
+        prev_human_gate=previous_human_gate(context.gates, gate_id),
+        policy=context.policy.facts(gate_id),
+        answer=answer_facts(request) if request is not None else None,
+        provisional=_provisional(context.record, gate_id, label),
+        decisions=_decision_facts(context.record),
+        gates=gate_states(context.gates),
+        record=record_facts(context.record, context.facts),
+        # STUB(bhn-bmzl-retarget): the commitment states and the unconfirmed decisions (FR-069).
+        unconfirmed_decisions=UnconfirmedDecisions(items=[]),
+        commitments=CommitmentStates(items=[]),
+    )
+
+
+def edge_activation(record: Record, facts: FactReader) -> EdgeActivation:
+    """What an edge guard sees: the record facts, and the critique, bound as `{}` until its producer gives it."""
+    critique = facts.critique()
+    return EdgeActivation(record=record_facts(record, facts), critique=critique or CritiqueFacts())
