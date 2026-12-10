@@ -19,7 +19,7 @@ The payload of `selection.assess`. It is computed from the record and never stor
 
 | Field | Type | Rule |
 | --- | --- | --- |
-| `input_sha256` | `Common.sha256` | the digest of `DIGEST_SCOPE` the assessment read (FR-001) |
+| `input_sha256` | `Common.sha256` | the digest of `DIGEST_SCOPE` the assessment read (FR-001, FR-067) |
 | `report_sha256` | `Common.sha256` | `fingerprints.digest` of the report payload with this field left out, attached after hashing; `confirm()` takes it as the reviewed digest (FR-049, FR-050) |
 | `recorded` | `{status, input_sha256?, decision?, current}` | the recorded assessment and whether its digest equals `input_sha256` |
 | `use_case` | `{ready, missing[], open_questions[]}` | each missing fact names its question and whether it could change the choice or safety (FR-008) |
@@ -38,20 +38,22 @@ The payload of `flow.impact`. It is computed and never stored.
 | Field | Type | Rule |
 | --- | --- | --- |
 | `since` | `{version?, manifest_sha256?}` | the earlier side; absent for an in-process comparison |
-| `status` | `"unchanged"` or `"impact"` | `unchanged` only when no domain, addition, removal or selection input changed (FR-020, FR-057) |
+| `status` | `"unchanged"`, `"impact"` or `"incomplete"` | `unchanged` only when both sides were read in full and no domain, addition, removal or selection input changed; `incomplete` when a side couldn't be read (FR-020, FR-057, FR-070). Superseded by FR-070 (bead bhn-h0b4.speckit.analyze). History: "`"unchanged"` or `"impact"`" |
+| `incomplete` | list of `{input, subjects[]}` | each unread input by project-relative path, with the subject keys it might affect; empty unless `status` is `incomplete` (FR-070) |
+| `recheck` | `{status, stages[]}` | `status` is `complete` or `incomplete`; `stages` is the window a gate treats as not passed (FR-070) |
 | `changed` | map of subject key to a list of domains | the change set (FR-027); keys are `fingerprints.subject_key` values (FR-057) |
 | `additions` | list of subject keys | new parts, joints, interfaces and requirements (FR-027) |
 | `removals` | list of subject keys | subjects only on the earlier side (FR-057) |
 | `stale_obligations` | map of obligation id to a list of domains | FR-020 |
 | `stale_evidence` | map of evidence id to a list of domains or `["unrecorded"]` | FR-020 |
 | `carry_forward` | list of `{evidence, note}` | candidates only, never accepted (FR-021) |
-| `selection` | `{compared, changed?}` | each side's `input_digest()` of its own inputs, never a recorded digest; `compared: false` when either side has no selection record (FR-022) |
+| `selection` | `{compared, changed?}` | each side's `input_digest()` of its own inputs, never a recorded digest; `compared: false` when either side has no selection record or its inputs can't be read; an unreadable side also makes `status` `incomplete` (FR-022, FR-070) |
 | `proposed_recheck_from` | `Common.stage`, optional | never later than the recorded `recheck_from`; edge cases in FR-058 |
 | `affected_parts` | list of `Common.pn` | after freeze only: the changed parts and their dependents (FR-028) |
-| `truncated` | map of list name to the count left out | payload only: each list is sorted by its key and cut at `IMPACT_MAX_ENTRIES`; the in-process result is never cut (FR-056, FR-061). Superseded by analyze (C3, SEC-005). History: "set when a list passes `impact.max_entries` (FR-041)" |
-| `findings` | list of spec 008's `Finding` | inventory problems, unresolved references, refused guideline files (FR-025, FR-031, FR-059) |
+| `truncated` | map of list name to the count left out | payload only: each list is sorted by its key and cut at `IMPACT_MAX_ENTRIES`; the in-process result is never cut (FR-056, FR-061). Superseded by FR-056 and FR-061 (bead bhn-h0b4.speckit.analyze; C3, SEC-005). History: "set when a list passes `impact.max_entries` (FR-041)" |
+| `findings` | list of spec 008's `Finding` | inventory problems, unresolved references, refused guideline files, and `recheck.comparison_incomplete` for an incomplete comparison (FR-025, FR-031, FR-059, FR-070) |
 
-*Superseded by analyze (SEC-005; FR-041, FR-061): no `ImpactSettings` and no `impact` table; the bounds are fixed
+*Superseded by FR-041 and FR-061 (bead bhn-h0b4.speckit.analyze; SEC-005): no `ImpactSettings` and no `impact` table; the bounds are fixed
 constants.* History: **`ImpactSettings`**, in the same file, the `impact` table: `max_entries` and
 `max_changed_inputs`, each a positive integer with its default from the settings model (ADR-0024).
 
@@ -76,8 +78,10 @@ the project lock (`.benchhand/lock`; superseded by ADR-0026: spec 001's flow loc
 
 `{mode, required, status, changed_inputs[], changed_inputs_omitted, findings}`. `mode` is `staged` or `committed`. `status` is
 `pass`, `not_required` or `fail`. `changed_inputs` lists project-relative paths sorted by path, cut at
-`RECHECK_MAX_CHANGED_INPUTS` (FR-061; superseded by analyze, history: `impact.max_changed_inputs`), and
-`changed_inputs_omitted` counts the paths left out (FR-038, FR-052). The envelope's verdict is `pass` for `pass`
+`RECHECK_MAX_CHANGED_INPUTS` (FR-061), and
+`changed_inputs_omitted` counts the paths left out (FR-038, FR-052). The cut shortens the finding only, and verify
+still returns its verdict (FR-072). Superseded by FR-061 (bead bhn-h0b4.speckit.analyze). History: the cap was
+`impact.max_changed_inputs`. The envelope's verdict is `pass` for `pass`
 and `not_required`, and `fail` for `fail` (FR-064).
 
 `recheck.stamp` returns the written `record/recheck-stamp` as its payload (FR-064).
@@ -93,9 +97,11 @@ and `not_required`, and `fail` for `fail` (FR-064).
 
 ### Changes to contracts other specs own
 
-- `Flow.Activation.SelectionFacts` gains `current?: boolean` (spec 001, minor). It is absent when no assessment
-  is recorded, and `layout_freeze` guards it with `has()`.
-- `Config.Benchhand.BenchhandConfig` doesn't change. Superseded by analyze (SEC-005; FR-041). History: it gains
+- `Flow.Activation.SelectionFacts` gains `current?: boolean` (spec 001, minor), not `Presence` (FR-074). It is
+  absent when no assessment is recorded or the current digest can't be computed (FR-069), and `layout_freeze`
+  guards it with `has()`. Superseded by FR-069 (bead bhn-h0b4.speckit.analyze). History: "It is absent when no
+  assessment is recorded".
+- `Config.Benchhand.BenchhandConfig` doesn't change. Superseded by FR-041 (bead bhn-h0b4.speckit.analyze; SEC-005). History: it gains
   `impact?: ImpactSettings` (spec 009, minor).
 - `Flow.Flow.FlowStage` gains `recheck_domains?`, a list of dependency domains (spec 001, minor; D1).
 - The gate decision gains its transition (list item 16), which the stamp copies.
@@ -104,7 +110,7 @@ and `not_required`, and `fail` for `fail` (FR-064).
 
 | Entity | Holds | Notes |
 | --- | --- | --- |
-| `DIGEST_SCOPE` | the record paths the selection reads, including the occurrence bindings its resolver reads (FR-053), and the excluded fields | one constant; a test checks both lists, and a second shows a field outside it leaves the report unchanged |
+| `DIGEST_SCOPE` | the record paths the selection rules read, including the occurrence bindings its resolver reads (FR-053), and the metadata left out by name: `status`, `recommendation` and `assessment` (FR-067) | one constant; a test checks both lists. The rules-layer test shows a field outside it leaves `input_sha256` and the rule outputs unchanged. The display-layer test shows the named metadata changes only `recorded`, `selection.choice_eliminated` and `report_sha256` (FR-067). Superseded by FR-067 (bead bhn-h0b4.speckit.analyze). History: "the record paths the selection reads"; "a second shows a field outside it leaves the report unchanged" |
 | `RefreshPlan` | `unchanged`, `assessed` with the new `assessment` and `status`, `reopened` with its finding, or `absent` | from `SelectionRefresh.plan(record)`; `apply(plan)` writes it |
 | `OccurrenceResolution` | the part, the occurrence, or the unresolved reference's finding | over spec 006's `Inventory` |
 | `RecordSide` | a `Record`, its geometry map and its guideline catalog | a sealed version or the current record |
@@ -119,6 +125,17 @@ assessed --refresh, inputs changed--> assessed (new digest)
 assessed --confirm(decision, reviewed digest)--> confirmed
 confirmed --refresh, inputs unchanged--> confirmed
 confirmed --refresh, inputs changed--> confirmed, reported reopened; current = false
+confirmed (reopened) --confirm(digest reviewed before the change)--> unchanged; selection.confirm_stale
+confirmed (reopened) --selection.assess, user reviews the fresh report--> confirmed (reopened), fresh digest reviewed
+confirmed (reopened) --confirm(new decision citing the old, fresh reviewed digest)--> confirmed; current = true
+any --confirm, digest mismatch, candidate ineligible or recommendation conditional--> unchanged; selection.confirm_stale or selection.confirm_ineligible
+any --refresh refused--> unchanged; current computed as usual, absent only when the digest can't be computed
+```
+
+Superseded by FR-068 and FR-069 (bead bhn-h0b4.speckit.analyze): the reopened path takes a fresh assessment and
+review before the confirmation, and a refused refresh is shown. History:
+
+```text
 confirmed (reopened) --confirm(new decision citing the old, reviewed digest)--> confirmed; current = true
 any --confirm, digest mismatch or candidate ineligible--> unchanged; selection.confirm_stale or selection.confirm_ineligible
 ```

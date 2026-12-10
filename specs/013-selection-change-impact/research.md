@@ -33,7 +33,8 @@ Each entry states the decision, the reason and the alternatives considered. All 
     coverage and value rules read (FR-053; added by analyze, C1).
 
   Colour, `status`, `assessment` and `recommendation` are left out (FR-001), so confirming a choice doesn't change
-  the digest. The canonical form is spec 007's (D4, lead ruling): `input_digest()` hashes through `digest()` in
+  the digest. The digest covers what the assessment rules read. The left-out metadata only displays or diagnoses
+  the recorded choice, and each layer has its own test (FR-067). The canonical form is spec 007's (D4, lead ruling): `input_digest()` hashes through `digest()` in
   `benchhand_core.record.evidence.fingerprints` (`fingerprints.py:134`), on `main`, and keeps no copy of it.
 - **Rationale**: the prototype's tests fix the scope: a colour change keeps a confirmed selection current, and a
   material profile change reopens it (`test_impact.py` class `Selection`). One digest function for the
@@ -157,9 +158,12 @@ Each entry states the decision, the reason and the alternatives considered. All 
   it judges, the index in staged mode and HEAD in committed mode, and compares the stamp's record digest with
   that tree's digest (FR-035).
 - **git**: one snapshot per call, read by object id (FR-060), with the read limits of FR-061, through
-  `env.probe.run_probe` as `storage/git.py` does. git missing or failing gives one named finding. Superseded by
-  analyze (SEC-001, SEC-003). History: "through `git -C <root>` as `record/evidence/path_judge.py:46` does:
-  `git show :<path>` for the index, `git show HEAD:<path>` for HEAD, and `git ls-files` for stray files."
+  `env.probe.run_probe` as `storage/git.py` does. git missing or failing gives one named finding. Staged capture
+  reads HEAD, the index, then HEAD again, and an unborn HEAD has no baseline (FR-073). The entry cap holds while
+  Git lists (FR-072), and the stamp's assessment reads the pinned blobs (FR-071). Superseded by FR-060 and
+  FR-073 (bead bhn-h0b4.speckit.analyze; SEC-001, SEC-003). History: "through `git -C <root>` as
+  `record/evidence/path_judge.py:46` does: `git show :<path>` for the index, `git show HEAD:<path>` for HEAD,
+  and `git ls-files` for stray files."
 - **Place (D2, lead ruling A)**: `.benchhand/recheck.json`, tool state outside the record, with the contract
   `record/recheck-stamp` (spec FR-045). Spec 003 FR-003 makes `.benchhand/` the tool's place for machine data.
   The write takes the project lock (superseded by ADR-0026: it was spec 001's flow lock), goes to a temporary file, and is renamed over `recheck.json` in one step.
@@ -182,11 +186,13 @@ Each entry states the decision, the reason and the alternatives considered. All 
 
 ## R13. Limits (ADR-0024)
 
-*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+*Superseded by FR-041 and FR-061 (bead bhn-h0b4.speckit.analyze). Every bound is a fixed constant. No `impact`
+table is added, and no 013 key ever shipped, so none is retired. [ADR-0026](../../docs/adr/0026-threat-model.md)
+and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md) had already superseded part of
+it.* History:
 
-*Analyze, 2026-12-10: superseded in full. Every bound is a fixed constant (FR-041, FR-061). No `impact` table is
-added, and no 013 key ever shipped, so none is retired.*
-
+- "The 'project may raise' column is dropped, because precedence is plain. A key that became a fixed constant or
+  was removed is retired and gives `settings.retired_key`. The table below stays as history."
 - **Decision**: register two limits in an `impact` table: `impact.max_entries`, the longest list in an impact
   result (entries), and `impact.max_changed_inputs`, the longest changed-inputs list in a verify finding
   (entries). Over a limit, the list is cut and the result says how many entries were left out.

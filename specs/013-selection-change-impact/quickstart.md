@@ -47,7 +47,8 @@ Expected:
 
 - a new project goes from `intent` to `layout` with no placeholder record or digest;
 - a confirmed choice whose inputs changed is reported reopened and keeps its recorded assessment;
-- `layout_freeze` refuses while it is reopened, and passes after a confirming decision;
+- `layout_freeze` refuses while it is reopened, and passes after a fresh assessment, its review and a confirming
+  decision; a confirmation citing the digest reviewed before the change gives `selection.confirm_stale` (FR-069);
 - `git grep 'STUB(bhn-58gb)'` returns nothing.
 
 ## 4. What a change affects (B4; US3, US5; FR-019 to FR-025, FR-029 to FR-031)
@@ -61,6 +62,8 @@ Expected: the ported impact and guideline cases pass. Among them:
 - a grade change stales engineering and fit and leaves the read-back current;
 - a colour change stales only families that declare `appearance`;
 - unchanged evidence is a carry-forward candidate only, and no change gives `unchanged`;
+- a refused guideline file gives `incomplete`, never `unchanged`, and withholds carry-forward for the parts whose
+  route resolves to its profile (FR-070);
 - a materials change since a sealed version writes nothing.
 
 ## 5. What a change reopens (B5; US4; FR-026 to FR-028, FR-043)
@@ -87,7 +90,9 @@ Expected: the ported cases pass. Among them:
 - with the approving decision and the advance staged before 23:59 and the stamp made at 23:59, verify at
   00:01 against the unchanged index passes (IR-087, FR-047);
 - malformed input gives one named finding in an `error` envelope (FR-037, FR-064);
-- an edited staged input makes the stamp stale, and the finding lists the changed inputs.
+- an edited staged input makes the stamp stale, and the finding lists the changed inputs;
+- a branch switch during capture gives `recheck.snapshot_moved`, and a first commit has no baseline in staged
+  and committed mode (FR-073).
 
 ## 7. Contracts and the catalogue (B7; FR-039, FR-041, FR-042)
 

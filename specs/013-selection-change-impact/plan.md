@@ -85,8 +85,9 @@ and reports `recheck.git_unavailable` when it isn't (FR-037).
   `impact.py` are long; their logic is split by rule, not ported as is (constitution VIII).
 - `just typecheck` with no errors, and `just check` before merge.
 - No hand-written shape: every payload is TypeSpec under `contracts/` (ADR-0017).
-- Every bound is a fixed constant with one definition (FR-041, FR-061). Superseded by analyze (SEC-005; the
-  ADR-0024 amendment of 2026-12-06). History: "Every limit goes through spec 009's registry (ADR-0024)."
+- Every bound is a fixed constant with one definition (FR-041, FR-061). Superseded by FR-041 (bead
+  bhn-h0b4.speckit.analyze; SEC-005; the ADR-0024 amendment of 2026-12-06). History: "Every limit goes through
+  spec 009's registry (ADR-0024)."
 
 **Scale/Scope**: a record of up to a few hundred parts and requirements. Five capabilities' worth of behaviour:
 about 177 ported cases, 66 FRs and 9 register entries.
@@ -98,10 +99,10 @@ about 177 ported cases, 66 FRs and 9 register entries.
 | Principle | Result | Evidence |
 | --- | --- | --- |
 | I. MCP is the workflow | Pass | Four tools as spec 011 descriptors, bound by list item 24 in Phase 3 (FR-039). Descriptions say what each tool does, never when (011 FR-005). No step needs more than tool calls with text results. |
-| II. Contracts have one source | Pass | The assessment report, the impact result, the stamp, the tool inputs and the settings table are new TypeSpec. Changes to 001's and 009's contracts are requested from their owners (Contracts, below). |
+| II. Contracts have one source | Pass | The assessment report, the impact result, the stamp and the tool inputs are new TypeSpec. Changes to 001's contracts are requested from their owner. Spec 009's config contract doesn't change, because every bound is a fixed constant (FR-041). Superseded by FR-041 (bead bhn-h0b4.speckit.analyze). History: "The assessment report, the impact result, the stamp, the tool inputs and the settings table are new TypeSpec. Changes to 001's and 009's contracts are requested from their owners (Contracts, below)." |
 | III. Every integration is a provider | Pass | No provider and no kernel. Geometry is the digest of each part's `model.py`, as on `main` (`record/evidence/reader.py:302`). |
 | IV. Flow is data, gates guide | Pass | Impact proposes a stage and leaves `flow.stage` and `recheck_from` to spec 001's engine (FR-026, FR-043). The currency fact is a guarded optional fact (FR-044). Whether the domain-to-stage table is flow data or a CEL rule list is D1. |
-| V. Results are honest | Pass | A stale selection is never restamped (FR-003). Missing digests read "not compared" (FR-022). Evidence without metadata is `unrecorded` (FR-020). Malformed input gives one named finding (FR-037). |
+| V. Results are honest | Pass | A stale selection is never restamped (FR-003). Missing digests read "not compared" (FR-022), and a comparison with an unreadable side is `incomplete` (FR-070). Evidence without metadata is `unrecorded` (FR-020). Malformed input gives one named finding (FR-037). |
 | VI. Record is the truth | Pass | Selection and impact are read-only (FR-006, FR-030). The refresh writes only `assessment` and `status`. Nothing is cached. |
 | VII. STEP AP242 | Not applicable | No geometry export. |
 | VIII. Rewrite to the prototype's behaviour | Pass | No prototype code is ported. The oracle cases are ported as tests (R16). |
@@ -166,15 +167,16 @@ it, but its code doesn't depend on the engine (research R1).
 ## Contracts (TypeSpec under `contracts/`)
 
 Each new contract starts provisional at `0.1.0`, as spec 011's do, and stays at 0.x while benchhand is pre-release
-(ADR-0026, cut 13: a break bumps the minor version). *Superseded: the earlier plan promoted it to `1.0.0` when list
-item 24 bound the tools in Phase 3.* The fields are in [data-model.md](data-model.md).
+(ADR-0026, cut 13: a break bumps the minor version). Superseded by ADR-0026, cut 13 (bead
+bhn-h0b4.speckit.analyze). History: "the earlier plan promoted it to `1.0.0` when list item 24 bound the tools
+in Phase 3." The fields are in [data-model.md](data-model.md).
 
 **New** (this spec):
 
 | File | Root | Block |
 | --- | --- | --- |
 | `contracts/record/selection-assessment.tsp` | `SelectionAssessment`: decisions, candidates, evaluations, missing facts, recommendation, findings, `input_sha256`, `recorded` | B2 |
-| `contracts/record/change-impact.tsp` | `ChangeImpact`: changed domains per subject, additions, removals, stale obligations and evidence, carry-forward candidates, selection comparison, proposed recheck threshold, affected parts, `truncated` (superseded by analyze: no `ImpactSettings`, FR-041) | B4, B5 |
+| `contracts/record/change-impact.tsp` | `ChangeImpact`: changed domains per subject, additions, removals, stale obligations and evidence, carry-forward candidates, selection comparison, proposed recheck threshold, affected parts, `truncated`, and the `incomplete` list and `recheck` window of FR-070. Superseded by FR-041 (bead bhn-h0b4.speckit.analyze). History: "and `ImpactSettings`" | B4, B5 |
 | `contracts/record/recheck-stamp.tsp` | `RecheckStamp`: stage, gate, decision, version, the record and expected digests, the assessment digest | B6 |
 | `contracts/selection/assess.tsp` | the `selection.assess` descriptor and `SelectionAssessArguments` | B7 |
 | `contracts/flow/impact.tsp` | the `flow.impact` descriptor and `FlowImpactArguments`. The file sits in 001's folder, and this spec owns it | B7 |
@@ -184,9 +186,9 @@ item 24 bound the tools in Phase 3.* The fields are in [data-model.md](data-mode
 
 | File | Change | Owner | Version |
 | --- | --- | --- | --- |
-| `contracts/flow/activation.tsp` | optional `current: boolean` on `SelectionFacts`, read through `FactReader.selection_current()` | spec 001 | minor, 0.5.1 to 0.6.0 |
-| `packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml` and `hybrid.yaml` | `layout_freeze` requires `has(record.selection.current) && record.selection.current` (flow data, not a contract) | spec 001 | flow data |
-| `contracts/config/benchhand.tsp` | none. Superseded by analyze (FR-041). History: the optional `impact` table, `ImpactSettings` | spec 009 | none |
+| `contracts/flow/activation.tsp` | optional `current: boolean` on `SelectionFacts`, not `Presence`, read through `FactReader.selection_current()`; absent means unavailable, and `layout_freeze` fails closed (FR-074) | spec 001 | minor, 0.5.1 to 0.6.0 |
+| a new profile revision of the flow data under `packages/benchhand-core/src/benchhand_core/flow/data/` | `layout_freeze` requires `has(record.selection.current) && record.selection.current` (flow data, not a contract). The pinned legacy profile doesn't change (FR-074; 001 FR-002, FR-075). Superseded by FR-074 (bead bhn-h0b4.speckit.analyze). History: "`packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml` and `hybrid.yaml`" | spec 001 (`bhn-mol-g7o.15`) | flow data |
+| `contracts/config/benchhand.tsp` | none. Superseded by FR-041 (bead bhn-h0b4.speckit.analyze). History: the optional `impact` table, `ImpactSettings` | spec 009 | none |
 | `contracts/record/decision.tsp` | the transition a gate decision approves, which the stamp binds to (RULE-35, AP-2) | list item 16 | as its plan says |
 | `contracts/flow/flow.tsp` | optional `recheck_domains` on `FlowStage`: the dependency domains whose change reopens the stage's checks (D1) | spec 001 | minor, 0.3.1 to 0.4.0 |
 | `packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml` and `hybrid.yaml` | each stage's `recheck_domains`, ported from the prototype's table (flow data) | spec 001 | flow data |
@@ -234,8 +236,10 @@ What each block holds:
     through `record.store`;
   - a confirmed choice whose inputs changed gives `reopened` and no write (FR-002 to FR-004);
   - `confirm(decision, reviewed_sha256)`, which validates a confirmation made in chat as a design decision (D3;
-    spec FR-046, FR-049 to FR-051). A matching digest confirms. A changed input gives `selection.confirm_stale`,
-    and an ineligible chosen candidate gives `selection.confirm_ineligible`. It validates under the project lock
+    spec FR-046, FR-049 to FR-051). A matching digest confirms only a `final` candidate whose decision's
+    recommendation isn't conditional (FR-068). A changed input gives `selection.confirm_stale`,
+    and an ineligible chosen candidate or a conditional recommendation gives `selection.confirm_ineligible`.
+    Superseded by FR-068 (bead bhn-h0b4.speckit.analyze). History: "A matching digest confirms." It validates under the project lock
     (passed down when 001's boundary already holds it) and gives the selection write. The decision and that write publish
     in one record transaction of 001's write boundary (001 FR-061; superseded by ADR-0026: the flow lock and the flow commit).
     Tests: a refusal leaves neither the decision nor the selection write behind; `report_sha256` from
@@ -247,13 +251,17 @@ What each block holds:
     and `evidence_staleness`;
   - the carry-forward candidates, the selection comparison and the two sides;
   - the payload contract `record/change-impact` (FR-019 to FR-024, FR-029 to FR-031, FR-056);
-  - the constant `IMPACT_MAX_ENTRIES` in `record/impact/limits.py` (FR-041, FR-061). Superseded by analyze.
-    History: "with `ImpactSettings`, and its limits registered";
+  - the constant `IMPACT_MAX_ENTRIES` in `record/impact/limits.py` (FR-041, FR-061). Superseded by FR-041 (bead
+    bhn-h0b4.speckit.analyze). History: "with `ImpactSettings`, and its limits registered";
   - ported: the 61 cases of `test_impact.py`, less those B3 and B5 own. Also the 28 guideline cases, less those
     `tests/record/evidence/` already guards (research R10).
-- **B5**: the proposed recheck threshold (FR-026, FR-043), the change set with additions (FR-027), and the
-  affected parts after freeze (FR-028). Ported: `a_reopened_stage_never_raises_the_recheck_threshold`, and new
-  tests for the change set and the affected parts, which the prototype lacks.
+- **B5**: the proposed recheck threshold (FR-026, FR-043, FR-058), the change set with additions and removals
+  (FR-027, FR-057), the `recheck` window of an incomplete comparison (FR-070), and the affected parts after
+  freeze (FR-028). Ported: `a_reopened_stage_never_raises_the_recheck_threshold`. New tests for the change set
+  and the affected parts, which the prototype lacks, include a removed subject: it is listed under
+  `removals`, counts toward `status`, and reopens each stage whose `recheck_domains` names a domain the earlier
+  side recorded for it. Superseded by FR-057 (bead bhn-h0b4.speckit.analyze). History: "the change set with
+  additions (FR-027)" and "new tests for the change set and the affected parts, which the prototype lacks."
 - **B6**: `git.py` reads a file from the index or from HEAD. `stamp()` and `verify(mode)` follow FR-032 to
   FR-038, FR-045 to FR-048 and FR-052. Verify's stale finding carries the changed-inputs list. The 61 cases of
   `test_recheck.py` are ported with the `verify-project` fixture rebuilt. The IR-087 acceptance test is ported
@@ -264,11 +272,15 @@ What each block holds:
   - an added, an edited and a deleted record file, each listed by verify (FR-048), and a list over the bound
     cut in path order with the omitted count (FR-052);
   - the manifest bound is the constant `RECHECK_MAX_MANIFEST_ENTRIES` in `recheck/limits.py`, with the read
-    limits of FR-061. Superseded by analyze (SEC-003, SEC-005). History: "the manifest bound is read from the
+    limits of FR-061. Superseded by FR-061 (bead bhn-h0b4.speckit.analyze; SEC-003, SEC-005). History: "the manifest bound is read from the
     limit registry, marked `STUB(bhn-ektj)` until the registry has it."
-  - `recheck/git.py` reads one snapshot by object id (FR-060) and checks the listed sizes before any read
-    (FR-061). The stamp refuses unstaged record edits and checks the snapshot again after the assessment
-    (FR-062). Verify judges the raise against the baseline commit (FR-063).
+  - `recheck/git.py` reads one snapshot by object id (FR-060). Staged capture reads HEAD, the index, then HEAD
+    again, and refuses a moved HEAD with `recheck.snapshot_moved`; an unborn HEAD has no baseline (FR-073). The
+    entry cap holds while Git lists, and a size-0 blob isn't read (FR-072). The stamp's assessment reads the
+    pinned snapshot's blobs, never the working tree (FR-071). Verify judges the raise against the baseline
+    commit (FR-063). Superseded by FR-071, FR-072 and FR-073 (bead bhn-h0b4.speckit.analyze). History: "and
+    checks the listed sizes before any read (FR-061). The stamp refuses unstaged record edits and checks the
+    snapshot again after the assessment (FR-062)."
 - **B7**: the four descriptors as `const`s, with their arguments and payloads. It also makes the catalogue edits,
   and adds a contract test that each example validates.
 - **Closing**: spec 001's end-to-end test runs with the refresh (SC-001, SC-002); the record-copy run of the
@@ -285,17 +297,17 @@ What each block holds:
 
 | With | Interface | Direction |
 | --- | --- | --- |
-| Spec 001 | `FactReader.selection_current()` gives `SelectionFacts.current`; `layout_freeze` requires it | 013 produces, 001 owns the field and the requirement |
+| Spec 001 | `FactReader.selection_current()` gives `SelectionFacts.current`; `layout_freeze` requires it in a new profile revision (FR-074) | 013 produces, 001 owns the field and the requirement |
 | Spec 001 | `SelectionRefresh.plan()` and `apply()`, which the engine calls after the transition's record transaction is done, under the project lock | 001 calls 013 |
 | Spec 001 | each stage's `recheck_domains` in `flow.yaml` (D1) | 013 reads 001 |
 | Spec 001 | `ChangeImpact.proposed_recheck_from`, which the engine applies at the next transition, lowering only, with a decision record | 001 reads 013 |
-| List item 16 | the change set, with each changed subject's domains and the additions | 16 reads 013 |
+| List item 16 | the change set, with each changed subject's domains, the additions and the removals (FR-057), and the `incomplete` list of FR-070. Superseded by FR-057 (bead bhn-h0b4.speckit.analyze). History: "the change set, with each changed subject's domains and the additions" | 16 reads 013 |
 | List item 16 | the transition on a gate decision, which the stamp binds to | 013 reads 16 |
 | Spec 003 | the sealed-version reader, `--since-version`, `.benchhand/` as tool-owned (003 FR-003), and `recheck.json` added to its list (requested) | 013 reads 003 |
 | Spec 006 | `Inventory.resolve` and `endpoint` | 013 reads 006 |
-| Spec 007 | the domain fingerprints and their `digest` helper, the snapshot reader, and the evidence assessment the stamp binds | 013 reads 007 |
+| Spec 007 | the domain fingerprints and their `digest` helper, the snapshot reader, and the evidence assessment the stamp binds, which reads a pinned blob source rather than `root: Path` (FR-071; requested) | 013 reads 007 |
 | Spec 008 | the finding and the envelope | 013 uses 008 |
-| Spec 009 | none: the bounds are this spec's constants (FR-041; superseded by analyze, history: "the limit registry and the `impact` table") | none |
+| Spec 009 | none: the bounds are this spec's constants (FR-041). Superseded by FR-041 (bead bhn-h0b4.speckit.analyze). History: "the limit registry and the `impact` table" | none |
 | Spec 011 | the descriptor contract and the chain | 013 declares |
 
 ## Refresh cost and the write boundary
@@ -375,7 +387,8 @@ is filed at the tasks step.
 
 The reviewer's P1 findings became FR-045 (amended) and FR-047 to FR-049. The lead ruled the open points:
 `confirm()` fails closed on an ineligible candidate, and the manifest bound is a limit-registry entry under
-ADR-0024, `STUB(bhn-ektj)` until the registry has it (superseded by analyze: a fixed constant, FR-061). P2-6, a
+ADR-0024, `STUB(bhn-ektj)` until the registry has it. Superseded by FR-061 (bead bhn-h0b4.speckit.analyze):
+it is a fixed constant. P2-6, a
 `docs/specs/` page for this spec, is deferred to
 the lead's follow-up bead for Spec Kit specs, with no checker change.
 
