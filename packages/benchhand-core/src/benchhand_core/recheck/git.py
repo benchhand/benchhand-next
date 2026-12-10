@@ -12,8 +12,10 @@ captures one snapshot, and then reads its files:
 - *Staged*: HEAD, then the index as a tree (``git write-tree``, which adds tree objects and changes nothing
   else), then HEAD again. A second HEAD that differs from the first, as after a branch switch, is
   ``recheck.snapshot_moved``. The untracked files Git doesn't ignore under the record folder are listed too.
-- *Committed*: HEAD's tree and HEAD's first parent. An unborn HEAD has no tree, and the caller refuses it. A
-  HEAD that is a shallow boundary has a parent Git hides, so its baseline is unknown and the call is refused.
+- *Committed*: HEAD's tree and HEAD's first parent, read from HEAD's raw header (``git cat-file commit``). An
+  unborn HEAD has no tree, and the caller refuses it. A HEAD with no ``parent`` line is a root commit and has no
+  baseline. A HEAD whose parent object isn't in the clone is a shallow boundary, so its baseline is unknown and
+  the call is refused.
 
 The record files are the files tracked under the record folder in that tree. A file is read as a blob by its
 object id, so a later ``git add`` or a branch switch never changes it, and the working tree is never read. The
@@ -34,6 +36,7 @@ carries a fixed message: it never quotes Git's output or an OS error's text.
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -73,8 +76,9 @@ _SHORT_OUTPUT_BYTES = 4096
 """A commit id, a tree id or a ref name: one line of at most a path's length."""
 _MAX_ENTRY_BYTES = 4096 + 128
 """A listing entry: a path of at most 4096 bytes (PATH_MAX) and Git's mode, type, id and size fields."""
-_SHALLOW_FILE_BYTES = 1024 * 1024
-"""The most of Git's ``shallow`` file that is read: one object id per line."""
+_COMMIT_HEADER_BYTES = 64 * 1024
+"""The most of a commit's raw text that is read: its header, which ends at the first blank line, is far shorter."""
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _NO_REF = 1
 """``git rev-parse --verify -q`` ends with 1, and no output, for a name that isn't there."""
 
@@ -158,15 +162,7 @@ class RecheckGit:
             if head is None:
                 return Snapshot(None, None, None, (), ())
             tree = self._line(["rev-parse", "--verify", f"{head}^{{tree}}"], "HEAD has no tree")
-            parents = self._line(["rev-list", "--parents", "-n", "1", head], "HEAD has no history").split()
-            baseline = parents[1] if len(parents) > 1 else None
-            if baseline is None and self._is_shallow_boundary(head):
-                raise _Refused(
-                    GitRefusal(
-                        SNAPSHOT_UNAVAILABLE,
-                        "HEAD is the oldest commit of a shallow clone, so its baseline is unknown.",
-                    )
-                )
+            baseline = self._baseline(head)
             return Snapshot(head, baseline, tree, self._tracked_files(tree, record_folder), ())
         except _Refused as refused:
             return refused.refusal
@@ -199,19 +195,27 @@ class RecheckGit:
             return None
         raise _unresolved()
 
-    def _is_shallow_boundary(self, commit: str) -> bool:
-        """Whether ``commit`` is listed in Git's ``shallow`` file: Git hides the parents of such a commit."""
-        path = self._line(["rev-parse", "--git-path", "shallow"], "the git directory is unknown")
-        try:
-            with (self._root / path).open("rb") as handle:
-                content = handle.read(_SHALLOW_FILE_BYTES + 1)
-        except FileNotFoundError:
-            return False
-        except OSError:
-            raise _unresolved() from None
-        if len(content) > _SHALLOW_FILE_BYTES:
+    def _baseline(self, head: str) -> str | None:
+        """HEAD's first parent, None for a root commit. The parent is read from the commit's raw header, and must
+        be an object in this clone: at a shallow boundary the header names a parent Git doesn't have."""
+        raw = self._run(["cat-file", "commit", head], _COMMIT_HEADER_BYTES, "")
+        if raw.returncode != 0:
             raise _unresolved()
-        return commit.encode("ascii") in content.split()
+        header = raw.output.split(b"\n\n", 1)[0]
+        parents = [line[len(b"parent ") :] for line in header.split(b"\n") if line.startswith(b"parent ")]
+        if not parents:
+            return None
+        parent = parents[0].decode("ascii", "replace")
+        if not _OBJECT_ID.fullmatch(parent):
+            raise _unresolved()
+        if self._run(["cat-file", "-e", parent], _SHORT_OUTPUT_BYTES, "").returncode != 0:
+            raise _Refused(
+                GitRefusal(
+                    SNAPSHOT_UNAVAILABLE,
+                    "Git can't give the snapshot: the baseline commit is not in this clone (shallow).",
+                )
+            )
+        return parent
 
     def _tracked_files(self, tree: str, record_folder: str) -> tuple[TrackedFile, ...]:
         cap = (limits.RECHECK_MAX_MANIFEST_ENTRIES + 1) * _MAX_ENTRY_BYTES

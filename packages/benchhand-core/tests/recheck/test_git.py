@@ -104,7 +104,7 @@ class Calls:
         self.after: Callable[[list[str]], None] | None = None
 
     def subcommands(self) -> list[str]:
-        known = {"rev-parse", "write-tree", "ls-tree", "ls-files", "cat-file", "symbolic-ref", "rev-list"}
+        known = {"rev-parse", "write-tree", "ls-tree", "ls-files", "cat-file", "symbolic-ref"}
         return [next(word for word in command if word in known) for command in self.commands]
 
     def run(
@@ -381,7 +381,7 @@ def test_a_file_over_the_file_bound_gives_read_limit_before_any_read(
 
     assert refusal.code == READ_LIMIT
     assert "RECHECK_MAX_FILE_BYTES" in refusal.message
-    assert "cat-file" not in calls.subcommands()
+    assert not any("blob" in command for command in calls.commands)
 
 
 def test_files_that_together_pass_the_snapshot_read_bound_give_read_limit(
@@ -649,7 +649,7 @@ def test_a_depth_one_clone_has_an_unknown_baseline_not_none(tmp_path: Path) -> N
     refusal = _refusal(RecheckGit(clone).capture_committed("design"))
 
     assert refusal.code == SNAPSHOT_UNAVAILABLE
-    assert "shallow" in refusal.message
+    assert "the baseline commit is not in this clone (shallow)" in refusal.message
     staged = _snapshot(RecheckGit(clone).capture_staged("design"))
     assert staged.baseline_commit == staged.commit
 

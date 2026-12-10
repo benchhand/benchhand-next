@@ -65,8 +65,15 @@ class ProbeLimits:
         return ProbeLimits(
             timeout_s=min(self.timeout_s, budget.timeout_s),
             max_output_bytes=min(self.max_output_bytes, budget.max_output_bytes),
-            max_stdout_entries=self.max_stdout_entries,
+            max_stdout_entries=_stricter(self.max_stdout_entries, budget.max_stdout_entries),
         )
+
+
+def _stricter(first: int | None, second: int | None) -> int | None:
+    """The smaller of two entry limits where both are set, else the one that is."""
+    if first is None or second is None:
+        return first if second is None else second
+    return min(first, second)
 
 
 DEFAULT_PROBE_LIMITS = ProbeLimits(timeout_s=PROBE_TIMEOUT_S, max_output_bytes=PROBE_MAX_OUTPUT_BYTES)
