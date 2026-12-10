@@ -80,6 +80,10 @@ NO_PROJECT = "flow.migration.no_project"
 CONFLICT = "flow.write.conflict"
 MIGRATED_GATE = "flow.write.migrated_gate"
 
+# flow/decisions.py
+UNKNOWN_DECISION = "flow.decision.unknown"
+READ_BACK = "flow.decision.read_back"
+
 # flow/files.py
 OUTSIDE_ROOT = "flow.file.outside_root"
 NOT_REGULAR = "flow.file.not_regular"
@@ -161,6 +165,8 @@ SUMMARIES: Mapping[str, str] = {
     NO_PROJECT: "the call names no project",
     CONFLICT: "a file changed or conflicts with the flow write",
     MIGRATED_GATE: "only record migrate writes a migrated_gate trace",
+    UNKNOWN_DECISION: "no decision file holds the id the call names",
+    READ_BACK: "a decision update was committed, but the file read back after it differs from what it wrote",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",
     UNVALIDATED: "the record can't be validated, so no evaluation reads it",
