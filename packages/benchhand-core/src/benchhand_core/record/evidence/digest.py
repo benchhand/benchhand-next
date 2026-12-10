@@ -6,7 +6,7 @@
 
 A port of the prototype's evidence.py (skills/cad-record/scripts/evidence.py at release.toml reference_commit
 412b5d9): `acceptance_inventory` (lines 1283-1317), `acceptance_digest` (1320-1323), `expected_digest`
-(306-308) and the canonical JSON of layout.py:767. The inventory maps a project path to sha256 for the
+(306-308). Their canonical JSON is `fingerprints.digest`. The inventory maps a project path to sha256 for the
 verification table, the evidence ledger and finding dispositions, every relied-on bundle manifest (cited
 evidence bundles, dispositioned producer bundles and the version's packets), every cited evidence artifact,
 every source artifact the record names and every file under design/manufacturing/sources/. Workflow state,
@@ -15,14 +15,12 @@ decision records, timestamps and the release itself are never part of it.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import FileState
-from benchhand_core.record.evidence.fingerprints import record_artifacts
+from benchhand_core.record.evidence.fingerprints import digest, record_artifacts
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM
 from benchhand_core.record.evidence.view import RecordView, items, mapping
 from benchhand_core.record.rules.assembly import refuse_too_large
@@ -37,22 +35,16 @@ SOURCES_DIR = f"{documents.MANUFACTURING_DIR}/sources"
 MANIFEST = "manifest.json"
 
 
-def canonical_sha(value: Any) -> str:
-    """sha256 of canonical JSON: sorted keys, no whitespace, UTF-8, no NaN (layout.py:767)."""
-    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def expected_digest(expected: Iterable[Mapping[str, Any]]) -> str:
     """sha256 of the expected obligations in their contract form (evidence.py:306)."""
-    return canonical_sha(list(expected))
+    return digest(list(expected))
 
 
 def acceptance_digest(inventory: Mapping[str, str]) -> str:
     """evidence_sha256: sha256 of the sorted [path, sha256] pairs, framed by the inventory schema name
     (evidence.py:1320)."""
     pairs = sorted([path, sha] for path, sha in inventory.items())
-    return canonical_sha({"schema": INVENTORY_SCHEMA, "files": pairs})
+    return digest({"schema": INVENTORY_SCHEMA, "files": pairs})
 
 
 def cited_paths(record: RecordView, bundles: Iterable[str]) -> set[str]:

@@ -45,7 +45,8 @@ variant or candidate's scores is `digest()` of the item's value as spec 001's ba
 `benchhand_core.record.evidence.fingerprints` (`fingerprints.py:134`), already on `main`; this spec calls it and
 keeps no copy. It is the evidence service's canonical form, not RFC 8785, as spec 007 assumes.
 
-**Note for spec 007**: `canonical_sha` in `record/evidence/digest.py:34` is a near-duplicate of `digest()`. Merging
+**Note for spec 007** (superseded by bhn-aebo: `canonical_sha` is gone, and `digest()` is the one helper):
+`canonical_sha` in `record/evidence/digest.py:34` is a near-duplicate of `digest()`. Merging
 the two is spec 007's, not this spec's.
 
 **Why**: It takes the evidence fingerprints unchanged (REQ-9), and a change in any one domain changes the item.

@@ -246,7 +246,7 @@ This table amends research R5. R5 looked a key up in the entries. A lookup goes 
 
 The tool is compared on its own, beside the digest. Two tools that share arguments and a key never replay each other's job.
 
-A journal digest and the audit's arguments digest of the same call agree, because both come from that one function (spec 011 FR-049). `canonical_sha` of the evidence service sorts keys in plain JSON, which is another rule, and doesn't apply. A value outside the I-JSON domain of RFC 8785 raises `rfc8785.CanonicalizationError`. The validation step of the chain refuses such a value before the digest sees it.
+A journal digest and the audit's arguments digest of the same call agree, because both come from that one function (spec 011 FR-049). `fingerprints.digest` of the evidence service sorts keys in plain JSON, which is another rule, and doesn't apply. A value outside the I-JSON domain of RFC 8785 raises `rfc8785.CanonicalizationError`. The validation step of the chain refuses such a value before the digest sees it.
 
 ### The launch sequence (`bhn-10c0`)
 
