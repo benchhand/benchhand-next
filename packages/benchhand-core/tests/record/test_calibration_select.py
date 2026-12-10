@@ -320,6 +320,12 @@ def test_a_timestamp_on_the_last_valid_day_does_not_expire_the_calibration() -> 
     assert verdict(pick(profile(coupon), SCOPE, on=datetime(2026, 12, 2, tzinfo=UTC))) == ("unknown", None)
 
 
+def test_a_valid_until_the_contract_accepts_but_no_calendar_has_orders_without_raising() -> None:
+    coupon = calibration("coupon", "calibration", 0.5, valid_until="2026-02-31")
+    assert verdict(pick(profile(coupon), SCOPE, on=date(2026, 2, 28))) == ("pass", Basis.measured)
+    assert verdict(pick(profile(coupon), SCOPE, on=date(2026, 3, 1))) == ("unknown", None)
+
+
 def test_an_expired_calibration_does_not_make_an_equal_dated_one_ambiguous() -> None:
     expired = calibration("old", "calibration", 1.5, valid_until="2026-11-30")
     current = calibration("coupon", "test", 0.5)

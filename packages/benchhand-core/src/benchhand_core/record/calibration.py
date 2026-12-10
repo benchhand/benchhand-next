@@ -116,10 +116,11 @@ def select(
 
 
 def _expired(calibration: Calibration, on: date) -> bool:
-    """`valid_until` is an ISO date (`YYYY-MM-DD`); the day itself is still valid. A `datetime` passed as `on` counts by
-    its calendar date, so a timestamp on the last valid day doesn't expire the calibration."""
+    """`valid_until` is a `YYYY-MM-DD` string, which the contract checks by pattern only, so it is compared as text and
+    never parsed: a string such as `2026-02-31` orders, where a parse would raise. The day itself is still valid. A
+    `datetime` passed as `on` counts by its calendar date, so a timestamp on the last valid day doesn't expire it."""
     day = on.date() if isinstance(on, datetime) else on
-    return calibration.valid_until is not None and date.fromisoformat(calibration.valid_until) < day
+    return calibration.valid_until is not None and calibration.valid_until < day.isoformat()
 
 
 def _tier(calibration: Calibration) -> Basis | None:
