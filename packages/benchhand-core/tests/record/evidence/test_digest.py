@@ -13,8 +13,10 @@ import json
 from datetime import date
 from pathlib import Path
 
+import pytest
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.digest import acceptance_digest, expected_digest
+from benchhand_core.record.evidence.fingerprints import digest
 from benchhand_core.record.evidence.ledger import BUNDLE_ROOTS
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.store import load_record
@@ -60,6 +62,24 @@ def test_acceptance_digest_ignores_inventory_order() -> None:
 
 def test_expected_digest_of_no_obligations_matches_the_prototype() -> None:
     assert expected_digest([]) == "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+
+
+def test_the_one_canonical_json_pins_a_nested_non_ascii_value_by_hex() -> None:
+    """sorted keys, no whitespace, raw UTF-8 (never \\u escapes), floats as Python writes them. The hex is the
+    sha256 of `canonical_sha`'s output before it merged into `digest` (bhn-aebo), so no stored digest moved."""
+    value = {
+        "b": [1, 2.5, {"\u00e9": "na\u00efve \u2013 \u65e5\u672c", "z": None}],
+        "a": True,
+        "k": {"y": 1e-07, "x": 1.0},
+        "s": 'tab\t"q"',
+    }
+    assert digest(value) == "3fa0fc02bdec158a1dc9ed1b2ec0c4b2e57614098c95d20698246b156ec0a466"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), {"a": [float("-inf")]}])
+def test_the_canonical_json_refuses_nan_and_infinity(bad: object) -> None:
+    with pytest.raises(ValueError, match="not JSON compliant"):
+        digest(bad)
 
 
 def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(tmp_path: Path) -> None:

@@ -205,7 +205,13 @@ needs no route-kind change.
 
 ## R12. The acceptance digest's canonical JSON (ledger item [004])
 
-**Decision**: `record/evidence/digest.py` keeps its `canonical_sha`, which uses sorted keys, no whitespace, UTF-8
+**Decision** (superseded by bhn-aebo): `record/evidence/digest.py` has no canonical JSON of its own. Its
+`acceptance_digest` and `expected_digest` call `fingerprints.digest`, the one canonical JSON helper of record
+evidence: sorted keys, no whitespace, UTF-8, and a `ValueError` for NaN and Infinity. The helper doesn't move to
+spec 011's RFC 8785 `digest.py`. On every input the old `canonical_sha` accepted, the two gave the same hex, so
+no stored digest changed.
+
+History: `record/evidence/digest.py` keeps its `canonical_sha`, which uses sorted keys, no whitespace, UTF-8
 and no NaN (`digest.py:33`). It doesn't move to spec 011's RFC 8785 `digest.py`.
 
 **Rationale**: `evidence_sha256` must reproduce the prototype's digest, so that a prototype freeze still verifies
