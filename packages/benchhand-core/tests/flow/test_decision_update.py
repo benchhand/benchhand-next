@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow import decisions
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import (
@@ -340,7 +341,7 @@ def test_a_replacement_whose_file_does_not_read_is_refused(lamp_arm: Path) -> No
 
 @pytest.fixture
 def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The project path of each file the update's snapshot reads."""
+    """The project path of each file the update's snapshot reads, by the boundary or by the update."""
     read: list[str] = []
     real = decisions.read_confined
 
@@ -349,6 +350,7 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return real(root, path, **bound)  # type: ignore[arg-type]
 
     monkeypatch.setattr(decisions, "read_confined", spy)
+    monkeypatch.setattr(boundary_module, "read_confined", spy)
     return read
 
 
