@@ -420,14 +420,22 @@ def read_snapshot(tree: LegacyTree, snapshot: str, current: Record) -> Record:
     )
 
 
-def current_geometry(root: Path) -> dict[str, str | None]:
-    """PN -> sha256 of each current design/parts/<PN>/model.py that reads as a regular file (impact.py:698)."""
+def current_models(root: Path) -> dict[str, FileState]:
+    """Project path -> state of each current design/parts/<PN>/model.py, the ones that do not read included."""
     found = {}
     for path in sorted((root / documents.DESIGN / "parts").glob("*/model.py")):
-        state = file_state(root, path.relative_to(root).as_posix())
-        if state.sha256 is not None:
-            found[path.parent.name] = state.sha256
+        rel = path.relative_to(root).as_posix()
+        found[rel] = file_state(root, rel)
     return found
+
+
+def current_geometry(root: Path) -> dict[str, str | None]:
+    """PN -> sha256 of each current design/parts/<PN>/model.py that reads as a regular file (impact.py:698)."""
+    return {
+        PurePosixPath(rel).parent.name: state.sha256
+        for rel, state in current_models(root).items()
+        if state.sha256 is not None
+    }
 
 
 def version_geometry(manifest: dict[str, Any]) -> dict[str, str | None]:

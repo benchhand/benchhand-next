@@ -20,6 +20,8 @@ Ported from the prototype's `test_impact.py` (reference_commit 412b5d9):
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 from collections.abc import Callable
 from functools import partial
@@ -156,7 +158,7 @@ def test_a_sealed_version_with_a_broken_inventory_is_no_side(lamp_arm: Path) -> 
     side(current_record(lamp_arm, record))
     found = no_side(sealed_v1(lamp_arm, record))
     assert not found.refused
-    assert [finding.code for finding in found.findings] == ["assembly.model_frame"]
+    assert codes(found) == [("assembly.model_frame", f"{SNAPSHOT}/parts/{RING}/part.yaml")]
     assert f"{RING} is placed 3 times" in found.findings[0].message
 
 
@@ -176,6 +178,26 @@ def test_a_cycle_of_subassembly_parents_is_named_and_gives_no_side(lamp_arm: Pat
     edit_yaml(lamp_arm / "design/assembly.yaml", cycle)
     found = no_side(current_record(lamp_arm, load_record(lamp_arm)))
     assert "assembly.subassembly_cycle" in [finding.code for finding in found.findings]
+
+
+def test_an_unknown_subassembly_parent_is_named_and_gives_no_side(lamp_arm: Path) -> None:
+    edit_yaml(lamp_arm / "design/assembly.yaml", lambda data: data["subassemblies"][1].update(parent="mian"))
+    found = no_side(current_record(lamp_arm, load_record(lamp_arm)))
+    assert not found.refused
+    assert codes(found) == [("assembly.subassembly_parent_unknown", "design/assembly.yaml")]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_a_current_model_source_that_does_not_read_is_named_never_absent(lamp_arm: Path) -> None:
+    record = load_record(lamp_arm)
+    model = lamp_arm / "design/parts/LMP-0001/model.py"
+    model.chmod(0)
+    try:
+        found = no_side(current_side(lamp_arm, record))
+    finally:
+        model.chmod(0o644)
+    assert not found.refused
+    assert codes(found) == [("record.unreadable", "design/parts/LMP-0001/model.py")]
 
 
 def wrong_shapes() -> list[tuple[str, Callable[[dict[str, Any]], None]]]:
@@ -237,6 +259,53 @@ def test_a_manifest_that_does_not_read_is_named(lamp_arm: Path) -> None:
     found = no_side(sealed_v1(lamp_arm, load_record(lamp_arm)))
     assert not found.refused
     assert codes(found) == [("evidence.version_unbuilt", f"{SEALED}/manifest.json")]
+
+
+@pytest.mark.parametrize(
+    "rel", [f"parts/{RING}/part.yaml", "manufacturing/selection.yaml"], ids=["a part", "the selection"]
+)
+def test_a_snapshot_input_its_manifest_lists_that_is_missing_is_named(lamp_arm: Path, rel: str) -> None:
+    build(lamp_arm)
+    assert (
+        f"record/{rel}"
+        in json.loads((lamp_arm / SEALED / "manifest.json").read_text(encoding="utf-8"))["files"]
+    )
+    (lamp_arm / SNAPSHOT / rel).unlink()
+    found = no_side(sealed_v1(lamp_arm, load_record(lamp_arm)))
+    assert not found.refused
+    assert codes(found) == [("record.missing", f"{SNAPSHOT}/{rel}")]
+
+
+def test_a_selection_its_manifest_does_not_list_stays_absent(lamp_arm: Path) -> None:
+    build(lamp_arm)
+    (lamp_arm / SNAPSHOT / "manufacturing/selection.yaml").unlink()
+    seal(lamp_arm / SEALED, version="v1")
+    sealed = side(sealed_v1(lamp_arm, load_record(lamp_arm)))
+    assert "selection" not in sealed.record.manufacturing
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a folder whatever its mode")
+def test_a_sealed_history_that_cannot_be_opened_is_named_never_unknown(lamp_arm: Path) -> None:
+    build(lamp_arm)
+    record = load_record(lamp_arm)
+    (lamp_arm / "hw").chmod(0)
+    try:
+        found = no_side(version_side(lamp_arm, record, "v1", legacy_record=True))
+    finally:
+        (lamp_arm / "hw").chmod(0o755)
+    assert not found.refused
+    assert codes(found) == [("record.unreadable", "hw")]
+
+
+@pytest.mark.parametrize("legacy_record", [True, False], ids=["legacy record on", "legacy record off"])
+def test_a_since_version_that_is_no_version_label_is_refused_at_a_fixed_path(
+    lamp_arm: Path, legacy_record: bool
+) -> None:
+    build(lamp_arm)
+    read = partial(version_side, version="v1\\..", legacy_record=legacy_record)
+    found = no_side(read_only(read, lamp_arm, load_record(lamp_arm)))
+    assert found.refused
+    assert codes(found) == [(VERSION_UNKNOWN, "hw/versions")]
 
 
 @pytest.mark.parametrize(

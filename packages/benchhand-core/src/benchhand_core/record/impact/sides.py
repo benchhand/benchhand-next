@@ -7,25 +7,33 @@
 A side is a sealed version (`since_version`), the current record, or, in process, any `Record` with its geometry.
 Each reads its fingerprints through spec 007's `subject_fingerprints`, never a second set (FR-019). Geometry is
 the sha256 of each part's model source: a sealed version's from its manifest (`version_geometry`), the current
-record's from design/parts/<PN>/model.py (`current_geometry`).
+record's from design/parts/<PN>/model.py (`current_models`).
 
 Reading a side writes nothing (FR-030) and never raises. When no side can be formed, `NoSide` names why: a broken
-assembly inventory gives its findings and is never fingerprinted as if it were valid (FR-031). A `since_version`
-that names no sealed version is the one refusal of the call, `impact.version_unknown` (FR-064).
+assembly inventory gives its findings and is never fingerprinted as if it were valid (FR-031), and an input that
+exists but does not read, or that a sealed manifest lists and its snapshot lacks, is never read as absent. A
+`since_version` that names no sealed version is the one refusal of the call, `impact.version_unknown` (FR-064).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 
+from benchhand_contracts.models.record.common_schema import Version
+from pydantic import ValidationError
+
+from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.digest import MANIFEST
 from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import (
-    current_geometry,
+    SNAPSHOT_MANUFACTURING,
+    current_models,
     read_snapshot,
     sealed_manifest,
     version_geometry,
@@ -39,6 +47,14 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree, legacy_tree
 
 VERSION_UNKNOWN = "impact.version_unknown"
+UNREADABLE = "record.unreadable"
+# The snapshot inputs `read_snapshot` leaves out when they are absent: a part.yaml and a manufacturing document.
+_OPTIONAL_INPUT = re.compile(
+    rf"parts/[^/]+/part\.yaml|manufacturing/(?:{'|'.join(SNAPSHOT_MANUFACTURING)})\.yaml"
+)
+# The nesting problems that make the inventory's placements a guess: it composes a subassembly under an unknown
+# parent as a root, and leaves one on or below a cycle unplaced, naming neither in a finding of its own.
+_GUESSED_NESTING = frozenset({nesting.PARENT_UNKNOWN, nesting.CYCLE})
 
 
 @dataclass(frozen=True)
@@ -75,18 +91,21 @@ class NoSide:
 
 
 def _inventory_problems(record: Record, placed: Inventory, findings: list[Finding]) -> tuple[Finding, ...]:
-    """The findings that refuse `placed`: each inventory problem except an occurrence of a missing part, which
-    alone refuses no inventory, and each cycle of subassembly parent links. The inventory leaves an occurrence
-    on or below such a cycle unplaced and names it in no finding of its own."""
-    cycles = [found for found in nesting.check(record.assembly, placed) if found.code == nesting.CYCLE]
-    return (*(found for found in findings if found.code != UNKNOWN_PART), *cycles)
+    """The findings that refuse `placed`, none when it stands. A refused inventory gives each problem except an
+    occurrence of a missing part, which alone refuses no inventory; any inventory adds each unknown subassembly
+    parent and each cycle of parent links (`_GUESSED_NESTING`), which refuse it even when it is not refused."""
+    nested = [found for found in nesting.check(record.assembly, placed) if found.code in _GUESSED_NESTING]
+    if not (placed.refused or nested):
+        return ()
+    return (*(found for found in findings if found.code != UNKNOWN_PART), *nested)
 
 
 def _side(record: Record, geometry: Mapping[str, str | None], since: Since | None = None) -> Side | NoSide:
     """`record` as a side, or the problems of its broken inventory (FR-031)."""
     placed, findings = inventory(record.assembly, record.parts)
-    if placed.refused:
-        return NoSide(_inventory_problems(record, placed, findings))
+    problems = _inventory_problems(record, placed, findings)
+    if problems or placed.refused:
+        return NoSide(problems)
     return Side(record, placed, dict(geometry), since)
 
 
@@ -95,13 +114,36 @@ def record_side(record: Record, geometry: Mapping[str, str | None]) -> Side | No
     return _side(record, geometry)
 
 
+def _current_geometry(root: Path) -> dict[str, str | None] | NoSide:
+    """PN -> sha256 of each current model source, or a finding for each one that exists and does not read: an
+    absent model has no geometry, an unreadable one is never hashed as absent."""
+    try:
+        models = current_models(root)
+    except OSError:
+        return NoSide((error(UNREADABLE, "design/parts", "the part folders cannot be listed"),))
+    unread = [
+        error(UNREADABLE, rel, f"{rel} {state.problem}") for rel, state in models.items() if state.problem
+    ]
+    if unread:
+        return NoSide(tuple(unread))
+    return {PurePosixPath(rel).parent.name: state.sha256 for rel, state in models.items()}
+
+
 def current_side(root: Path, record: Record) -> Side | NoSide:
     """`record`, the current record of the project at `root`, with the geometry of its model sources now."""
-    try:
-        geometry = current_geometry(root)
-    except OSError:
-        return NoSide((error("record.unreadable", "design/parts", "the part folders cannot be listed"),))
+    geometry = _current_geometry(root)
+    if isinstance(geometry, NoSide):
+        return geometry
     return _side(record, geometry)
+
+
+def _is_label(version: str) -> bool:
+    """Whether `version` is a version label (record/common `version`), which a path may be built from."""
+    try:
+        Version.model_validate(version)
+    except ValidationError:
+        return False
+    return True
 
 
 def _version_unknown(version: str) -> NoSide:
@@ -109,11 +151,40 @@ def _version_unknown(version: str) -> NoSide:
     return NoSide((error(VERSION_UNKNOWN, where, f"{version} names no sealed version"),), refused=True)
 
 
-def _in_snapshot(snapshot: str, found: Finding) -> Finding:
-    """`found`, a finding of a snapshot document, with its path under the snapshot folder, not design/."""
-    if (found.path or "").startswith(f"{snapshot}/"):
+def _not_a_label(version: str) -> NoSide:
+    """The refusal of a `version` that is no version label, at a fixed path: one built from it can break Finding."""
+    where = f"{SEALED_ROOT}/versions"
+    return NoSide((error(VERSION_UNKNOWN, where, f"{version!r} is not a version label"),), refused=True)
+
+
+def _rebased(snapshot: str, found: Finding) -> Finding:
+    """`found` with its path under the snapshot folder: a snapshot document names its path relative to the
+    snapshot, the inventory names the design/ path of the current record."""
+    path = found.path or ""
+    if path.startswith(f"{snapshot}/"):
         return found
-    return found.model_copy(update={"path": f"{snapshot}/{found.path}"})
+    return found.model_copy(update={"path": f"{snapshot}/{path.removeprefix(f'{documents.DESIGN}/')}"})
+
+
+def _in_snapshot(snapshot: str, findings: Iterable[Finding]) -> NoSide:
+    """No side, for `findings` of the snapshot folder `snapshot`, each with its path under that folder."""
+    return NoSide(tuple(_rebased(snapshot, found) for found in findings))
+
+
+def _unloaded(snapshot: str, manifest: Mapping[str, Any], record: Record) -> list[Finding]:
+    """A `record.missing` finding for each snapshot input the manifest lists that `record` did not load from it.
+    `read_snapshot` leaves an absent optional input out, which only a snapshot that never held it may lack."""
+    loaded = {f"parts/{pn}/part.yaml" for pn in record.parts} | {
+        f"manufacturing/{name}.yaml" for name in SNAPSHOT_MANUFACTURING if name in record.manufacturing
+    }
+    listed = sorted(
+        key.removeprefix("record/") for key in manifest.get("files") or {} if key.startswith("record/")
+    )
+    return [
+        error("record.missing", f"{snapshot}/{rel}", f"the version's manifest lists {rel}, which is missing")
+        for rel in listed
+        if _OPTIONAL_INPUT.fullmatch(rel) and rel not in loaded
+    ]
 
 
 def _snapshot_side(tree: LegacyTree, current: Record, version: str) -> Side | NoSide:
@@ -127,14 +198,20 @@ def _snapshot_side(tree: LegacyTree, current: Record, version: str) -> Side | No
     try:
         record = read_snapshot(tree, snapshot, current)
     except RecordError as failure:
-        return NoSide(tuple(_in_snapshot(snapshot, found) for found in failure.findings()))
-    since = Since(version, manifest.sha256)
-    return _side(record, version_geometry(manifest.data), since)
+        return _in_snapshot(snapshot, failure.findings())
+    unloaded = _unloaded(snapshot, manifest.data, record)
+    if unloaded:
+        return NoSide(tuple(unloaded))
+    found = _side(record, version_geometry(manifest.data), Since(version, manifest.sha256))
+    return _in_snapshot(snapshot, found.findings) if isinstance(found, NoSide) else found
 
 
 def _version_side(tree: LegacyTree | None, current: Record, version: str) -> Side | NoSide:
     if tree is None:
         return _version_unknown(version)
+    if tree.unopened is not None:
+        message = f"{SEALED_ROOT}/ cannot be opened: {tree.unopened.strerror or tree.unopened}"
+        return NoSide((error(UNREADABLE, SEALED_ROOT, message),))
     sealed = f"{SEALED_ROOT}/versions/{version}"
     try:
         return _snapshot_side(tree, current, version)
@@ -144,15 +221,18 @@ def _version_side(tree: LegacyTree | None, current: Record, version: str) -> Sid
         found = refused.refusal.finding
         return NoSide((found if found.path else found.model_copy(update={"path": sealed}),))
     except (OSError, ValueError, RecursionError):
-        return NoSide((error("record.unreadable", sealed, f"{version} does not read"),))
+        return NoSide((error(UNREADABLE, sealed, f"{version} does not read"),))
 
 
 def version_side(root: Path, current: Record, version: str, *, legacy_record: bool = False) -> Side | NoSide:
     """Sealed `version` of the project at `root`, whose current record is `current`: the record snapshot it was
     built from, with the current ledgers and decisions, and the geometry its manifest names. The sealed history
-    lies under hw/ and is read only with `legacy_record`; with it off, every version is unknown.
+    lies under hw/ and is read only with `legacy_record`; with it off, every version is unknown. A `version`
+    that is no version label is unknown, and nothing is opened for it.
 
     STUB(bhn-bhx6m): reads the prototype's version folder through spec 007's `read_snapshot` and
     `version_geometry` until spec 003's sealed-version reader replaces them."""
+    if not _is_label(version):
+        return _not_a_label(version)
     with legacy_tree(ProjectLayout(root, legacy_record=legacy_record)) as tree:
         return _version_side(tree, current, version)
