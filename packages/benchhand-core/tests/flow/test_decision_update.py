@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from benchhand_core.flow import decisions
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import (
     MAX_SLUG,
@@ -21,9 +22,9 @@ from benchhand_core.flow.decisions import (
     slug_of,
     update_decision,
 )
-from benchhand_core.flow.findings import CONFLICT, UNKNOWN_DECISION
+from benchhand_core.flow.findings import CONFLICT, READ_BACK, UNKNOWN_DECISION
 from benchhand_core.record import documents, store
-from benchhand_core.record.errors import RecordError
+from benchhand_core.record.errors import RecordError, RecordTransactionError, WorkLimit
 from benchhand_core.record.model import as_json
 
 DECISIONS = documents.DECISIONS_DIR
@@ -162,6 +163,7 @@ REFUSED = {
         "decision.reference",
     ),
     "a slug that isn't lowercase words": (DecisionUpdate("DR-002", slug="Not A Slug"), "decision.file_name"),
+    "a slug past the length cap": (DecisionUpdate("DR-002", slug="a" * (MAX_SLUG + 1)), "decision.file_name"),
     "a title with no letter": (DecisionUpdate("DR-002", title="???"), "decision.file_name"),
     "a title over a line": (DecisionUpdate("DR-002", title="two\nlines"), "record.schema"),
 }
@@ -194,8 +196,6 @@ def test_a_decision_that_does_not_read_is_not_updated(lamp_arm: Path) -> None:
 def test_a_file_edited_after_the_call_read_it_refuses_the_update_and_is_kept(cited: Path) -> None:
     """A save between the session's read and the commit gives `flow.write.conflict`; neither the rename nor any
     rewrite is made, and the editor's save stands. Driven through the session, the way the engine's calls are."""
-    from benchhand_core.flow import decisions
-
     with boundary(cited).write(decisions._linked_files) as session:
         files = session.state.files
         old_path = f"{DECISIONS}/{PINS}"
@@ -203,11 +203,183 @@ def test_a_file_edited_after_the_call_read_it_refuses_the_update_and_is_kept(cit
         updated = decisions._updated(current, DecisionUpdate("DR-003", slug="pivot-pins"), {"DR-004"})
         (cited / NOTE).write_text((cited / NOTE).read_text() + "# edited by hand\n", encoding="utf-8")
         edited = tree(cited)
-        rewrites = decisions._rewrites(files, old_path, PINS, updated.file_name)
+        rewrites = decisions._rewrites(files, old_path, f"{DECISIONS}/{updated.file_name}")
         outcome = session.commit_update(old_path, updated, rewrites)
 
     assert [finding.code for finding in outcome.findings] == [CONFLICT]
     assert tree(cited) == edited
+
+
+def test_a_link_with_a_host_or_to_a_same_named_file_elsewhere_is_not_rewritten(cited: Path) -> None:
+    """Only the link that resolves to the old decision file changes: the URL and the file of another folder that
+    share its name stay as they were."""
+    with (cited / NOTE).open("a", encoding="utf-8") as note:
+        note.write(f"# [web](https://example.com/{PINS}) [other](../../other/{PINS})\n")
+
+    outcome = update_decision(boundary(cited), DecisionUpdate("DR-003", slug="pivot-pins"))
+
+    assert outcome.findings == ()
+    text = (cited / NOTE).read_text(encoding="utf-8")
+    assert f"[web](https://example.com/{PINS}) [other](../../other/{PINS})" in text
+    assert "../../decisions/DR-003-pivot-pins.md)" in text
+
+
+def test_a_decision_file_removed_between_the_listing_and_the_read_is_a_conflict(
+    cited: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An editor that moves the decision after the call listed it gives `flow.write.conflict`, not a crash; the
+    update writes nothing."""
+    target = cited / DECISIONS / PINS
+    real = decisions.read_confined
+
+    def vanishing(root: object, path: str, **bound: int) -> bytes | None:
+        if path == f"{DECISIONS}/{PINS}":
+            target.unlink()
+        return real(root, path, **bound)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(decisions, "read_confined", vanishing)
+    before = tree(cited)
+    del before[f"{DECISIONS}/{PINS}"]
+
+    outcome = update_decision(boundary(cited), DecisionUpdate("DR-003", title="A later title"))
+
+    assert outcome.decision is None and [finding.code for finding in outcome.findings] == [CONFLICT]
+    assert tree(cited) == before
+
+
+def test_a_failure_of_the_record_transaction_is_a_finding_and_writes_nothing(
+    cited: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`record.transaction_too_large` and the transaction's other refusals come back as findings."""
+
+    def too_large(*_: object, **__: object) -> None:
+        raise RecordTransactionError(
+            store.TXN_JOURNAL, "the journal would pass its cap", code=store.TRANSACTION_TOO_LARGE
+        )
+
+    monkeypatch.setattr(store, "_apply", too_large)
+    before = tree(cited)
+
+    outcome = update_decision(boundary(cited), DecisionUpdate("DR-003", slug="pivot-pins"))
+
+    assert outcome.decision is None and outcome.rewritten == ()
+    assert [finding.code for finding in outcome.findings] == [store.TRANSACTION_TOO_LARGE]
+    assert tree(cited) == before
+
+
+def test_a_committed_update_whose_read_back_fails_says_it_was_committed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An editor saves the new file between the commit and the read-back: the outcome is not the refusal that
+    says nothing was written. It carries the decision as written, with `flow.decision.read_back`."""
+    new_path = lamp_arm / DECISIONS / "DR-003-pivot-pins.md"
+    real = decisions.read_confined
+
+    def saving(root: object, path: str, **bound: int) -> bytes | None:
+        if new_path.exists():
+            new_path.write_text(new_path.read_text(encoding="utf-8") + "\nedited by hand\n", encoding="utf-8")
+        return real(root, path, **bound)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(decisions, "read_confined", saving)
+
+    outcome = update_decision(boundary(lamp_arm), DecisionUpdate("DR-003", slug="pivot-pins"))
+
+    assert [finding.code for finding in outcome.findings] == [READ_BACK]
+    assert outcome.decision is not None and outcome.decision.file_name == "DR-003-pivot-pins.md"
+    assert new_path.is_file() and not (lamp_arm / DECISIONS / PINS).exists()
+    assert "edited by hand" in new_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        DecisionUpdate("DR-002", title="LEAKED-title\nsecond line"),
+        DecisionUpdate("DR-002", status="LEAKED-status"),
+        DecisionUpdate("DR-002", slug="LEAKED slug"),
+    ],
+    ids=["title", "status", "slug"],
+)
+def test_a_refusal_carries_the_code_and_the_file_but_not_the_rejected_value(
+    lamp_arm: Path, update: DecisionUpdate
+) -> None:
+    """The finding is on the decision's own file, so it quotes neither the value nor a file name made from it."""
+    name = next((lamp_arm / DECISIONS).glob("DR-002-*.md")).name
+
+    outcome = update_decision(boundary(lamp_arm), update)
+
+    assert outcome.decision is None and outcome.findings
+    assert not any("LEAKED" in finding.model_dump_json().upper() for finding in outcome.findings)
+    assert {finding.path for finding in outcome.findings} == {f"{DECISIONS}/{name}"}
+
+
+def test_a_front_matter_id_that_mismatches_its_file_name_is_not_quoted(lamp_arm: Path) -> None:
+    path = lamp_arm / DECISIONS / PINS
+    path.write_text(path.read_text(encoding="utf-8").replace("id: DR-003", "id: DR-077", 1), encoding="utf-8")
+
+    outcome = update_decision(boundary(lamp_arm), DecisionUpdate("DR-003", title="Another title"))
+
+    assert [finding.code for finding in outcome.findings] == ["decision.id_mismatch"]
+    assert "DR-077" not in outcome.findings[0].model_dump_json()
+
+
+def test_a_replacement_whose_file_does_not_read_is_refused(lamp_arm: Path) -> None:
+    """A file named for DR-004 that holds no decision is not a decision that can replace DR-002."""
+    replacement = next((lamp_arm / DECISIONS).glob("DR-004-*.md"))
+    replacement.write_text("no front matter here\n", encoding="utf-8")
+    before = tree(lamp_arm)
+
+    outcome = update_decision(
+        boundary(lamp_arm), DecisionUpdate("DR-002", status="superseded", superseded_by=("DR-004",))
+    )
+
+    assert outcome.decision is None and [finding.code for finding in outcome.findings] == [
+        "decision.reference"
+    ]
+    assert tree(lamp_arm) == before
+
+
+@pytest.fixture
+def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The project path of each file the update's snapshot reads."""
+    read: list[str] = []
+    real = decisions.read_confined
+
+    def spy(root: object, path: str, **bound: int) -> bytes | None:
+        read.append(path)
+        return real(root, path, **bound)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(decisions, "read_confined", spy)
+    return read
+
+
+@pytest.mark.parametrize(
+    "update",
+    [DecisionUpdate("DR-003", status="accepted"), DecisionUpdate("DR-003", title="Press-fit pivot pins!")],
+    ids=["status only", "same slug"],
+)
+def test_an_update_that_keeps_the_slug_reads_the_decision_alone(
+    lamp_arm: Path, reads: list[str], update: DecisionUpdate
+) -> None:
+    outcome = update_decision(boundary(lamp_arm), update)
+
+    assert outcome.findings == ()
+    assert set(reads) == {f"{DECISIONS}/{PINS}"}
+
+
+def test_a_rename_that_reads_past_the_byte_cap_is_refused_and_writes_nothing(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cap = WorkLimit("record.link_bytes", (lamp_arm / DECISIONS / PINS).stat().st_size + 500, "bytes")
+    monkeypatch.setattr(decisions, "MAX_LINKED_BYTES", cap)
+    before = tree(lamp_arm)
+    assert sum(len(data) for data in before.values()) > cap.value
+
+    renamed = update_decision(boundary(lamp_arm), DecisionUpdate("DR-003", slug="pivot-pins"))
+
+    assert renamed.decision is None and [finding.code for finding in renamed.findings] == ["record.too_large"]
+    assert renamed.findings[0].subject == "record.link_bytes"
+    assert tree(lamp_arm) == before
+    assert update_decision(boundary(lamp_arm), DecisionUpdate("DR-003", status="accepted")).findings == ()
 
 
 def test_the_next_new_decision_still_takes_the_number_after_the_highest(lamp_arm: Path) -> None:
@@ -221,7 +393,9 @@ def test_the_next_new_decision_still_takes_the_number_after_the_highest(lamp_arm
 
 # --- rewrite_links, slug_of ---------------------------------------------------------------------------------
 
-OLD, NEW = "DR-003-old.md", "DR-003-new.md"
+OLD, NEW = f"{DECISIONS}/DR-003-old.md", f"{DECISIONS}/DR-003-new.md"
+FROM_DECISIONS = f"{DECISIONS}/index.md"
+FROM_PARTS = f"{documents.PARTS_DIR}/x.md"
 
 
 @pytest.mark.parametrize(
@@ -242,7 +416,7 @@ OLD, NEW = "DR-003-old.md", "DR-003-new.md"
     ],
 )
 def test_rewrite_links_changes_the_links_to_the_old_name_only(text: str, expected: str) -> None:
-    assert rewrite_links(text, OLD, NEW) == expected
+    assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == expected
 
 
 @pytest.mark.parametrize(
@@ -256,7 +430,42 @@ def test_rewrite_links_changes_the_links_to_the_old_name_only(text: str, expecte
     ],
 )
 def test_rewrite_links_leaves_what_is_not_a_link_to_the_old_name(text: str) -> None:
-    assert rewrite_links(text, OLD, NEW) == text
+    assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[a](https://example.com/DR-003-old.md)",
+        "[a](https://example.com/design/decisions/DR-003-old.md#x)",
+        "[a](//example.com/DR-003-old.md)",
+        "[a](/DR-003-old.md)",
+        "[a](/design/decisions/DR-003-old.md)",
+        "[a](mailto:x/DR-003-old.md)",
+        "[a](../parts/DR-003-old.md)",
+        "[a](sub/DR-003-old.md)",
+        "[a]: https://example.com/DR-003-old.md\n",
+        "[a]: ../parts/DR-003-old.md\n",
+    ],
+)
+def test_rewrite_links_leaves_a_url_and_a_file_elsewhere_with_the_same_name(text: str) -> None:
+    assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == text
+
+
+def test_rewrite_links_resolves_a_link_from_the_folder_of_its_own_document() -> None:
+    """The same text is a link to the old decision from `design/parts/` only when it climbs to `decisions/`."""
+    assert rewrite_links("[a](../decisions/DR-003-old.md)", FROM_PARTS, OLD, NEW) == (
+        "[a](../decisions/DR-003-new.md)"
+    )
+    assert rewrite_links("[a](DR-003-old.md)", FROM_PARTS, OLD, NEW) == "[a](DR-003-old.md)"
+
+
+def test_rewrite_links_closes_a_fence_only_with_a_run_as_long_as_its_opener() -> None:
+    """A three-backtick line inside a four-backtick fence is code, so the link after it stays; the run that is
+    as long closes it, and a tilde run does not."""
+    text = "````\n```\n[a](DR-003-old.md)\n~~~~\n[b](DR-003-old.md)\n````\n[c](DR-003-old.md)\n"
+    expected = "````\n```\n[a](DR-003-old.md)\n~~~~\n[b](DR-003-old.md)\n````\n[c](DR-003-new.md)\n"
+    assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == expected
 
 
 @pytest.mark.parametrize(

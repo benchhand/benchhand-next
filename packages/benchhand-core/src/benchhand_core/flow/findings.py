@@ -163,7 +163,7 @@ SUMMARIES: Mapping[str, str] = {
     CONFLICT: "a file changed or conflicts with the flow write",
     MIGRATED_GATE: "only record migrate writes a migrated_gate trace",
     UNKNOWN_DECISION: "no decision file holds the id the call names",
-    READ_BACK: "a decision file read back after its update differs from what the update wrote",
+    READ_BACK: "a decision update was committed, but the file read back after it differs from what it wrote",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",
     UNVALIDATED: "the record can't be validated, so no evaluation reads it",

@@ -227,6 +227,8 @@ class WriteSession:
             return WriteOutcome(None, (error(CONFLICT, safe_path(taken.path), _TAKEN),))
         except _REFUSED as failure:  # before the transaction's writes: nothing is written
             return WriteOutcome(None, _refused(failure))
+        except RecordError as failure:  # the transaction's own refusal, such as record.transaction_too_large
+            return WriteOutcome(None, tuple(failure.findings()))
 
     def _changed(self) -> list[str]:
         root = self._boundary.root

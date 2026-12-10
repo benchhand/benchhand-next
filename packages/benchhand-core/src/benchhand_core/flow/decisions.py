@@ -14,9 +14,12 @@ decision writer (AP-1) replaces the default through the engine's argument.
 `update_decision` changes a decision that exists: its title, its status, and its slug. It is one write boundary
 session, so one record transaction under the project lock. A title change takes the slug of the new title unless
 the update names one; a slug that changes renames the file, and every Markdown link to the old file name in the
-project's `design/` documents is rewritten to the new one, in that same transaction. Links in code spans and
-fenced blocks are left alone (research R7). The decision keeps its id, so a citation by id needs no rewrite.
-The call then reads the decision back from disk. A refused update changes nothing.
+project's `design/` documents is rewritten to the new one, in that same transaction. Only a relative link that
+resolves, from its own document, to the old decision file is rewritten; a link with a scheme or a host, an
+absolute link, and a link to a same-named file elsewhere stay. Links in code spans and fenced blocks are left
+alone (research R7). The decision keeps its id, so a citation by id needs no rewrite. The call then reads the
+decision back from disk. A refused update changes nothing; an update committed but not verified by the read-back
+says so (`flow.decision.read_back`).
 
 Not here, because the main line has not built it: the regeneration of `design/decisions/index.md` (spec 012,
 FR-008, task `bhn-pu2`). An index that exists is a document like any other, so its links are rewritten.
@@ -25,6 +28,7 @@ FR-008, task `bhn-pu2`). An index that exists is a document like any other, so i
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -33,9 +37,15 @@ from typing import Protocol
 
 from benchhand_contracts import Finding
 
-from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
-from benchhand_core.flow.files import FlowFileError, ProjectAnchor, read_confined, root_path
-from benchhand_core.flow.findings import READ_BACK, UNKNOWN_DECISION
+from benchhand_core.flow.boundary import (
+    FileReader,
+    JournalRefusedError,
+    SnapshotReadError,
+    WriteBoundary,
+    WriteSession,
+)
+from benchhand_core.flow.files import FlowFileError, ProjectAnchor, decision_files, read_confined, root_path
+from benchhand_core.flow.findings import CONFLICT, READ_BACK, UNKNOWN_DECISION
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError, WorkLimit
 from benchhand_core.record.finding import error
@@ -50,12 +60,28 @@ from benchhand_core.record.store import (
 
 MAX_LINKED_FILES = WorkLimit("record.link_files", 2000, "files")
 """The most `.md` and `.yaml` files of `design/` that one update reads for links to rewrite."""
+MAX_LINKED_BYTES = WorkLimit("record.link_bytes", 64 * 1024 * 1024, "bytes")
+"""The most bytes of files one update reads for links to rewrite, in all."""
 MAX_SLUG = 100  # characters of a slug taken from a title, so a file name stays short
 _LINKED_SUFFIXES = (".md", ".yaml")
 _UNKNOWN = "no decision file holds this id"
 _NO_SLUG = "the title has no letter or digit a file name can take; name the slug"
-_SELF_OR_MISSING = "superseded_by names the decision itself or one no file holds"
-_READ_BACK = "the decision file read back differs from what the update wrote"
+_SELF_OR_MISSING = "superseded_by names the decision itself or one no readable decision file holds"
+_SLUG_TOO_LONG = "the slug is past the length a file name takes here; name a shorter one"
+_VANISHED = "the decision file was moved or removed after the call listed it"
+_READ_BACK = "the update was committed, but the decision file read back differs from what it wrote"
+_REFUSED_UPDATE = "the decision update was refused"
+# The message of each refusal code an update takes from the record store, fixed so that a finding never quotes the
+# rejected value (spec 005, FR-082); a code not here gets `_REFUSED_UPDATE`.
+_FIXED_MESSAGES = {
+    "record.schema": "a field of the decision doesn't match its contract",
+    "record.unreadable": "the decision file can't be read",
+    "record.version_unsupported": "the decision's record_version isn't supported",
+    "record.too_large": "the decision file is past the record's size limit",
+    "decision.file_name": "a decision file is named DR-###-<slug>.md, the slug lowercase words joined by -",
+    "decision.id_mismatch": "the front matter id doesn't match the file name",
+    "decision.reference": _SELF_OR_MISSING,
+}
 
 
 class DecisionWriter(Protocol):
@@ -95,8 +121,10 @@ class DecisionUpdate:
 @dataclass(frozen=True)
 class UpdateOutcome:
     """The decision as read back from disk after the update, or None with the findings that refused it, in
-    which case nothing was written. `rewritten` is the project path of each other file whose links to the old
-    file name were rewritten."""
+    which case nothing was written. With a `flow.decision.read_back` finding, `decision` is instead the decision
+    as the update wrote it: the update was committed, and the read-back could not confirm it, since an editor
+    saved the file or removed the old one meanwhile. `rewritten` is the project path of each other file whose
+    links to the old file name were rewritten."""
 
     decision: Decision | None
     findings: tuple[Finding, ...] = ()
@@ -114,35 +142,52 @@ def slug_of(title: str) -> str:
     return slug
 
 
-_FENCE = re.compile(r" {0,3}(```|~~~)")
+_FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})")
+_FENCE_CLOSE = re.compile(r" {0,3}(`+|~+)[ \t]*\r?\n?")
 _CODE_SPAN = re.compile(r"(`+).+?\1")
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+_INLINE_LINK = re.compile(r"(?P<lead>\]\(\s*<?)(?P<path>[^()\s<>#?]*)(?=[#?)>\s])")
+_LINK_DEFINITION = re.compile(r"^(?P<lead> {0,3}\[[^\]]+\]:\s*<?)(?P<path>[^\s<>#?]*)(?=[#?>\s]|$)")
 
 
-def rewrite_links(text: str, old_name: str, new_name: str) -> str:
-    """`text` with each Markdown link to the file `old_name` pointing at `new_name`, its folder and its
-    `#fragment` kept: an inline link `[x](path/old.md)` and a reference definition `[x]: path/old.md`. Text in a
-    code span or a fenced block is left alone."""
-    name = re.escape(old_name)
-    inline = re.compile(rf"(\]\(\s*<?(?:[^()\s<>]*/)?){name}(?=[#?)>\s])")
-    definition = re.compile(rf"^( {{0,3}}\[[^\]]+\]:\s*<?(?:[^\s<>]*/)?){name}(?=[#?>\s]|$)")
-
-    def rewrite(piece: str) -> str:
-        return definition.sub(
-            lambda found: found[1] + new_name, inline.sub(lambda found: found[1] + new_name, piece)
-        )
-
+def rewrite_links(text: str, citing_path: str, old_path: str, new_path: str) -> str:
+    """`text`, the content of the project file `citing_path`, with each Markdown link to the file `old_path`
+    pointing at `new_path`, which is in the same folder: an inline link `[x](path/old.md)` and a reference
+    definition `[x]: path/old.md`. Its folder form and its `#fragment` are kept. Only a relative link that resolves
+    from the folder of `citing_path` to `old_path` changes; a link with a scheme or a host, an absolute link, and
+    one to a file of another folder with the same name stay. Text in a code span or a fenced block is left alone.
+    A fenced block ends at a line of the opening fence's character, at least as long as the opening one."""
+    rewrite = _link_rewriter(citing_path, old_path, PurePosixPath(new_path).name)
     fence: str | None = None
     lines = []
     for line in text.splitlines(keepends=True):
-        opening = _FENCE.match(line)
-        if fence is None and opening:
+        if fence is not None:
+            fence = None if _closes(fence, line) else fence
+        elif opening := _FENCE_OPEN.match(line):
             fence = opening[1]
-        elif fence is not None and line.lstrip().startswith(fence):
-            fence = None
-        elif fence is None:
+        else:
             line = _outside_code_spans(line, rewrite)
         lines.append(line)
     return "".join(lines)
+
+
+def _closes(fence: str, line: str) -> bool:
+    closing = _FENCE_CLOSE.fullmatch(line)
+    return closing is not None and closing[1][0] == fence[0] and len(closing[1]) >= len(fence)
+
+
+def _link_rewriter(citing_path: str, old_path: str, new_name: str) -> Callable[[str], str]:
+    folder = posixpath.dirname(citing_path)
+    old_name = PurePosixPath(old_path).name
+
+    def swap(found: re.Match[str]) -> str:
+        target = found["path"]
+        local = not (target.startswith("/") or _SCHEME.match(target))
+        if local and posixpath.normpath(posixpath.join(folder, target)) == old_path:
+            return found["lead"] + target[: -len(old_name)] + new_name
+        return found[0]
+
+    return lambda piece: _LINK_DEFINITION.sub(swap, _INLINE_LINK.sub(swap, piece))
 
 
 def _outside_code_spans(line: str, rewrite: Callable[[str], str]) -> str:
@@ -181,10 +226,12 @@ def _decision_paths(files: Mapping[str, bytes | None]) -> dict[str, list[str]]:
     return held
 
 
-def _new_slug(current: Decision, update: DecisionUpdate) -> str:
+def _new_slug(current_slug: str, update: DecisionUpdate) -> str:
     if update.slug is not None:
+        if len(update.slug) > MAX_SLUG:
+            raise RecordError(documents.DECISIONS_DIR, _SLUG_TOO_LONG, code="decision.file_name")
         return update.slug
-    return slug_of(update.title) if update.title is not None else current.slug
+    return slug_of(update.title) if update.title is not None else current_slug
 
 
 def _data_of(current: Decision, update: DecisionUpdate) -> dict[str, object]:
@@ -200,46 +247,68 @@ def _data_of(current: Decision, update: DecisionUpdate) -> dict[str, object]:
     return data
 
 
-def _check_replacements(
-    current: Decision, update: DecisionUpdate, data: Mapping[str, object], known: set[str]
-) -> None:
-    """A status or a `superseded_by` in `update` leaves a superseded decision that names the decisions that
-    replace it, each another decision a file holds (spec 012, FR-013)."""
-    if update.status is None and update.superseded_by is None:
+def _check_replacements(current: Decision, update: DecisionUpdate, known: set[str]) -> None:
+    """A `superseded_by` in `update` names only other decisions that the snapshot holds in a readable file
+    (spec 012, FR-013). The replacements a decision already names are not read again."""
+    if update.superseded_by is None:
         return
-    path = documents.decision_path(current.file_name)
-    cited = data.get("superseded_by")
-    if isinstance(cited, list) and any(ref == current.id or ref not in known for ref in cited):
-        raise RecordError(path, _SELF_OR_MISSING, code="decision.reference")
+    if any(ref == current.id or ref not in known for ref in update.superseded_by):
+        raise RecordError(
+            documents.decision_path(current.file_name), _SELF_OR_MISSING, code="decision.reference"
+        )
 
 
 def _updated(current: Decision, update: DecisionUpdate, known: set[str]) -> Decision:
     """`current` with `update` applied, checked as a read of its new file checks it, with its body's links to its
-    own old file name rewritten when the slug changes."""
+    own old file name rewritten when the slug changes. `known` is the id of each replacement the update names that
+    the snapshot holds in a readable decision file."""
     data = _data_of(current, update)
-    slug = _new_slug(current, update)
+    slug = _new_slug(current.slug, update)
     body = current.body
     if slug != current.slug:
-        body = rewrite_links(body, current.file_name, f"{current.id}-{slug}.md")
+        old_path = documents.decision_path(current.file_name)
+        body = rewrite_links(body, old_path, old_path, documents.decision_path(f"{current.id}-{slug}.md"))
     updated = decision_from_text(f"{current.id}-{slug}.md", join_front_matter(data, body))
-    _check_replacements(current, update, data, known)
+    _check_replacements(current, update, known)
     return updated
 
 
-def _rewrites(files: Mapping[str, bytes | None], skip: str, old_name: str, new_name: str) -> dict[str, str]:
-    """The new text of each file but `skip` whose links to `old_name` change; one that isn't UTF-8 has none."""
+def _rewrites(files: Mapping[str, bytes | None], old_path: str, new_path: str) -> dict[str, str]:
+    """The new text of each file but the decision file `old_path` whose links to it change to `new_path`; one that
+    isn't UTF-8 has none."""
     found: dict[str, str] = {}
     for path, data in files.items():
-        if path == skip or data is None:
+        if path == old_path or data is None:
             continue
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             continue
-        rewritten = rewrite_links(text, old_name, new_name)
+        rewritten = rewrite_links(text, path, old_path, new_path)
         if rewritten != text:
             found[path] = rewritten
     return found
+
+
+def _reads(path: str, data: bytes) -> bool:
+    try:
+        decision_from_text(PurePosixPath(path).name, decoded_text(path, data))
+    except RecordError:
+        return False
+    return True
+
+
+def _readable_replacements(
+    files: Mapping[str, bytes | None], held: Mapping[str, list[str]], update: DecisionUpdate
+) -> set[str]:
+    """The id of each decision `update` names as a replacement that one file of the snapshot holds and that reads."""
+    known: set[str] = set()
+    for ref in update.superseded_by or ():
+        paths = held.get(ref, [])
+        data = files.get(paths[0]) if len(paths) == 1 else None
+        if data is not None and _reads(paths[0], data):
+            known.add(ref)
+    return known
 
 
 def _read_back(boundary: WriteBoundary, written: Decision, old_path: str) -> Decision | None:
@@ -258,6 +327,29 @@ def _finding(refusal: RecordError | FlowFileError | RecordTooLargeError) -> tupl
     return (refusal.finding(),) if isinstance(refusal, FlowFileError) else tuple(refusal.findings())
 
 
+def _fixed_findings(refusal: RecordError, path: str) -> tuple[Finding, ...]:
+    """The findings of `refusal` of the update of the decision file `path`, each with the fixed message of its
+    code and on `path`, so that none quotes a value of the update or of the file, nor a file name made from one;
+    the code and the field location stay."""
+    return tuple(
+        error(
+            found.code,
+            path,
+            _FIXED_MESSAGES.get(found.code, _REFUSED_UPDATE),
+            pointer=found.pointer,
+            line=found.line,
+            column=found.column,
+        )
+        for found in refusal.findings()
+    )
+
+
+def _committed_unverified(updated: Decision, rewrites: Mapping[str, str]) -> UpdateOutcome:
+    """The outcome of an update that was committed, when its read-back failed: the decision as written."""
+    finding = error(READ_BACK, documents.decision_path(updated.file_name), _READ_BACK)
+    return UpdateOutcome(updated, (finding,), tuple(rewrites))
+
+
 def _update(boundary: WriteBoundary, session: WriteSession, update: DecisionUpdate) -> UpdateOutcome:
     files = session.state.files
     held = _decision_paths(files)
@@ -265,28 +357,70 @@ def _update(boundary: WriteBoundary, session: WriteSession, update: DecisionUpda
     if len(paths) != 1:
         return UpdateOutcome(None, (error(UNKNOWN_DECISION, documents.DECISIONS_DIR, _UNKNOWN),))
     old_path = paths[0]
+    data = files[old_path]
+    if data is None:  # an editor moved or removed the file between the listing and the read
+        return UpdateOutcome(None, (error(CONFLICT, old_path, _VANISHED),))
     old_name = PurePosixPath(old_path).name
     try:
-        data = files[old_path]
-        assert data is not None  # a listed decision file was read
         current = decision_from_text(old_name, decoded_text(old_path, data))
-        updated = _updated(current, update, set(held))
+        updated = _updated(current, update, _readable_replacements(files, held, update))
     except RecordError as refusal:
-        return UpdateOutcome(None, _finding(refusal))
+        return UpdateOutcome(None, _fixed_findings(refusal, old_path))
     moved = updated.file_name != old_name
-    rewrites = _rewrites(files, old_path, old_name, updated.file_name) if moved else {}
+    new_path = documents.decision_path(updated.file_name)
+    rewrites = _rewrites(files, old_path, new_path) if moved else {}
     outcome = session.commit_update(old_path, updated, rewrites)
     if not outcome.written:
         return UpdateOutcome(None, outcome.findings)
     try:
         read = _read_back(boundary, updated, old_path)
-    except RecordError as refusal:
-        return UpdateOutcome(None, _finding(refusal))
+    except (RecordError, FlowFileError):
+        return _committed_unverified(updated, rewrites)
     if read is None:
-        return UpdateOutcome(
-            None, (error(READ_BACK, documents.decision_path(updated.file_name), _READ_BACK),)
-        )
+        return _committed_unverified(updated, rewrites)
     return UpdateOutcome(read, (), tuple(rewrites))
+
+
+def _renames(paths: list[str], update: DecisionUpdate) -> bool:
+    """Whether `update` gives the one decision file `paths` a new slug, judged from its file name alone."""
+    match = DECISION_FILE.fullmatch(PurePosixPath(paths[0]).name) if len(paths) == 1 else None
+    if match is None:
+        return False
+    try:
+        return _new_slug(match["slug"], update) != match["slug"]
+    except RecordError:  # the update reads the same refusal again, and gives it
+        return False
+
+
+def _listing(update: DecisionUpdate) -> Callable[[ProjectAnchor], list[str]]:
+    """The files `update` reads: the decision and each replacement it names, and, only when the slug changes,
+    every `.md` and `.yaml` file of `design/`, whose links are rewritten."""
+
+    def listing(at: ProjectAnchor) -> list[str]:
+        held = _decision_paths(dict.fromkeys(decision_files(at)))
+        named = dict.fromkeys((update.decision_id, *(update.superseded_by or ())))
+        paths = [path for key in named for path in held.get(key, [])]
+        if _renames(held.get(update.decision_id, []), update):
+            paths.extend(_linked_files(at))
+        return list(dict.fromkeys(paths))
+
+    return listing
+
+
+def _budgeted_reader() -> FileReader:
+    """A read of one file, `read_confined`, that refuses the file which takes the call's reads past
+    `MAX_LINKED_BYTES` in all."""
+    total = 0
+
+    def read(at: ProjectAnchor, path: str) -> bytes | None:
+        nonlocal total
+        data = read_confined(at, path)
+        total += len(data or b"")
+        if total > MAX_LINKED_BYTES.value:
+            raise RecordTooLargeError(documents.DESIGN, MAX_LINKED_BYTES)
+        return data
+
+    return read
 
 
 def update_decision(boundary: WriteBoundary, update: DecisionUpdate) -> UpdateOutcome:
@@ -297,12 +431,18 @@ def update_decision(boundary: WriteBoundary, update: DecisionUpdate) -> UpdateOu
 
     The call is refused, and nothing is written, for an id no file holds (`flow.decision.unknown`), a decision
     that doesn't read, a change the decision contract or its file name rule refuses, a `superseded` status
-    with no replacing decision a file holds, and a file that changed after the call read it
-    (`flow.write.conflict`)."""
+    with no replacing decision a readable file holds, a file that changed or vanished after the call read it
+    (`flow.write.conflict`), a record write that fails, and the files the rename reads past `MAX_LINKED_FILES` or
+    `MAX_LINKED_BYTES`. An update that was committed but could not be read back says so (`UpdateOutcome`).
+    A refusal's findings carry the code and the field location, and a fixed message, never a value."""
     try:
-        with boundary.write(_linked_files) as session:
+        with boundary.write(_listing(update), read=_budgeted_reader()) as session:
             return _update(boundary, session, update)
     except JournalRefusedError as refusal:
         return UpdateOutcome(None, _finding(refusal))
+    except SnapshotReadError as failure:
+        if not isinstance(failure.failure, (FlowFileError, RecordTooLargeError)):
+            raise
+        return UpdateOutcome(None, _finding(failure.failure))
     except (FlowFileError, RecordTooLargeError) as failure:
         return UpdateOutcome(None, _finding(failure))
