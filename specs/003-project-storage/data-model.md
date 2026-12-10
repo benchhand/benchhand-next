@@ -210,7 +210,27 @@ returns `pending` with its own job (FR-050).
 | `managed_files_restored[]` | each managed file the seal restored | FR-030 |
 | `staging_removed[]` | the job ids of the staged builds removed | FR-058 |
 | `staging_retained_bytes` | the bytes that staging still holds after the cleanup | FR-064 |
-| `recovered?` | the label of an interrupted seal that this seal completed first, with what it completed | FR-060 |
+| `recovered?` | `version`, the label of the interrupted seal that this seal completed first, and `completed[]`, the recovery steps below that it performed, each at most once, in the order of the list | FR-060 |
+
+**Recovery steps** (`recovered.completed[]`). Superseded by bead bhn-8r96: FR-060 listed the steps of a
+completed seal in prose only, and the payload gave them no identifiers. The identifiers are a closed set, in
+this order. A step is listed when recovery performed it. A step that the interrupted seal had already finished
+is not listed, and `completed` is empty when recovery found every step done. Nothing outside this set is ever
+listed.
+
+| Identifier | The step recovery performed | FR-060 |
+| --- | --- | --- |
+| `claim` | wrote the missing label claim, derived from the version folder | step 3 |
+| `carried_checks` | landed at least one check the intent lists, which hashed as the intent says and was not at its target yet | step 4 |
+| `managed_files` | restored at least one managed file | step 5 |
+| `staging_cleanup` | completed the staging cleanup of the interrupted seal, which removes its intent; a cleanup that failed with a warning is not listed | step 6 |
+
+Recovery doesn't verify the version's files or the published manifest as a step. A mismatch is
+`version.check_conflict` and nothing is completed. Garbage collection (FR-068) belongs to the seal's own
+step 6, not to recovery.
+
+History: `recovered?` was "the label of an interrupted seal that this seal completed first, with what it
+completed", and the contract held only `version` behind a stub.
 
 A refusal is the envelope's `refused` with a reason and a next action, or `error` with findings, never a
 payload (FR-052). A collection failure after the cleanup is a warning finding beside the payload (FR-068).

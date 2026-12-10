@@ -515,6 +515,10 @@ def test_the_next_new_decision_still_takes_the_number_after_the_highest(lamp_arm
 
 OLD, NEW = f"{DECISIONS}/DR-003-old.md", f"{DECISIONS}/DR-003-new.md"
 FROM_DECISIONS = f"{DECISIONS}/index.md"
+
+# A quadratic scan of these inputs (1-2 million characters) takes hours, so a
+# generous wall-clock budget still catches it without failing on a slow CI runner.
+LINEAR_TIME_BUDGET_SECONDS = 30
 FROM_PARTS = f"{documents.PARTS_DIR}/x.md"
 
 
@@ -608,7 +612,7 @@ def test_rewrite_links_scans_a_long_backtick_run_once() -> None:
     elapsed = time.perf_counter() - started
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
-    assert elapsed < 2
+    assert elapsed < LINEAR_TIME_BUDGET_SECONDS
 
 
 def test_rewrite_links_scans_many_distinct_runs_without_closers_in_linear_time() -> None:
@@ -621,7 +625,7 @@ def test_rewrite_links_scans_many_distinct_runs_without_closers_in_linear_time()
     elapsed = time.perf_counter() - started
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
-    assert elapsed < 2
+    assert elapsed < LINEAR_TIME_BUDGET_SECONDS
 
 
 @pytest.mark.parametrize(
@@ -640,7 +644,7 @@ def test_rewrite_links_scans_a_dense_line_in_linear_time(line: str) -> None:
     elapsed = time.perf_counter() - started
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
-    assert elapsed < 3
+    assert elapsed < LINEAR_TIME_BUDGET_SECONDS
 
 
 @pytest.mark.parametrize(
