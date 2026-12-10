@@ -5,14 +5,16 @@
 """Gate state, derived on every call and never stored (spec 001, research R10; data-model.md, "State
 transitions"; SC-009).
 
-The record's effective gate decisions (FR-061) are replayed in id order: each sets its gate to `approved`,
+The record's gate decisions are replayed in id order. An effective decision (FR-061) sets its gate to `approved`,
 `provisional` or `void`, and a VOID on gate G then reopens, as the gates stand at that moment, every other gate in
-G's stage and in each later stage for which the flow's `void_scope` holds. A reopened gate reads `open` until a later
-decision of its own: re-approving G restores no other gate. A failing full check or a MAJOR light-review finding on
-the version of a provisional or approved staged gate is a pending VOID, which readers see as `void` from the moment
-the result exists (FR-017), and which reopens the same way. `decided_gates` stops there: a provisional gate reads
-`provisional` until `activation.derive_gates` finds its full step holds on the same version and raises it to
-`full_passed` (FR-015). Nothing is cached: each call reads the decision records and the results again.
+G's stage and in each later stage for which the flow's `void_scope` holds. A superseded VOID still reopens at its
+place in the replay: superseding it replaces only G's own state. A reopened gate reads `open` until a later
+decision of its own: re-approving G restores no other gate. A failing full check or a MAJOR light-review
+finding on the version of a provisional or approved staged gate is a pending VOID, which readers see as `void` from
+the moment the result exists (FR-017), and which reopens the same way. `decided_gates` stops there: a provisional
+gate reads `provisional` until `activation.gate_context` finds a passing full check on the same version and its full
+step holding there, and raises it to `full_passed` (FR-015). Nothing is cached: each call reads the decision
+records and the results again.
 """
 
 from __future__ import annotations
@@ -78,8 +80,8 @@ def _number(decision_id: str) -> int:
     return int(decision_id.removeprefix("DR-"))
 
 
-def effective_gate_decisions(record: Record) -> list[GateDecision]:
-    """The record's gate decisions in id order, without those a later decision supersedes."""
+def _gate_decisions(record: Record) -> list[tuple[GateDecision, bool]]:
+    """The record's gate decisions in id order, each with whether a decision supersedes it."""
     gates = sorted(
         (
             decision.front
@@ -89,7 +91,12 @@ def effective_gate_decisions(record: Record) -> list[GateDecision]:
         key=lambda front: _number(front.id),
     )
     superseded = {old for front in gates for old in front.supersedes or ()}
-    return [front for front in gates if front.id not in superseded]
+    return [(front, front.id in superseded) for front in gates]
+
+
+def effective_gate_decisions(record: Record) -> list[GateDecision]:
+    """The record's gate decisions in id order, without those a later decision supersedes."""
+    return [front for front, superseded in _gate_decisions(record) if not superseded]
 
 
 def _pending_void(version: str, full_checks: Mapping[str, FullCheckFacts], facts: FactReader) -> bool:
@@ -152,16 +159,19 @@ def _reopen(
 
 
 def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, DerivedGate]:
-    """Every gate of `flow`, by id in flow order, after replaying `record`'s effective gate decisions in id order."""
+    """Every gate of `flow`, by id in flow order, after replaying `record`'s gate decisions in id order: each
+    effective one sets its gate's state, and every VOID, superseded or not, reopens at its place."""
     gates = {
         gate.id: DerivedGate(id=gate.id, kind=Kind(gate.kind), stage=gate.stage, state="open")
         for gate in flow.flow.gates
     }
-    for decision in effective_gate_decisions(record):
+    for decision, superseded in _gate_decisions(record):
         gate = gates.get(decision.gate)
         if gate is None:
             continue
-        gates[gate.id] = decided = _from_decision(gate, decision)
+        decided = _from_decision(gate, decision)
+        if not superseded:
+            gates[gate.id] = decided
         if decided.state == "void" and decided.version is not None:
             gates = _reopen(flow, cel, gates, decided)
     return gates
@@ -185,7 +195,7 @@ def decided_gates(
 ) -> tuple[DerivedGate, ...]:
     """Every gate of `flow`, in flow order, with the state `record`'s gate decisions and the pending VOIDs give: a
     failing full check of a version (`full_checks`, by version) or a MAJOR finding of its light reviews (`facts`).
-    A provisional gate reads `provisional` here; `activation.derive_gates` gives `full_passed`."""
+    A provisional gate reads `provisional` here; `activation.gate_context` gives `full_passed`."""
     gates = _replay(flow, record, cel)
     for gate_id in list(gates):
         gate = gates[gate_id]

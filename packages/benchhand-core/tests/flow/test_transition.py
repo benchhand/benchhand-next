@@ -266,7 +266,10 @@ def test_staged_check_results_that_no_seal_carries_do_not_count(lamp_arm: Path, 
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
 
 
-def test_a_void_reopens_the_stages_its_void_scope_selects(lamp_arm: Path, flow: LoadedFlow) -> None:
+@pytest.mark.parametrize("supersedes", [None, ["DR-015"]], ids=["alongside the VOID", "superseding the VOID"])
+def test_a_void_reopens_the_stages_its_void_scope_selects(
+    lamp_arm: Path, flow: LoadedFlow, supersedes: list[str] | None
+) -> None:
     _decide(lamp_arm, 11, "intent", "approved", version=None)
     _decide(lamp_arm, 12, "layout_freeze", "approved", version="v1")
     _decide(lamp_arm, 13, "parts", "approved", version="v1")
@@ -285,10 +288,11 @@ def test_a_void_reopens_the_stages_its_void_scope_selects(lamp_arm: Path, flow: 
         "detail": "approved",
     }
 
-    _decide(lamp_arm, 16, "layout_freeze", "approved", version="v2")
+    _decide(lamp_arm, 16, "layout_freeze", "approved", version="v2", supersedes=supersedes)
     reapproved = _gates(lamp_arm, flow)
 
-    # Re-approving layout restores no downstream approval: parts v1 stays open until a decision of its own.
+    # Re-approving layout restores no downstream approval, even when it supersedes the VOID: the VOID reopened
+    # parts at its place in the replay, and parts v1 stays open until a decision of its own.
     assert {gate: reapproved[gate].state for gate in STAGE_OF} == {
         "intent": "approved",
         "layout_freeze": "approved",
@@ -298,6 +302,10 @@ def test_a_void_reopens_the_stages_its_void_scope_selects(lamp_arm: Path, flow: 
     previous = previous_human_gate(tuple(reapproved.values()), "detail")
     assert previous is not None
     assert (previous.id, previous.approved) == ("parts", False)
+
+    _decide(lamp_arm, 17, "parts", "approved", version="v2")
+
+    assert _gates(lamp_arm, flow)["parts"].state == "approved"
 
 
 @pytest.mark.parametrize("arrival", ["failing full check", "MAJOR light-review finding"])
