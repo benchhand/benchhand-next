@@ -508,7 +508,7 @@ def test_a_recovery_that_completed_no_step_reports_an_empty_list() -> None:
 
 def test_a_recovered_seal_without_its_completed_list_is_refused() -> None:
     payload = _payload_example("seal", "VersionSealPayload")
-    del payload["recovered"]["completed"]
+    payload["recovered"].pop("completed", None)
     assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
         ("/recovered", f"{SEAL}#/$defs/recovered_seal/required")
     ]

@@ -43,7 +43,7 @@ class ManagedFile(Enum):
 
 class RecoveryStep(Enum):
     """
-    A step of FR-060 that recovery performs on an interrupted seal: claim, it wrote the missing label claim; carried_checks, it landed at least one check the intent lists; managed_files, it restored at least one managed file; staging_cleanup, it ran the staging cleanup, which removes the intent
+    A step of FR-060 that recovery performs on an interrupted seal: claim, it wrote the missing label claim; carried_checks, it landed at least one check the intent lists; managed_files, it restored at least one managed file; staging_cleanup, it completed the staging cleanup, which removes the intent (a cleanup that failed with a warning is not listed)
     """
 
     claim = "claim"

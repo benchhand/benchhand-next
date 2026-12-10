@@ -223,7 +223,7 @@ listed.
 | `claim` | wrote the missing label claim, derived from the version folder | step 3 |
 | `carried_checks` | landed at least one check the intent lists, which hashed as the intent says and was not at its target yet | step 4 |
 | `managed_files` | restored at least one managed file | step 5 |
-| `staging_cleanup` | ran the staging cleanup of the interrupted seal, which removes its intent | step 6 |
+| `staging_cleanup` | completed the staging cleanup of the interrupted seal, which removes its intent; a cleanup that failed with a warning is not listed | step 6 |
 
 Recovery doesn't verify the version's files or the published manifest as a step. A mismatch is
 `version.check_conflict` and nothing is completed. Garbage collection (FR-068) belongs to the seal's own
