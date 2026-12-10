@@ -79,7 +79,7 @@ _FIXED_MESSAGES = {
     "record.schema": "a field of the decision doesn't match its contract",
     "record.unreadable": "the decision file can't be read",
     "record.version_unsupported": "the decision's record_version isn't supported",
-    "record.too_large": "the decision file is past the record's size limit",
+    "record.too_large": "a file of the update is past the record's size limit",
     "decision.file_name": "a decision file is named DR-###-<slug>.md, the slug lowercase words joined by -",
     "decision.id_mismatch": "the front matter id doesn't match the file name",
     "decision.reference": _SELF_OR_MISSING,
@@ -185,14 +185,14 @@ def rewrite_links(text: str, citing_path: str, old_path: str, new_path: str) -> 
 
 def _unquoted(line: str, most: int | None = None) -> tuple[int, str]:
     """The block-quote depth of `line`, counting at most `most` markers, and the line after them."""
-    depth = 0
+    depth = position = 0
     while most is None or depth < most:
-        marker = _QUOTE_MARKER.match(line)
+        marker = _QUOTE_MARKER.match(line, position)
         if marker is None:
             break
-        line = line[marker.end() :]
+        position = marker.end()
         depth += 1
-    return depth, line
+    return depth, line[position:]
 
 
 def _closes(fence: str, line: str) -> bool:
@@ -250,8 +250,10 @@ def _code_spans(line: str) -> list[tuple[int, int]]:
 
 def _escaped(line: str, at: int) -> bool:
     """Whether the character at `at` follows an odd number of backslashes."""
-    slashes = len(line[:at]) - len(line[:at].rstrip("\\"))
-    return slashes % 2 == 1
+    before = at
+    while before > 0 and line[before - 1] == "\\":
+        before -= 1
+    return (at - before) % 2 == 1
 
 
 def _next_run(indexes: list[int], after: int) -> int | None:

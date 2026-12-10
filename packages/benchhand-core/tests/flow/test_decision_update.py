@@ -290,8 +290,8 @@ def test_a_citing_document_past_the_text_cap_after_its_rewrite_is_named_in_the_r
 ) -> None:
     """When the rewrite of a document that links to the decision is what goes past the text cap, the refusal is on
     that document, whose name is the project's own, with the fixed message: not on the decision."""
-    citing = f"{DECISIONS}/DR-099-cites-the-pins.md"
-    text = f"# Cites\n\n[pins]({PINS})\n"
+    citing = f"{documents.DESIGN}/notes.md"  # a document that is not a decision
+    text = f"# Notes\n\n[pins](decisions/{PINS})\n"
     padding = store.MAX_DOCUMENT_BYTES.value - len(text.encode("utf-8"))
     (lamp_arm / citing).write_text(text + "x" * padding, encoding="utf-8")
     before = tree(lamp_arm)
@@ -301,6 +301,7 @@ def test_a_citing_document_past_the_text_cap_after_its_rewrite_is_named_in_the_r
     assert outcome.decision is None
     assert [finding.code for finding in outcome.findings] == ["record.too_large"]
     assert {finding.path for finding in outcome.findings} == {citing}
+    assert "decision" not in outcome.findings[0].message
     assert "leaked" not in outcome.findings[0].model_dump_json()
     assert tree(lamp_arm) == before
 
@@ -621,6 +622,25 @@ def test_rewrite_links_scans_many_distinct_runs_without_closers_in_linear_time()
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
     assert elapsed < 2
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("a " + "` " * 1_000_000, id="a-million-alternating-backticks"),
+        pytest.param("a " + "\\" * 1_000_000 + "`" * 1_000, id="a-long-backslash-run-before-backticks"),
+        pytest.param(">" * 2_000_000, id="two-million-quote-markers"),
+    ],
+)
+def test_rewrite_links_scans_a_dense_line_in_linear_time(line: str) -> None:
+    text = "```\n" + line + "\n```\n" + line + "\n[a](DR-003-old.md)\n"
+
+    started = time.perf_counter()
+    rewritten = rewrite_links(text, FROM_DECISIONS, OLD, NEW)
+    elapsed = time.perf_counter() - started
+
+    assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
+    assert elapsed < 3
 
 
 @pytest.mark.parametrize(
