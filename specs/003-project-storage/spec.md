@@ -368,7 +368,7 @@ seal the same label, merge them, and validate.
   `work/<unit>/`, `logs/` with `logs/jobs/` for job result files (spec 004) and `logs/audit/` (spec 011),
   `rules/` for the host's compiled project rule bundles (spec 002), `lock`, the project lock file (FR-069),
   `jobs/` for spec 004's per-job fence files (FR-063), and the two managed files. A project of the previous
-  release may still hold `flow/`, which spec 001 settles once and renames (spec 001, FR-061). (Source: ADR-0023
+  release may still hold `flow/`. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. History: spec 001 settles it once and renames it (spec 001, FR-061). (Source: ADR-0023
   Decision 1; owner decision, 2026-11-28, the separate seal; lead decision 002-Q1; ledger 004-M5.)
 - **FR-004**: A release MUST go to `releases/<REV>/` at the project root, sealed by its `manifest.json`, which
   names its source version `vN`. Release packaging itself is built in Phase 4, by spec 36 (`bhn-b4an`).
@@ -758,7 +758,8 @@ seal the same label, merge them, and validate.
     write boundary writes its effect targets, `product.yaml`, `policy.yaml` and `decisions/`, in one record
     transaction;
   - `.benchhand/sealed/`, `.benchhand/staging/` and `.benchhand/objects/`: read and write;
-  - `.benchhand/flow/`: read, for spec 001's settler of the previous release's flow state only;
+  - `.benchhand/flow/`: not read. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted.
+    History: read, for spec 001's settler of the previous release's flow state only;
   - `.benchhand/jobs/`: read and write, for spec 004 only: the per-job fence files `<job-id>.fence`, each an
     `fcntl.flock` lock on an existing regular file. It stays out of git, because the managed `.gitignore`
     never un-ignores it, and garbage collection neither reads it as a root nor removes anything under it
@@ -808,7 +809,8 @@ seal the same label, merge them, and validate.
   lock: the user stops them before the first run of a build that contains it (ADR-0026, decision 5).
   (Source: analyze check C4, S2, S3 and S8; spec 001, FR-061; ADR-0026.)
 - **FR-070**: Removed (ADR-0026). The flow commit folders, `.benchhand/flow/.lock` and the flow swap are gone.
-  Spec 001 owns `.benchhand/flow/` and settles any flow state of the previous release (001 FR-061).
+  Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. No build owns or reads `.benchhand/flow/` any more.
+  History: Spec 001 owns `.benchhand/flow/` and settles any flow state of the previous release (001 FR-061).
 - **FR-071** (from #200): Setup and the seal MUST report `ignores.shadowed` when `git check-ignore` shows a
   sealed text path ignored despite the managed exceptions. (Source: PR #200; ADR-0026.)
 

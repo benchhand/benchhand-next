@@ -1133,7 +1133,6 @@ TXN_FOLDER = f"{ProjectLayout(Path('/')).machine.relative_to('/').as_posix()}/re
 TXN_GENERATION = f"{TXN_FOLDER}/generation"
 TXN_JOURNAL = f"{TXN_FOLDER}/journal"
 TXN_FOLDER_MODE = 0o700  # recovery state of this user only
-FLOW_COMMITS = ProjectLayout(Path("/")).flow_commit("DR-001").parent.relative_to("/").as_posix()
 
 BUSY = "record.busy"
 TRANSACTION_OPEN = "record.transaction_open"
@@ -1363,8 +1362,8 @@ def _at(root: Path, destination: str) -> Path:
 def next_decision_id(root: Path, also_taken: Iterable[str] = ()) -> str:
     """The project's one decision-id allocator (spec 001, FR-061; spec 005, FR-081; spec 012, FR-005), for a
     caller that holds the project lock: spec 001's write boundary and every `RecordTransaction` that allocates. It
-    gives one past every id a decision file starts with, every commit of the write boundary and `also_taken`, so
-    neither writer reuses an id the other published. `root` is the project folder."""
+    gives one past every id a decision file starts with and every id in `also_taken`, so neither writer reuses an id
+    the other published. `root` is the project folder."""
     taken = _taken_decision_ids(root) | set(also_taken)
     number = max((int(taken_id.removeprefix("DR-")) for taken_id in taken), default=0) + 1
     if number > _LAST_DECISION:
@@ -1374,11 +1373,11 @@ def next_decision_id(root: Path, also_taken: Iterable[str] = ()) -> str:
 
 
 def _taken_decision_ids(root: Path) -> set[str]:
-    """Every id a decision file name starts with, and every commit of spec 001's write boundary (FR-061)."""
-    taken = {
+    """Every id a decision file name starts with. Superseded by security cut S26 (bead bhn-5wqf.26): the
+    `.benchhand/flow/commits/` listing is no longer read."""
+    return {
         found[0] for name in _listing(root, documents.DECISIONS_DIR) if (found := DECISION_ID.match(name))
     }
-    return taken | {name for name in _listing(root, FLOW_COMMITS) if _DECISION_ONLY.fullmatch(name)}
 
 
 def _listing(root: Path, path: str) -> list[str]:

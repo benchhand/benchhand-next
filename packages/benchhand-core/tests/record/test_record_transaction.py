@@ -1322,6 +1322,22 @@ def exhaust_decision_ids(root: Path) -> None:
     assert codes(exhausted) == ["decision.ids_exhausted"]
 
 
+def test_leftover_legacy_flow_commits_do_not_affect_decision_id_allocation(lamp_arm: Path) -> None:
+    """Superseded by security cut S26 (bead bhn-5wqf.26): the allocator reads decision files only, so a
+    `.benchhand/flow/commits/DR-999` entry left by an old build neither moves nor exhausts the ids."""
+    commits = lamp_arm / ".benchhand" / "flow" / "commits"
+    commits.mkdir(parents=True)
+    (commits / "DR-999").mkdir()
+
+    assert store.next_decision_id(lamp_arm) == NEXT_FREE
+
+    (commits / "DR-999").rmdir()
+    commits.rmdir()
+    commits.write_text("not a folder\n", encoding="utf-8")
+
+    assert store.next_decision_id(lamp_arm) == NEXT_FREE
+
+
 def session_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Each record journal settle, snapshot read and decision-id allocation a write session runs, by its name."""
     ran: list[str] = []

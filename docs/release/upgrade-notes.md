@@ -2,6 +2,14 @@
 
 Read these before you install a build over an earlier one. Each note names the change that needs it, and the newest note comes first.
 
+## Legacy flow state (security cut S26)
+
+The settler for legacy flow state is deleted. A build after `rc/v0.3.0-rc.3` doesn't read `.benchhand/flow/commits/`, doesn't settle anything, and refuses an interrupted settle's journal entry as `record.transaction_unrecoverable`.
+
+**If a record has legacy `.benchhand/flow/commits/` state, or an earlier settle was interrupted, complete one successful flow write or read under `rc/v0.3.0-rc.3` before you upgrade past rc.3.** Only rc.3 settles it. The settler landed with S13 (#263, `a7c0061b`), which is in rc.3 and not in rc.2, so running rc.2 doesn't help. Keep the older build's files as they are; a leftover `.benchhand/flow/commits/` folder has no effect on a newer build.
+
+Superseded by security cut S26 (bead bhn-5wqf.26): history of the settler is in [ADR-0026](../adr/0026-threat-model.md), decision 6.4.
+
 ## The project lock (slice S5 of the security cut)
 
 Every benchhand step that writes now holds one project lock, `.benchhand/lock` ([ADR-0026](../adr/0026-threat-model.md), decision 5). A record save and a flow write wait for it for up to 10 s. A save that can't get it in that time is refused with `record.busy`; other steps are refused with `storage.busy`. Readers take no lock.

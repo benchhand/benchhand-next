@@ -92,7 +92,7 @@ Since rc.2:
 
 S18 (`bhn-5wqf.18`, delete `storage/paths.py` and `storage/limits.py`) and S26 (`bhn-5wqf.26`, delete the legacy settler) are open, so rc.3 ships the cut as far as #270.
 
-Superseded by security cut S26 (bead bhn-5wqf.26): the legacy settler rows S12 and S13 above describe is deleted from `main`. The rc.2 and rc.3 tags still carry it.
+Superseded by security cut S26 (bead bhn-5wqf.26): the legacy settler rows S12 and S13 above describe is deleted from `main`. Only the `rc/v0.3.0-rc.3` tag carries it; S12 and S13 landed after rc.2, so rc.2 has no settler. A record with legacy `.benchhand/flow/commits/` state, or one whose settle was interrupted, must complete a successful flow write or read under rc.3 before you upgrade past it ([upgrade notes](../release/upgrade-notes.md)).
 
 ## What was left out and why
 

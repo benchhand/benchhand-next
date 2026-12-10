@@ -227,7 +227,7 @@ ADR-0017 doesn't apply. Whatever of them reaches the wire or the record goes thr
 - A failing full check or a MAJOR light-review finding gives a pending VOID: readers see the gate as `void` and the
   stage as the voided stage as soon as the result exists. The engine records the VOID itself at the next
   transition call that the reopened state allows, before that call's own step. A call that the reopened state
-  refuses makes no write of its own, though its recovery may settle legacy flow state (FR-061). Offering the same result again writes nothing. A VOID the user names is a transition
+  refuses makes no write of its own. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted, so recovery settles no legacy flow state. History: "though its recovery may settle legacy flow state (FR-061)". Offering the same result again writes nothing. A VOID the user names is a transition
   with decision `void` and an approval (FR-017).
 - A VOID moves the gate back to `open`, and reopens the later stages that `void_scope` selects (research R10). The
   first next action is the reopened gate's first step.
