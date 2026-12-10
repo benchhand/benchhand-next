@@ -41,7 +41,7 @@ import dataclasses
 import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from benchhand_contracts import Finding
@@ -69,6 +69,8 @@ from benchhand_core.record.store import (
     FLOW_EFFECT_DOCUMENTS,
     RecordTargetExistsError,
     RecordTransaction,
+    decision_from_text,
+    decoded_text,
     record_lock,
     settle_journal,
     unreadable,
@@ -83,6 +85,16 @@ _LINKED = "this decision file is a link, and an update neither renames nor repla
 _INDEX_LINKED = "the decision index is a link, and a write there would reach the file it points to"
 _TAKEN = "a file appeared at the decision's new name while the call wrote it"
 _MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
+_MIGRATED_GATE_UPDATE = (
+    "only record migrate writes a migrated_gate trace, so an update keeps it as the file has it"
+)
+
+
+def _trace(decision: Decision) -> object:
+    """The migrated_gate trace a decision carries; only a design decision has the field."""
+    return getattr(decision.front, "migrated_gate", None)
+
+
 # a file the boundary may not read: one outside the project, one that isn't regular, or one past its work bound
 _REFUSED = (FlowFileError, RecordTooLargeError)
 
@@ -241,7 +253,8 @@ class WriteSession:
         name: a new slug creates that file and removes the old one, in the same transaction, and never
         replaces a file at the new name. Every path of `rewrites` is another file the call read. A file the
         call read that changed by the time the decision is rendered gives `flow.write.conflict`, as `commit`
-        does, and so does a link at `old_path`, before the writes are staged and again before the commit, since a
+        does; a `decision` whose migrated_gate trace differs from the one in the file read at `old_path`, added,
+        changed or removed, gives `flow.write.migrated_gate`; and so does a link at `old_path`, before the writes are staged and again before the commit, since a
         removal there would remove the file it points to; then nothing is written. A commit whose sync failed
         after every file was written is `WriteOutcome.committed`."""
         if not self._open:
@@ -251,7 +264,22 @@ class WriteSession:
             raise ValueError("an update replaces a decision file the call read, and rewrites other files")
         if any(self.state.files.get(path) is None for path in rewrites):
             raise ValueError("every rewrite target is a file the call read")
+        if _trace(decision) != self._trace_on_disk(old_path):
+            return WriteOutcome(
+                None, (error(MIGRATED_GATE, old_path, _MIGRATED_GATE_UPDATE, pointer="/migrated_gate"),)
+            )
         return self._guarded(lambda: self._write_update(old_path, decision, rewrites))
+
+    def _trace_on_disk(self, old_path: str) -> object:
+        """The migrated_gate trace of the decision file the call read at `old_path`; None for a file that
+        doesn't read as a decision."""
+        data = self.state.files[old_path]
+        try:
+            return _trace(
+                decision_from_text(PurePosixPath(old_path).name, decoded_text(old_path, data or b""))
+            )
+        except RecordError:
+            return None
 
     def _guarded(self, write: Callable[[], str]) -> WriteOutcome:
         try:
