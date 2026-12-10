@@ -62,7 +62,7 @@ from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
 from benchhand_core.record.model import Decision, Record
 from benchhand_core.record.rules import commitments as commitment_rules
-from benchhand_core.record.store import read_decision, save_decision
+from benchhand_core.record.store import read_decision, render_new_decision, save_decision
 from benchhand_core.storage import lock as lock_module
 from record_support import convert
 
@@ -714,7 +714,9 @@ def test_an_accepted_trace_that_names_no_commitment_stays_as_it_is(
         id="DR-011", kind="design", title="A prototype gate", date="2026-11-20", status=Status1.accepted,
         migrated_gate=MigratedGate(from_=edge[0], to=edge[1]),
     )  # fmt: skip
-    save_decision(lamp_arm, Decision(slug="a-prototype-gate", front=front, body="A prototype gate.\n"))
+    # the trace is what record migrate wrote, so the file is written as it does: the store refuses a save that adds one
+    path, text = render_new_decision(Decision(slug="a-prototype-gate", front=front, body="A prototype gate.\n"))
+    (lamp_arm / path).write_text(text, encoding="utf-8")
     shown = preview(lamp_arm, hybrid, facts_of(lamp_arm, gate_versions={"DR-011": "v1"}))
     assert shown.status is PreviewStatus.ready  # the preview stays available
     # A trace on an edge with no gate names no gate decision: the preview keeps no gate for it, and says so in a

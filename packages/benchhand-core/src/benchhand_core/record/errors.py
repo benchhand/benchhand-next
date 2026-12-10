@@ -140,6 +140,32 @@ class RecordVersionError(RecordError):
         ]
 
 
+class RecordMigratedGateError(RecordError):
+    """A save that adds, changes or removes a decision's `migrated_gate` trace (spec 012, FR-053): only
+    `record migrate` writes it. The finding is at the trace's pointer, with one next action; it names no value
+    of the trace."""
+
+    code = "decision.migrated_gate"
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            path, "only record migrate writes a migrated_gate trace, so a save leaves it as the file has it"
+        )
+
+    def findings(self) -> list[Finding]:
+        action = "Save the decision with the migrated_gate trace the file already has; nothing was written."
+        return [
+            Finding(
+                code=self.code,
+                severity=Severity.error,
+                path=self.path,
+                pointer="/migrated_gate",
+                message=self.message,
+                action=action,
+            )
+        ]
+
+
 class RecordSchemaError(RecordError):
     """A document that breaks its contract; each violation carries its document pointer and the location of
     the failing keyword in the contracts."""

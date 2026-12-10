@@ -46,7 +46,7 @@ from benchhand_core.flow.boundary import (
     WriteSession,
 )
 from benchhand_core.flow.files import FlowFileError, ProjectAnchor, decision_files, read_confined, root_path
-from benchhand_core.flow.findings import CONFLICT, READ_BACK, UNKNOWN_DECISION
+from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE, READ_BACK, UNKNOWN_DECISION
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError, WorkLimit
 from benchhand_core.record.finding import error
@@ -79,6 +79,7 @@ _REFUSED_UPDATE = "the decision update was refused"
 # finding never quotes the rejected value or a file name made from it (spec 005, FR-082); a code not here gets
 # `_REFUSED_UPDATE`.
 _FIXED_MESSAGES = {
+    MIGRATED_GATE: "only record migrate writes a migrated_gate trace, so an update keeps it as the file has it",
     "record.schema": "a field of the decision doesn't match its contract",
     "record.unreadable": "the decision file can't be read",
     "record.version_unsupported": "the decision's record_version isn't supported",
