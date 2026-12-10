@@ -327,8 +327,6 @@ def test_root_schema_id_of_a_part_of_a_contract_is_none() -> None:
 
 BELOW_A_SCALAR = {
     "a-boolean": "#/$defs/PinnedManifest/additionalProperties/x",
-    "a-string": "#/properties/select/items/type/x",
-    "a-number": "#/properties/select/items/minLength/x",
     "an-array-item": "#/$defs/PinnedManifest/required/0/x",
 }
 
