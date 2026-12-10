@@ -706,11 +706,7 @@ model GateViewIncompleteItem {
     ],
     evidence_blockers: #[],
     incomplete_scope: #[
-      #{
-        kind: "joint",
-        id: "J-003",
-        path: "design/assembly.yaml",
-      }
+      #{ kind: "joint", id: "J-003", path: "design/assembly.yaml" }
     ],
     evidence_sha256: "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
     listing_sha256: "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",

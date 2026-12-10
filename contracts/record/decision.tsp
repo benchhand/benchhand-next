@@ -325,11 +325,7 @@ model migrated_gate {
     stage: "layout",
     version: "v4",
     supersedes: #["DR-015"],
-    approval: #{
-      channel: "app",
-      by: "A. Owner",
-      quote: "Yes, freeze v4.",
-    },
+    approval: #{ channel: "app", by: "A. Owner", quote: "Yes, freeze v4." },
     transition: #{ from: Common.stage.layout, to: Common.stage.parts },
     scope: #{
       items: #[
