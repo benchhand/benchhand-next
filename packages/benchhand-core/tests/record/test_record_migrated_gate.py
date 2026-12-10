@@ -140,3 +140,35 @@ def test_a_migrated_decision_changed_in_another_field_keeps_its_trace_byte_equal
     )
     written = (migrated / DECISIONS / TRACED).read_text(encoding="utf-8")
     assert "A note added later." in written and TRACE in written
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(lambda text: text.encode() + b"\n\xff\xfe broken\n", id="unreadable"),
+        pytest.param(lambda text: b"---\n- draft\n---\n# A list, not a mapping\n", id="not-a-mapping"),
+    ],
+)
+def test_a_save_without_a_trace_over_a_damaged_traced_file_is_refused_and_writes_nothing(
+    damage, migrated: Path
+) -> None:
+    """A decision file that exists but can't be read, or whose front matter isn't a mapping, may hold a trace,
+    so a save without one is refused rather than treating the file as new and dropping it (FR-053)."""
+    key = TRACED.split("-layout")[0]
+    decision = traced(store.load_record(migrated).decisions[key], None)
+    target = migrated / DECISIONS / TRACED
+    target.write_bytes(damage(target.read_text(encoding="utf-8")))
+    before = tree(migrated)
+    with pytest.raises(RecordError) as raised:
+        store.save_decision(migrated, decision)
+    assert refused(raised) == ("decision.migrated_gate", f"{DECISIONS}/{TRACED}", "/migrated_gate")
+    assert tree(migrated) == before
+
+
+def test_a_new_decision_without_a_trace_still_saves(migrated: Path) -> None:
+    decision = traced(store.load_record(migrated).decisions[PLAIN], None)
+    decision = dataclasses.replace(
+        decision, slug="fresh", front=decision.front.model_copy(update={"id": "DR-099", "title": "Fresh"})
+    )
+    store.save_decision(migrated, decision)
+    assert "migrated_gate" not in (migrated / DECISIONS / "DR-099-fresh.md").read_text(encoding="utf-8")

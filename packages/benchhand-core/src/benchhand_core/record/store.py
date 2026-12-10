@@ -930,8 +930,14 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
         raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except RecordTooLargeError:
         raise
-    except (RecordError, FormatError):
+    except RecordMissingError:
         current_front, current_body = None, None
+    except (RecordError, FormatError):
+        # An existing file that can't be read may hold a trace, so a save over it is refused rather than
+        # treating it as new and dropping that trace (FR-053).
+        raise RecordMigratedGateError(path) from None
+    if current_front is not None and not isinstance(current_front, dict):
+        raise RecordMigratedGateError(path)
     if current_body == decision.body and same(front, current_front):
         return path, None
     if front.get("migrated_gate") != (current_front or {}).get("migrated_gate"):
