@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import json
 import shutil
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -197,6 +198,48 @@ def test_a_passing_full_check_on_the_provisional_version_is_full_passed(
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
 
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"
+
+
+def test_an_unknown_full_check_is_not_full_passed_while_the_full_step_holds(
+    flow_folder: Path, lamp_arm: Path
+) -> None:
+    # A full step that only checks the packet is there holds on an unknown result.
+    text = flow_source(flow_folder).decode()
+    presence = text.replace(
+        '      full:\n        - full_check.status == "pass"',
+        "      full:\n        - has(full_check.status)",
+        1,
+    )
+    assert presence != text
+    (flow_folder / "flow.yaml").write_text(presence, encoding="utf-8")
+    load = load_flow(flow_source(flow_folder), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(flow_folder))
+    assert load.flow is not None, load.issues
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "unknown"), sha)
+    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1")
+    assert sealed is not None and sealed.full_check is not None
+    data = bindings(gate_activation(_context(lamp_arm, load.flow, NoLateFacts()), "layout_freeze", sealed))
+
+    assert _holds(load.flow, "layout_freeze", "full", data, "has(full_check.status)")
+    assert _gates(lamp_arm, load.flow, None, "v1")["layout_freeze"].state == "provisional"
+
+
+def test_a_passing_full_check_of_another_version_is_not_full_passed(lamp_arm: Path, flow: LoadedFlow) -> None:
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    record = _record(lamp_arm)
+    sealed = read_sealed_version(lamp_arm, record, "v1")
+    assert sealed is not None and sealed.full_check is not None
+    # A passing v2 packet, indexed under the provisional decision's v1.
+    mislabelled = replace(sealed, full_check=sealed.full_check.model_copy(update={"version": "v2"}))
+    inputs = GateInputs(flow, record, _policy(lamp_arm, flow), NoLateFacts())
+    context = gate_context(inputs, SyntaxOnlyCel(), {"v1": mislabelled})
+    data = bindings(gate_activation(context, "layout_freeze", mislabelled))
+
+    assert _holds(flow, "layout_freeze", "full", data, "full_check.status")
+    assert {gate.id: gate.state for gate in context.gates}["layout_freeze"] == "provisional"
 
 
 def test_an_approved_decision_is_approved(lamp_arm: Path, flow: LoadedFlow) -> None:

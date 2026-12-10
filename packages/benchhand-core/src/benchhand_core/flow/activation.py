@@ -321,21 +321,27 @@ def _full_step_holds(context: GateContext, cel: FlowCel, gate: DerivedGate, seal
     return True
 
 
+def _full_passed(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: SealedVersion | None) -> bool:
+    """Whether provisional `gate` is `full_passed` on `sealed`: its full check passed on the provisional decision's
+    version (FR-015), and its full step holds there."""
+    if sealed is None or sealed.full_check is None:
+        return False
+    passed = sealed.full_check.status is Outcome.pass_ and sealed.full_check.version == gate.version
+    return passed and _full_step_holds(context, cel, gate, sealed)
+
+
 def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVersion]) -> GateContext:
     """The context of one call, with every gate of the flow in flow order and its derived state
     (`gates.decided_gates`). A provisional gate is `full_passed` when its version is among `sealed` (by label), has
-    a full check, and its full step holds on that version through `cel` (FR-015). The full step's activation reads
-    the gates as `decided_gates` gives them: `full_passed` changes no gate's `approved`."""
+    a full check that passed on that version, and its full step holds on that version through `cel` (FR-015). The
+    full step's activation reads the gates as `decided_gates` gives them: `full_passed` changes no gate's
+    `approved`."""
     full_checks = {label: s.full_check for label, s in sealed.items() if s.full_check is not None}
     decided = decided_gates(inputs.flow, inputs.record, cel, full_checks, inputs.facts)
     context = GateContext(inputs.flow, inputs.record, inputs.policy, decided, inputs.facts)
     derived = []
     for gate in decided:
         version = sealed.get(gate.version or "") if gate.state == "provisional" else None
-        full_passed = (
-            version is not None
-            and version.full_check is not None
-            and _full_step_holds(context, cel, gate, version)
-        )
+        full_passed = _full_passed(context, cel, gate, version)
         derived.append(replace(gate, state="full_passed") if full_passed else gate)
     return replace(context, gates=tuple(derived))
