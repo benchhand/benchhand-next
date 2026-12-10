@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import posixpath
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -442,6 +443,7 @@ class _Sides:
     geometry: dict[str, str | None]
     built_guidelines: GuidelineCatalog
     guidelines: GuidelineCatalog
+    files: Mapping[str, FileState]  # the cited files as read now, which the current `source` values take
 
 
 def _staleness(
@@ -451,7 +453,7 @@ def _staleness(
     included (manufacturing_intent.py:1235 reads a snapshot's own copies only), and the subjects a missing
     shipped catalog affects. Those count as changed in `source` even when every hash matches: without the
     catalog the current record cannot show it resolves the sets the build did."""
-    current_view = with_guideline_digests(view(current), sides.guidelines)
+    current_view = fp.with_cited_files(with_guideline_digests(view(current), sides.guidelines), sides.files)
     placed_now = inventory(current.assembly, current.parts)[0]
     affected = (
         fp.guideline_subjects(current_view, placed_now, sides.geometry) if catalog_missing else frozenset()
@@ -711,6 +713,7 @@ def _built_version(
         geometry,
         discover_guidelines([Layer(snapshot_guidelines, copies=True, tree=tree)]),
         guidelines,
+        files,
     )
     catalog_missing = holds_shipped_copies(snapshot_guidelines, tree) and not guidelines.has_shipped
     staleness, affected = _staleness(tree, snapshot, record, sides, catalog_missing)
