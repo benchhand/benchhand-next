@@ -216,6 +216,22 @@ def _cited(entry: JsonMap) -> dict[str, object]:
     return {str(path): sha for path, sha in claimed.items()}
 
 
+def _manifest_mismatch(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """A cited bundle whose manifest reads with another sha256 than the entry cites is not the bundle the entry
+    names, so the entry credits nothing (FR-034, FR-039). A manifest that doesn't read is left to `_bytes`."""
+    bundle = entry.get("bundle")
+    if not isinstance(bundle, Mapping):
+        return None
+    cited = f"{bundle.get('path')}/{MANIFEST}"
+    read = getattr(ctx.built.files.get(cited), "sha256", None)
+    if read is None or read == bundle.get("manifest_sha256"):
+        return None
+    ident = entry.get("id")
+    message = f"{ident} cites {cited} with sha256 {bundle.get('manifest_sha256')}, but it reads as {read}"
+    finding = entry_finding("evidence.hash_mismatch", index, message)
+    return EntryJudgement("unknown", (f"{ident} cites a bundle manifest that does not match",), (finding,))
+
+
 def _bytes(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
     """Cited bytes that changed make the evidence stale; evidence sealed for another version needs an
     approving impact decision (evidence.py:991-1005)."""
@@ -256,7 +272,12 @@ def judge_entry(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement
         return EntryJudgement(str(result), (f"{ident} is {result}",))
     if result == "waived":
         return _waived(entry, index, obligation, ctx)
-    for rule in (_configuration(entry, ctx), _fingerprinted(entry, index, ctx), _bytes(entry, index, ctx)):
+    for rule in (
+        _manifest_mismatch(entry, index, ctx),
+        _configuration(entry, ctx),
+        _fingerprinted(entry, index, ctx),
+        _bytes(entry, index, ctx),
+    ):
         if rule is not None:
             return rule
     return EntryJudgement(str(result), (f"{ident} {entry.get('level')} {result}",))

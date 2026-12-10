@@ -29,6 +29,7 @@ from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import DigestRefusal, NotComputed
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
+from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import read_built_version, version_digest
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import as_json
@@ -694,6 +695,83 @@ def test_physical_evidence_covers_its_own_subject_only(built: tuple[Path, str]) 
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert "evidence.subject" in codes(result)
+
+
+# Carried check results (spec 007 FR-034 to FR-036)
+
+
+def carried_check(root: Path, version_sha: str) -> dict[str, str]:
+    """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path
+    below SEALED_ROOT (hw/ until bhn-9rr9 moves it to .benchhand/sealed/). Returns the ledger's citation of it:
+    the sealed path and the sha256 of the bundle's manifest (FR-034)."""
+    path = f"{SEALED_ROOT}/checks/v1/route"
+    bundle = root / path
+    bundle.mkdir(parents=True)
+    (bundle / "result.json").write_text(json.dumps(packet(root, {ROUTE: "pass"}), indent=1), encoding="utf-8")
+    return {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
+
+
+def carried_entry(root: Path, version_sha: str, citation: dict[str, str]) -> dict[str, Any]:
+    """The readback pass of `ledger_entry`, citing the carried bundle instead of an artifact."""
+    entry = ledger_entry(root, version_sha, bundle=citation)
+    del entry["artifacts"]
+    return entry
+
+
+def test_a_carried_check_cited_by_its_sealed_path_and_manifest_is_credited(built: tuple[Path, str]) -> None:
+    """FR-034: the ledger cites a carried check as any sealed bundle, and the reader credits it through the
+    manifest bytes it read."""
+    root, version_sha = built
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert statuses(result)[READBACK]["sources"] == ["EV-001"]
+    assert "evidence.hash_mismatch" not in codes(result)
+    assert f"{SEALED_ROOT}/checks/v1/route/manifest.json" in result["acceptance"]["inventory"]
+
+
+def test_a_carried_check_cited_with_another_manifest_sha256_is_a_hash_mismatch(
+    built: tuple[Path, str],
+) -> None:
+    """FR-034, FR-039: a citation whose manifest sha256 is not the manifest read names another bundle; the
+    entry credits nothing and no acceptance digest forms. The bundle's own packet still counts."""
+    root, version_sha = built
+    citation = {**carried_check(root, version_sha), "manifest_sha256": "0" * 64}
+    write_ledger(root, carried_entry(root, version_sha, citation))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding["pointer"] == "/entries/0"
+    assert f"{SEALED_ROOT}/checks/v1/route/manifest.json" in finding["message"]
+    assert result["acceptance"]["status"] == "refused"
+    assert statuses(result)[ROUTE]["result"] == "pass"
+
+
+def test_a_carried_check_stays_current_when_only_its_checker_code_changed(built: tuple[Path, str]) -> None:
+    """FR-036 (007-Q2): staleness comes from the record's input fingerprints only. The checker that produced
+    the carried result changes, the inputs do not, and the result reads the same."""
+    root, version_sha = built
+    checker = root / "tools" / "check_route.py"
+    checker.parent.mkdir(parents=True)
+    checker.write_text("VERSION = '1.0'\n", encoding="utf-8")
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    before = run(root)
+    checker.write_text("VERSION = '2.0'\n", encoding="utf-8")
+    after = run(root)
+    assert statuses(after)[READBACK]["result"] == "pass"
+    assert statuses(after)[ROUTE]["result"] == "pass"
+    assert after == before
+
+
+def test_a_carried_check_whose_input_fingerprint_changed_is_stale(built: tuple[Path, str]) -> None:
+    """FR-036: a changed model source changes the geometry fingerprint the carried citation recorded."""
+    root, version_sha = built
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    model = root / "design/parts/LMP-0001/model.py"
+    model.write_text(model.read_text() + "\n# changed\n", encoding="utf-8")
+    found = statuses(run(root))[READBACK]
+    assert found["result"] == "stale"
+    assert "geometry" in found["reasons"][0]
 
 
 # Path rules
