@@ -479,13 +479,13 @@ class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd(
                 {
                     "id": "DR-017",
                     "kind": "gate",
-                    "title": "The provisional layout freeze of v4 withdrawn",
+                    "title": "The provisional layout freeze of v3 withdrawn",
                     "date": "2026-11-28",
                     "status": "void",
                     "gate": "layout_freeze",
                     "stage": "layout",
-                    "version": "v4",
-                    "supersedes": ["DR-016"],
+                    "version": "v3",
+                    "supersedes": ["DR-012"],
                     "approval": {
                         "channel": "chat",
                         "by": "the user",

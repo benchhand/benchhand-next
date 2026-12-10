@@ -387,6 +387,10 @@ def test_spec_001s_release_action_passes_request_validation() -> None:
         "approval": {"channel": "app", "by": "A. Owner", "quote": "Release v4."},
     }
     assert violations(REQUEST_ID, action) == []
+    # the stage check's action as the engine offers it: the user supplies the approval on replay
+    bare = {key: value for key, value in action.items() if key != "approval"}
+    assert violations(REQUEST_ID, bare) == []
+    assert violations(REQUEST_ID, {key: value for key, value in bare.items() if key != "to"})
     assert violations(REQUEST_ID, {**action, "to": "parts"})
     assert violations(REQUEST_ID, {**action, "decision": {"gate": "release", "status": "void"}})
 
@@ -843,7 +847,7 @@ def test_an_incomplete_scope_entry_is_a_kind_an_id_and_an_optional_path() -> Non
 
 
 def test_the_view_on_the_edgeless_release_gate_has_no_transition_and_no_evidence_digest() -> None:
-    view = _example("GateView")
+    view = {**_example("GateView"), "gate": "release"}
     for field in ("transition", "evidence_sha256"):
         del view[field]
     assert violations(GATE_VIEW_ID, view) == []
