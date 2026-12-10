@@ -93,6 +93,7 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
   | `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps`, `assembly.max_retained_by_ids` | 5,000, 1,000, 2,000 and 10,000 (security cut S22) |
 
 - **A planned key that never shipped:** `envelope.quote_max_chars` was in decision 5's table, with a ceiling of 3,200, but no config contract ever carried it. A file that sets it gets the ordinary unknown-key error, as for any other unknown key. FR-051's quote bound is a fixed constant of 200 characters in the envelope builder. Superseded by security cut (owner item 62; bead bhn-9l9). History: decision 5's table listed it as a setting with ceiling 3,200.
+- **Spec 013's planned keys that never shipped:** `impact.max_entries` and `impact.max_changed_inputs` are the fixed constants `IMPACT_MAX_ENTRIES` (1,000) and `RECHECK_MAX_CHANGED_INPUTS` (100). The recheck bounds are fixed too: 20,000 manifest entries, 64 MiB per file, 1 GiB per snapshot and 30 seconds of Git calls (spec 013 FR-041, FR-061; the constants are in `benchhand_core.record.impact.limits` and `benchhand_core.recheck.limits`).
 
 - **Keys retired with no constant:**
   - `jobs.max_arguments_bytes`: the chain's argument bound applies (011 FR-069);
