@@ -40,7 +40,18 @@ from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.digest import arguments_digest, canonical_sha256
 from conftest import Pids
-from job_support import FAMILY, LEAVER, LINGERER, python, read_only_write, rows, running, unkeyed, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    FAMILY,
+    LEAVER,
+    LINGERER,
+    python,
+    read_only_write,
+    rows,
+    running,
+    unkeyed,
+    wait_until,
+)
 
 STARTUP_SECONDS = 120.0
 
@@ -394,7 +405,8 @@ def test_a_directory_is_no_result(service: JobService, project: Path) -> None:
 
 def test_a_result_over_the_fixed_cap_is_refused_before_it_is_read(service: JobService) -> None:
     """FR-055: a result file over 8 MiB, the fixed cap that replaced jobs.result_max_bytes, is refused by name; one
-    of exactly the cap is returned."""
+    of exactly the cap is returned. A worker output over the cap fails its job at the reap, so the read meets one
+    only when the file grew after it."""
     assert RESULT_MAX_BYTES == 8 * 1024 * 1024
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
     at_cap = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES)))))
@@ -402,9 +414,10 @@ def test_a_result_over_the_fixed_cap_is_refused_before_it_is_read(service: JobSe
 
     assert finished(service, at_cap.job_id).status is JobStatus.succeeded
     assert service.result(at_cap.job_id).stat().st_size == RESULT_MAX_BYTES
-    assert finished(service, over.job_id).status is JobStatus.succeeded
+    assert finished(service, over.job_id).status is JobStatus.failed
+    os.truncate(service.result(at_cap.job_id), RESULT_MAX_BYTES + 1)
     with pytest.raises(JobResultTooLarge, match=f"over {RESULT_MAX_BYTES} bytes") as refused:
-        service.result(over.job_id)
+        service.result(at_cap.job_id)
     assert refused.value.code == "jobs.result_too_large"
 
 
@@ -419,8 +432,9 @@ def test_an_oversized_result_is_refused_before_its_content_is_read(
     service: JobService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
-    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1)))))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES)))))
     assert finished(service, handle.job_id).status is JobStatus.succeeded
+    os.truncate(service.result(handle.job_id), RESULT_MAX_BYTES + 1)  # grown after the reap
     reads: list[int] = []
     real_open = open
 
@@ -441,8 +455,9 @@ def test_the_result_read_is_bounded_even_when_the_file_grew_after_the_size_check
     service: JobService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
-    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1)))))
+    handle = service.start(unkeyed(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES)))))
     assert finished(service, handle.job_id).status is JobStatus.succeeded
+    os.truncate(service.result(handle.job_id), RESULT_MAX_BYTES + 1)  # grown after the reap
     real_fstat = os.fstat
 
     def zero_size(fd: int) -> os.stat_result:
@@ -652,7 +667,13 @@ def test_the_start_row_is_committed_whole_by_the_time_start_returns(
     marker = project / "pids"
     arguments = {"kind": "kernel/build", "arguments": {"version": "LMP-0003"}, "idempotency_key": "build:1"}
     recovery = ReRunCall(tool="version.seal", arguments={"version": "LMP-0003"})
-    start = JobStart("jobs.start", arguments, JobSpec("kernel/build", python(FAMILY, str(marker))), recovery)
+    start = JobStart(
+        "jobs.start",
+        arguments,
+        JobSpec("kernel/build", python(FAMILY, str(marker))),
+        recovery,
+        finaliser=EMPTY_RESULT,
+    )
     handle = service.start(start)
     row = rows(project)[handle.job_id]
     pids.family(marker)
@@ -754,8 +775,12 @@ def test_the_inputs_digest_is_the_arguments_digest_without_the_key(
     """Lead decision 004-Q5: the value spec 011 puts in the audit's arguments_sha256 (middleware.digest)."""
     keyed = {"idempotency_key": "sweep-2026-01", "version": "LMP-0003", "nested": {"idempotency_key": "kept"}}
     other_key = {**keyed, "idempotency_key": "sweep-2026-02"}
-    first = service.start(JobStart("jobs.start", keyed, JobSpec("kernel/build", python("pass"))))
-    second = service.start(JobStart("jobs.start", other_key, JobSpec("kernel/build", python("pass"))))
+    first = service.start(
+        JobStart("jobs.start", keyed, JobSpec("kernel/build", python("pass")), finaliser=EMPTY_RESULT)
+    )
+    second = service.start(
+        JobStart("jobs.start", other_key, JobSpec("kernel/build", python("pass")), finaliser=EMPTY_RESULT)
+    )
     journaled = rows(project)
     expected = canonical_sha256({"version": "LMP-0003", "nested": {"idempotency_key": "kept"}})
     assert journaled[first.job_id]["inputsDigest"] == expected == arguments_digest(keyed, "idempotency_key")

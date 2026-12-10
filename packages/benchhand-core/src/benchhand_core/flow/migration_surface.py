@@ -132,8 +132,8 @@ class MigrationCall:
     findings: tuple[Finding, ...]
     refused: bool = False
     records: tuple[Finding, ...] = ()
-    """What the call's settles found, `record.transaction_recovered` when it restored a journal (spec 005, FR-081)
-    and the legacy flow settle's notices (security cut S13), reported apart from the call's own findings and from
+    """What the call's settles found, `record.transaction_recovered` when it restored a journal (spec 005, FR-081),
+    reported apart from the call's own findings and from
     the preview, so it never changes the preview's digest (PR #184 review r5, medium)."""
 
 
@@ -231,4 +231,4 @@ def run_migration(
     if arguments.apply:
         return _apply(root, target, arguments.preview_sha256, today)
     judged = preview(root, target.flow, target.facts)
-    return MigrationCall(_result(judged, applied=False), judged.findings, records=judged.records)
+    return MigrationCall(_result(judged, applied=False), judged.findings)

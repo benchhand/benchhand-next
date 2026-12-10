@@ -72,7 +72,7 @@ from benchhand_core.jobs.errors import (
     TooManyRunning,
     UnknownJob,
 )
-from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob, KeepOutput, ResultFinaliser
+from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob, ResultFinaliser
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
 from benchhand_core.jobs.journal import (
     JobJournal,
@@ -169,7 +169,7 @@ class JobStart:
     arguments: Mapping[str, JsonValue]
     spec: JobSpec | WorkSpec
     recovery_action: ReRunCall | None = None
-    finaliser: ResultFinaliser = field(default_factory=KeepOutput)
+    finaliser: ResultFinaliser = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -302,6 +302,14 @@ def _handle(
     )
 
 
+def _answer(job: _Job | None, entry: JobJournalEntry) -> tuple[JobHandle, ReRunCall | None]:
+    """A handle and, for an interrupted job, its next action, both from one entry (FR-012)."""
+    handle = _handle_of(job) if job is not None else _handle(entry)
+    if job is not None:
+        entry = job.entry
+    return handle, (rerun_call(entry) if entry.status is JobStatus.interrupted else None)
+
+
 def _handle_of(job: _Job) -> JobHandle:
     return _handle(job.entry, job.progress, job.output)
 
@@ -351,16 +359,37 @@ def _not_finalised(entry: JobJournalEntry, error: Exception) -> str:
 
 
 def _worker_output(path: Path) -> bytes | None:
-    """The bytes the worker wrote to its output file, as written, or None when there is no regular file there, it
-    can't be read, or it is over RESULT_MAX_BYTES (FR-055). The open doesn't block, so a FIFO isn't waited on."""
+    """The bytes the worker wrote to its output file, as written, or None when there is no regular file there or it
+    can't be read. The open doesn't block, so a FIFO isn't waited on. Raises _OutputOverCap for a file over
+    RESULT_MAX_BYTES, by the size the open handle reports, before any of it is read; the read is bounded too, for a
+    file that grows (FR-055)."""
     try:
         with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
                 return None
+            if info.st_size > RESULT_MAX_BYTES:
+                raise _OutputOverCap()
             content = stream.read(RESULT_MAX_BYTES + 1)
     except OSError:
         return None
-    return None if len(content) > RESULT_MAX_BYTES else content
+    if len(content) > RESULT_MAX_BYTES:
+        raise _OutputOverCap()
+    return content
+
+
+class _OutputOverCap(Exception):
+    """A worker output over RESULT_MAX_BYTES, which isn't read (FR-055)."""
+
+
+def _output_over_cap(entry: JobJournalEntry) -> JobJournalEntry:
+    """`entry` once its worker's output was over the result cap (FR-055): a job that would have succeeded ends
+    `failed`, and the error names the cap, after the job's own error if there is one."""
+    note = f"the job's output was over the fixed {RESULT_MAX_BYTES}-byte result cap, so it wasn't read"
+    if entry.status is JobStatus.succeeded:
+        return _revised(entry, status=JobStatus.failed, error=note)
+    described = note if entry.error is None else f"{entry.error}; {note}"
+    return _revised(entry, error=described[:ERROR_MAX_CHARS])
 
 
 class _Unreadable(Exception):
@@ -466,6 +495,9 @@ class JobService:
         self._off_outcomes: set[str] = set()  # jobs whose write the journal, turned off, never took (FR-007)
         self._unconfirmed: dict[str, _UnconfirmedStart] = {}  # starts the journal couldn't confirm (FR-050)
         self._confirmed_late: dict[str, _StartCall] = {}  # calls a later reread spawned, until retried
+        self._prune_due = (
+            False  # a final write was committed or queued since the last prune that ran (FR-055)
+        )
         self._lock = threading.RLock()
         identity = process_identity(os.getpid())
         if identity is None:
@@ -476,11 +508,14 @@ class JobService:
 
     def _open(self) -> StartReport:
         # Staging is judged before the pruning, which deletes the rows of old final jobs: a folder whose row is
-        # pruned would otherwise be kept as having no entry, though its owner is gone (FR-033).
+        # pruned would otherwise be kept as having no entry, though its owner is gone (FR-033). The unfinished rows
+        # are judged before it too, so the rows written `interrupted` count under the row cap (FR-055).
         unjudged_staging = remove_stale_staging(self._layout, self._journal, self._jobs)
         with self._lock:
-            pruning = self._journal.open()
             judged_interrupted, unverifiable = self._judge_unfinished()
+            pruning = self._journal.open()
+            if not pruning.skipped:
+                self._prune_due = False
         for job_id in pruning.pruned:
             self._delete_job_files(job_id)
         runs = self._layout.machine / "runs"
@@ -545,7 +580,7 @@ class JobService:
             return entry, state
         judged = interrupted(entry, _now())
         try:
-            written = self._journal.write(judged)
+            written = self._write(judged)
         except RowRefused as refused:
             if refused.rule is not RowRule.final_stays_final:
                 raise
@@ -557,12 +592,15 @@ class JobService:
 
     def _delete_job_files(self, job_id: str) -> None:
         """Delete the files the service writes for a pruned row, by its job id (a valid JobId) under
-        .benchhand/logs/jobs/: its log, its default output and its kept result (FR-009). A result path the caller
-        chose is the caller's and stays. A file that is gone, or can't be deleted, is left."""
+        .benchhand/logs/jobs/: its log, its default output and its kept result (FR-009, FR-055). A result path the
+        caller chose is the caller's and stays. A link there is skipped, not deleted. A file that is gone, or can't
+        be deleted, is left, and never fails the prune."""
         logs = self._layout.job_logs
         for name in (f"{job_id}.log", f"{job_id}.output.json", f"{job_id}.result.json"):
+            path = logs / name
             with suppress(OSError):  # a linked logs/jobs inside .benchhand/ is an accepted gap (ADR-0026)
-                (logs / name).unlink()
+                if not path.is_symlink():
+                    path.unlink()
 
     # -- starting ------------------------------------------------------------------------------
 
@@ -632,6 +670,7 @@ class JobService:
             if job.entry.idempotency_key is None:
                 self._check_capacity()  # a keyed start is checked in its transaction, once its key resolves
             replayed = self._commit_queued(job, start, cwd)
+            self._prune_after_final()  # a claim takeover may have written its old holder `interrupted`
             if replayed is not None:
                 return replayed, True
             self._jobs[job.entry.job_id] = job
@@ -815,6 +854,7 @@ class JobService:
         if holder is not None and takes_over:
             holder = interrupted(holder, _now())
             transaction.write(holder)
+            self._prune_due = True  # pruned once the transaction commits, never inside it
         transaction.insert_queued(entry, move_claim_from=None if holder is None else holder.job_id)
         return None
 
@@ -850,11 +890,15 @@ class JobService:
                 with suppress(Exception):  # the launch error is the one raised
                     job.work.terminate(self.grace_seconds)
                 job.work = None
+            job.finaliser = (
+                None  # a failed launch is never reaped, so nothing else releases it, written or not
+            )
             # A refused write of the failed row raises here, as itself: then nothing runs, and nothing claims the
             # row says failed.
             self._record(
                 job, _revised(entry, status=JobStatus.failed, error=LAUNCH_FAILED, finished_at=_now())
             )
+            self._prune_after_final()
             if isinstance(error, ValueError) or not isinstance(error, Exception):
                 raise  # a launcher's refusal of its input is a caller's bug (FR-051), and an interrupt stays one
             raise LaunchFailed(_handle_of(job), error) from error
@@ -870,25 +914,35 @@ class JobService:
             return
         self._unwritten.pop(entry.job_id, None)
         try:
-            written = self._journal.write(entry)
+            written = self._write(entry)
         except JournalBusy:
             self._unwritten[entry.job_id] = entry
             return
         if written is JournalWrite.unavailable:
             self._off_outcomes.add(entry.job_id)
 
+    def _write(self, entry: JobJournalEntry) -> JournalWrite:
+        """`JobJournal.write`, every write of a row outside a start transaction. A final row that the journal wrote
+        or queued makes a prune due (FR-055)."""
+        written = self._journal.write(entry)
+        if entry.status in TERMINAL and written is not JournalWrite.unavailable:
+            self._prune_due = True
+        return written
+
     def _catch_up(self) -> None:
-        """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order. Then
-        resolve the unconfirmed starts."""
+        """Write what the journal couldn't take earlier: its own queue, then the rows kept here, in order. Then prune
+        when a final write made it due, so a final write that a busy journal deferred, or whose prune was busy, is
+        pruned after at the next call (FR-055). Then resolve the unconfirmed starts."""
         self._journal.flush()
         for job_id, entry in list(self._unwritten.items()):
             try:
-                written = self._journal.write(entry)
+                written = self._write(entry)
             except JournalBusy:
                 break
             if written is JournalWrite.unavailable:
                 self._off_outcomes.add(job_id)
             del self._unwritten[job_id]
+        self._prune_after_final()
         self._resolve_unconfirmed()
 
     def _resolve_unconfirmed(self) -> None:
@@ -939,6 +993,13 @@ class JobService:
             job, entry = self._asked(job_id)
             return _handle_of(job) if job is not None else _handle(entry)
 
+    def status_answer(self, job_id: str) -> tuple[JobHandle, ReRunCall | None]:
+        """`status`, with the next action of an interrupted job (FR-012) built from the same judged entry, so a prune
+        of that row after the judging can't turn the answer into an unknown job (#308 r3)."""
+        with self._lock:
+            job, entry = self._asked(job_id)
+            return _answer(job, entry)
+
     def rerun_call(self, job_id: str) -> ReRunCall:
         """The next action of an interrupted job (FR-012): the call that started it, its tool with the arguments
         it recorded, the kind and the idempotency key included. Raises JobError for a job that isn't interrupted,
@@ -959,6 +1020,9 @@ class JobService:
         if job is not None:
             return job, job.entry
         entry, state = self._judged(self._row(job_id))
+        # The answer is the judged entry, already in hand, so a prune of that row can't change it; the prune runs
+        # in the same operation (FR-055), with the flag left set when the journal is busy.
+        self._prune_after_final()
         if state is OwnerState.unverifiable:
             raise JobUnverifiable(f"job {job_id} cannot be checked from this host")
         return None, entry
@@ -1080,7 +1144,8 @@ class JobService:
         outcome is the job's state from here on, whatever becomes of its journal write (FR-008). A `terminate` that
         raises on work that still runs raises, and the job stays tracked for the next reap. On work that is over it
         can't hold the job back: the job is failed with an error that names the terminate failure. The work is
-        dropped before the finaliser runs, so a job is finalised once."""
+        dropped before the finaliser runs, so a job is finalised once. The journal is pruned after the final
+        write (FR-055)."""
         assert job.work is not None
         exited = job.work.exited()
         try:
@@ -1090,27 +1155,50 @@ class JobService:
                 raise
             job.work = None
             self._record(job, self._finalised(job, _status_unread(job.entry, error)))
+            self._prune_after_final()
             return _handle_of(job)
         job.work = None
         self._record(job, self._finalised(job, _ended(job.entry, code, cancelled=cancelled)))
+        self._prune_after_final()
         return _handle_of(job)
+
+    def _prune_after_final(self) -> None:
+        """Prune the journal by `journal_retention_days` and `journal_max_rows` when a final write made it due, after
+        that write and outside any write transaction, so a long session stays bounded (FR-055), and delete the
+        pruned rows' files. A journal that is busy or off prunes nothing here and the prune stays due, so the next
+        call tries again; only a prune that ran clears it."""
+        if not self._prune_due:
+            return
+        try:
+            pruning = self._journal.prune()
+        except JournalError:
+            return
+        self._prune_due = False
+        for job_id in pruning.pruned:
+            self._delete_job_files(job_id)
 
     def _finalised(self, job: _Job, entry: JobJournalEntry) -> JobJournalEntry:
         """`entry`, final, with its kept result (FR-051, FR-057): the job's finaliser turns it into bytes, which are
         written to .benchhand/logs/jobs/<jobId>.result.json by atomic rename, and their sha256 goes in the row
         that records the final status. Bytes over RESULT_MAX_BYTES aren't kept: the row has their sha256 and no
-        path (FR-049). A finaliser or a write that raises leaves the job its final status with no result, and the
+        path (FR-049). A worker output over the cap isn't read: the finaliser gets no output, and a job that would
+        have succeeded is failed with an error that names the cap (FR-055). A finaliser or a write that raises
+        leaves the job its final status with no result, and the
         error names the exception's type only, never its text (FR-053). An `interrupted` job isn't finalised. The
         finaliser is detached from the job here, so neither it nor anything it caches outlives this call."""
         finaliser, job.finaliser = job.finaliser, None
         if finaliser is None or entry.status not in FINISHED_STATUSES:
             return entry
+        try:
+            output = _worker_output(job.output)
+        except _OutputOverCap:
+            output, entry = None, _output_over_cap(entry)
         finished = FinishedJob(
             job_id=entry.job_id,
             tool=entry.tool,
             arguments=copy.deepcopy(entry.arguments),
             status=entry.status,
-            output=_worker_output(job.output),
+            output=output,
         )
         try:
             result = finaliser.finalise(finished)
@@ -1133,16 +1221,21 @@ class JobService:
         service is cancelled by its row alone, so a journal that went off before that write took it raises
         JournalUnavailable, and a write the journal only queued raises JournalBusy; the job stays as its row holds
         it, and the queued write is written at a later call (FR-008)."""
+        return self.cancel_answer(job_id)[0]
+
+    def cancel_answer(self, job_id: str) -> tuple[JobHandle, ReRunCall | None]:
+        """`cancel`, with the next action of a job that answers `interrupted` built from the same entry (FR-012)."""
         with self._lock:
             self._catch_up()
             job = self._jobs.get(job_id)
             if job is None:
-                return self._cancel_unowned(self._row(job_id))
-            if job.work is None:
-                return _handle_of(job)
-            return self._finish(job, cancelled=not job.work.exited())
+                handle, entry = self._cancel_unowned(self._row(job_id))
+                return handle, (rerun_call(entry) if entry.status is JobStatus.interrupted else None)
+            if job.work is not None:
+                self._finish(job, cancelled=not job.work.exited())
+            return _answer(job, job.entry)
 
-    def _cancel_unowned(self, entry: JobJournalEntry) -> JobHandle:
+    def _cancel_unowned(self, entry: JobJournalEntry) -> tuple[JobHandle, JobJournalEntry]:
         """Cancel a job of another service, judged first: one whose owner is gone already ended with it, so it
         answers `interrupted` and is never signalled (research R6, FR-015). A row of another host, finished or not,
         is unverifiable (FR-016)."""
@@ -1151,8 +1244,9 @@ class JobService:
             raise JobUnverifiable(f"job {entry.job_id} cannot be checked from this host")
         if entry.status in TERMINAL:
             if self._journal.has_queued(entry.job_id):
-                raise JournalBusy()  # the outcome is a queued write, not yet the row's
-            return _handle(entry)
+                raise JournalBusy()  # the outcome is a queued write, not yet the row's; the next call prunes
+            self._prune_after_final()  # after the queued check, so a flush can't drop the write it answers
+            return _handle(entry), entry
         raise OwnedElsewhere(entry.job_id, entry.owner.pid)
 
     def close(self) -> None:

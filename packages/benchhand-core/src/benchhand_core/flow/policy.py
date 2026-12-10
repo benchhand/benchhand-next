@@ -6,9 +6,7 @@
 FR-033, FR-063, FR-074; research R3, R11).
 
 `PolicyService.load` writes nothing (see `_policy_snapshot`): it samples the record transaction state before and
-after it reads, and reads once more when it changed (spec 005, FR-081). It takes no lock, except to settle an
-earlier release's flow state first when `.benchhand/flow/commits/` is there (`settle_legacy_state`, security cut
-S13). It reads design/policy.yaml as it stands through the contained read, up to the fixed text-read cap. The
+after it reads, and reads once more when it changed (spec 005, FR-081). It takes no lock. It reads design/policy.yaml as it stands through the contained read, up to the fixed text-read cap. The
 bytes pass `file_bound` before they are parsed, and a file over the cap or the fixed YAML depth gives its one
 `flow.load.limit_exceeded` finding (FR-063). A file that can't be read, for a
 permission or an I/O failure, gives `flow.policy.unreadable` with a fixed message and is never read as absent.
@@ -72,7 +70,6 @@ from benchhand_core.flow.boundary import (
     WriteBoundary,
     WriteOutcome,
     WriteSession,
-    settle_legacy_state,
 )
 from benchhand_core.flow.definition import Flow, RuleListKind
 from benchhand_core.flow.files import (
@@ -189,12 +186,10 @@ class EffectivePolicy:
 
 @dataclass(frozen=True)
 class PolicyLoad:
-    """The effective policy, or None with the findings that refused the policy file or the override. `records` are
-    the notices of a legacy flow settle the load ran first (security cut S13), apart from its outcome."""
+    """The effective policy, or None with the findings that refused the policy file or the override."""
 
     policy: EffectivePolicy | None
     findings: tuple[Finding, ...] = ()
-    records: tuple[Finding, ...] = ()
 
 
 # STUB(bhn-p7y1): the generated policy-change request replaces the three change types.
@@ -244,10 +239,9 @@ class PolicyChangeOutcome:
     findings: tuple[Finding, ...] = ()
     write: WriteOutcome | None = None
     records: tuple[Finding, ...] = ()
-    """What the write session's settles did before it (spec 005, FR-081; security cut S13), apart from the call's
-    own outcome on every path its session ran: `record.transaction_recovered` when it restored a journal, the
-    legacy settle's notices, or the refusal, `storage.busy` or a settle's own, that is then the call's one
-    result."""
+    """What the write session's settles did before it (spec 005, FR-081), apart from the call's own outcome on
+    every path its session ran: `record.transaction_recovered` when it restored a journal, or the refusal,
+    `storage.busy` or the journal settle's own, that is then the call's one result."""
 
 
 @dataclass(frozen=True)
@@ -501,35 +495,30 @@ class PolicyService:
     def load(self) -> PolicyLoad:
         """The effective policy, from design/policy.yaml as a reader takes it (FR-061), or the findings that refuse
         the file or the override, at most `flow.max_issues` of them and then one with the count of the rest. It
-        settles an earlier release's flow state first, and then reads the bytes as one snapshot
-        (`_policy_snapshot`), writing nothing. A settle that refuses gives its findings, a record transaction
+        reads the bytes as one snapshot (`_policy_snapshot`), writing nothing. A record transaction
         during both passes `record.read_inconsistent`, and a record transaction open when a pass starts
         `record.transaction_open`."""
         declared = _declared(self.flow)
         refused = _override_refusals(self.mode_override, declared)
         with project_anchor(self.boundary.root) as at:
             try:
-                notices = settle_legacy_state(at.path)
-            except RecordError as failure:  # the settle's own findings, its repair instruction kept
-                return PolicyLoad(None, _capped((*failure.findings(), *refused), self.limits))
-            try:
                 raw = _policy_snapshot(at)
             except _READ_FAILURES as failure:
                 findings = _read_refusal(failure)
-                return PolicyLoad(None, _capped((*findings, *refused), self.limits), notices)
+                return PolicyLoad(None, _capped((*findings, *refused), self.limits))
             except RecordError as failure:  # an open, changing or unreadable record transaction state
-                return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits), notices)
+                return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits))
         policy, findings = _read(raw, declared)
         if findings or refused:
-            return PolicyLoad(None, _capped((*findings, *refused), self.limits), notices)
-        return PolicyLoad(_effective(declared, policy, self.mode_override), records=notices)
+            return PolicyLoad(None, _capped((*findings, *refused), self.limits))
+        return PolicyLoad(_effective(declared, policy, self.mode_override))
 
     def set(self, change: PolicyChange, *, today: datetime.date) -> PolicyChangeOutcome:
         """Make `change` and write one decision record that holds it, dated `today`, with design/policy.yaml's new
         text as the commit's effect, through the write boundary (FR-030, FR-061). It refuses, writing nothing, a
         change the load would refuse, and any change while the policy file itself is refused.
 
-        One write session settles legacy flow state and a record journal, then reads the policy up to the fixed
+        One write session settles a record journal, then reads the policy up to the fixed
         text-read cap, before the call judges the request. A lock wait that runs out, `storage.busy`, or a
         settle that refuses is the call's one result, before the policy is read or the change judged. A read
         failure gives `flow.policy.unreadable`, and a failure of the commit's own write still raises. The change

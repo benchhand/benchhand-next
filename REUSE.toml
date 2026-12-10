@@ -77,14 +77,6 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
-# The previous release's flow state, as its write boundary left it (tests/flow/test_legacy_settle.py): commit files
-# whose bytes a manifest hashes, so they cannot carry a comment.
-[[annotations]]
-path = "packages/benchhand-core/tests/flow/fixtures/legacy_flow/**"
-precedence = "closest"
-SPDX-FileCopyrightText = "2026 Sjors Robroek"
-SPDX-License-Identifier = "MPL-2.0"
-
 # The phase replay's synthetic record (tests/test_phase_replay.py): stand-in manufacturing outputs and drawing
 # sheets that a test hashes, so they cannot carry a comment.
 [[annotations]]

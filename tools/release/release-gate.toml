@@ -36,8 +36,8 @@ cut = "bhn-gqey"
 
 [[candidate]]
 n = 3
-summary = ""
-acceptance = ""
+summary = "docs/phases/phase-2b.md"
+acceptance = "acceptance-rc3"
 cut = "bhn-wguv"
 
 [[candidate]]
@@ -85,3 +85,8 @@ run = ["uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"]
 id = "acceptance-rc2"
 title = "rc.2 acceptance: the installed wheels run the record core on a design/ record"
 run = ["uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"]
+
+[[command]]
+id = "acceptance-rc3"
+title = "rc.3 acceptance: the installed wheels run a tool call and jobs through the middleware chain"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"]

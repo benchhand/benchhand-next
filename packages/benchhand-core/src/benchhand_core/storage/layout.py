@@ -29,7 +29,6 @@ _LEGACY_RECORD = "hw"
 
 _CONTRACTS = "https://benchhand.github.io/benchhand/contracts"
 _JOB_ID = f"{_CONTRACTS}/jobs/job.schema.json#/$defs/JobId"
-_DECISION = f"{_CONTRACTS}/record/common.schema.json#/$defs/decision"
 _VERSION = f"{_CONTRACTS}/record/common.schema.json#/$defs/version"
 _SHA256 = f"{_CONTRACTS}/record/common.schema.json#/$defs/sha256"
 # The label claim's name carries the first 12 hex digits of the version manifest digest, its
@@ -231,9 +230,6 @@ class ProjectLayout:
     @property
     def flow(self) -> Path:
         return self.machine / "flow"
-
-    def flow_commit(self, decision_id: str) -> Path:
-        return self.flow / "commits" / _matching(decision_id, _DECISION, "a decision id")
 
     @property
     def jobs(self) -> Path:

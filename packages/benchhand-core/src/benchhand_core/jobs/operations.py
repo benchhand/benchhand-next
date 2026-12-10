@@ -43,6 +43,7 @@ from benchhand_core.jobs.errors import (
     UnknownJob,
     UnknownKind,
 )
+from benchhand_core.jobs.finalise import ResultFinaliser
 from benchhand_core.jobs.journal import JournalBusy, JournalError, JournalUnavailable, StartUndetermined
 from benchhand_core.jobs.keys import JOBS_STATUS_TOOL, JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.kinds import JobKinds
@@ -165,8 +166,11 @@ def start_job(service: JobService, start: JobStart) -> StartOutcome:
     return Replayed(handle) if replayed else Started(handle)
 
 
-def start_kind_job(service: JobService, kinds: JobKinds, request: JobStartInput) -> StartOutcome:
-    """The jobs.start call `request`: the kind checks of `kinds` (FR-048, FR-054), then `start_job`. Arguments the
+def start_kind_job(
+    service: JobService, kinds: JobKinds, request: JobStartInput, finaliser: ResultFinaliser
+) -> StartOutcome:
+    """The jobs.start call `request`: the kind checks of `kinds` (FR-048, FR-054), then `start_job` with the
+    `finaliser` of the starting call, which is `CallState.job_finaliser()` (spec 011 FR-062). Arguments the
     kind's model refuses are an `error` with `chain.validation.argument_invalid`, which names each failing field
     and never its value."""
     try:
@@ -174,6 +178,7 @@ def start_kind_job(service: JobService, kinds: JobKinds, request: JobStartInput)
             request.kind,
             request.arguments,
             project_root=service.project_root,
+            finaliser=finaliser,
             idempotency_key=request.idempotency_key,
         )
     except _ANSWERED as error:
@@ -188,7 +193,7 @@ def start_kind_job(service: JobService, kinds: JobKinds, request: JobStartInput)
 def job_status(service: JobService, job_id: str) -> JobOutcome:
     """The handle of `job_id`, from this session's memory or the job's judged row (FR-011, FR-030, FR-032)."""
     try:
-        return _answered(service, service.status(job_id))
+        return _answered(*service.status_answer(job_id))
     except _ANSWERED as error:
         return _not_answered(service, error, JOBS_STATUS_TOOL)
 
@@ -198,7 +203,7 @@ def cancel_job(service: JobService, job_id: str) -> JobOutcome:
     ended keeps its status, so a second cancel answers the first's. A job another live server owns is refused with
     `jobs.owned_elsewhere` (FR-047)."""
     try:
-        return _answered(service, service.cancel(job_id))
+        return _answered(*service.cancel_answer(job_id))
     except _ANSWERED as error:
         return _not_answered(service, error, JOBS_CANCEL_TOOL)
 
@@ -213,10 +218,8 @@ def job_result(service: JobService, job_id: str) -> ResultOutcome:
         return _not_answered(service, error, JOBS_RESULT_TOOL)
 
 
-def _answered(service: JobService, handle: JobHandle) -> Answered:
-    if handle.status is not JobStatus.interrupted:
-        return Answered(handle)
-    return Answered(handle, service.rerun_call(handle.job_id))  # final, so the second look agrees
+def _answered(handle: JobHandle, rerun: ReRunCall | None) -> Answered:
+    return Answered(handle) if rerun is None else Answered(handle, rerun)
 
 
 def _not_answered(service: JobService, error: BaseException, tool: str) -> Unknown | Unverifiable | Refused:

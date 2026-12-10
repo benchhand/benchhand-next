@@ -40,7 +40,6 @@ from benchhand_core.flow.basis import approach_items, brief_items
 from benchhand_core.flow.boundary import CONFLICT, WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.findings import LEGACY_SET_ASIDE
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import (
     HYBRID,
@@ -69,7 +68,6 @@ from record_support import convert
 
 from .conftest import LAMP_ARM_HW, PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
 from .test_flow_write import crash
-from .test_legacy_settle import SET_ASIDE, TRIALS_SET_ASIDE, from_fixture
 
 PRODUCT = documents.PRODUCT.path
 TODAY = datetime.date(2026, 12, 2)
@@ -912,24 +910,6 @@ def test_a_migration_over_an_interrupted_record_journal_restores_it_judges_the_r
     assert outcome.preview == shown
     assert product_flow(legacy)["definition"] == {"id": HYBRID.id, "revision": HYBRID.revision}
     assert not (legacy / ".benchhand" / "record-txn" / "journal").exists()
-
-
-def test_a_preview_carries_the_legacy_settles_notices_apart_from_what_it_judged(
-    tmp_path: Path, hybrid: Flow
-) -> None:
-    """S13 review r1, P1: a direct preview of a project whose previous release left an unsettled flow commit settles
-    it first, and the run that settled carries the settle's one-time notices as `records`, even when the preview
-    then refuses. They are no part of what the preview judged."""
-    root = from_fixture("unsettled-in-force", tmp_path / "project")
-
-    shown = preview(root, hybrid, Facts(snapshot=None))
-
-    assert [(finding.code, finding.path) for finding in shown.records] == [
-        (LEGACY_SET_ASIDE, SET_ASIDE),
-        (LEGACY_SET_ASIDE, TRIALS_SET_ASIDE),
-    ]
-    assert dataclasses.replace(shown, records=()) == shown
-    assert preview(root, hybrid, Facts(snapshot=None)).records == ()
 
 
 def test_a_flow_write_stopped_during_the_previews_read_refuses_the_preview(
