@@ -595,7 +595,7 @@ def _legacy(tree: LegacyTree | None, version: str) -> LegacyTree:
     return tree
 
 
-def _sealed_manifest(tree: LegacyTree, version: str) -> _Manifest:
+def sealed_manifest(tree: LegacyTree, version: str) -> _Manifest:
     """The manifest.json of built `version`, read once. BuiltVersionError when it is not built or its manifest
     does not read; BuiltVersionRefusedError when the walk refuses its path."""
     rel = f"{SEALED_ROOT}/versions/{version}"
@@ -658,7 +658,7 @@ def _version_digest(root: Path, tree: LegacyTree | None, record: RecordView, ver
     not read. A missing cited file is named in the refusal, a check file the ledger cites included: a refused
     check bundle doesn't stop the other citations being read. Each file is read once; no seal is re-hashed."""
     tree = _legacy(tree, version)
-    manifest = _sealed_manifest(tree, version)
+    manifest = sealed_manifest(tree, version)
     if _checks_refused(tree, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(tree, version, manifest.sha256)
@@ -697,7 +697,7 @@ def _built_version(
     root: Path, tree: LegacyTree | None, record: Record, version: str, shipped_guidelines: Path | None
 ) -> BuiltVersion:
     tree = _legacy(tree, version)
-    manifest = _sealed_manifest(tree, version)
+    manifest = sealed_manifest(tree, version)
     geometry = current_geometry(root)
     collected = _collect(tree, version, manifest.sha256)
     files = _acceptance_files(root, tree, view(record), collected)
