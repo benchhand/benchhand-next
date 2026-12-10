@@ -690,14 +690,17 @@ equal, and run the migrate reference test.
      `layout → parts`, its approval, its repeat and its VOID resolve to `layout_freeze` and `layout → parts`, not to
      the edge that leaves `parts`, which belongs to another gate.
 
-     A provisional request without `to` is ambiguous when it can mean either of two things: a repeat of a step
-     already recorded on this version, or the first call for a gate on an edge that leaves the current stage. An
-     ambiguous request MUST carry `to`. Without it, the request MUST be refused with
-     `flow.transition.target_ambiguous`, naming both candidate edges and writing nothing. Once `to` is given, the
+     A provisional request without `to` is ambiguous when more than one candidate matches it. A candidate is either a
+     repeat of a step already recorded on this version, or the first call for a gate on an edge that leaves the
+     current stage, and a version that has advanced through several staged edges has one recorded candidate per
+     step. An ambiguous request MUST carry `to`. Without it, the request MUST be refused with
+     `flow.transition.target_ambiguous`, naming every candidate edge and writing nothing. Once `to` is given, the
      recorded step comes first as above. In the hybrid fixture, after `layout → parts` on version `v3`, a provisional
      request for `v3` with `to: parts` returns the existing `layout_freeze` decision and writes nothing. One with
-     `to: detail` starts the `parts` gate's step on `parts → detail`, and one without `to` is refused. B5 tests the
-     three requests.
+     `to: detail` starts the `parts` gate's step on `parts → detail`, and one without `to` is refused. After `v3` has
+     also moved `parts → detail`, a provisional request for `v3` without `to` is refused naming `layout → parts`,
+     `parts → detail` and `detail → bom`. With `to: detail` it returns the recorded `parts → detail` decision, and
+     with `to: bom` it starts the `detail` gate's step. B5 tests these requests.
   3. **Outgoing-edge selection**, only for a request with no recorded step. The candidates are the flow's declared
      edges that leave the current stage. With one candidate, `to` MAY be omitted and selects it. With two or more,
      `to` MUST name one, and a request without it MUST be refused with `decision.target_ambiguous`, writing nothing,
@@ -849,7 +852,17 @@ equal, and run the migrate reference test.
   That includes the release next action of the stage check, which carries no view (FR-062 step 1). B9's service
   test MUST show the view, an edit after it, the refusal with the fresh view, the replay with the fresh digest, and
   the approval passing. The same sequence through the real `flow.transition` tool, with the view in
-  `TransitionPayload.gate_view`, is bead `bhn-mol-g7o.16`'s test. Source: reviews r1 and r2 of PR #330.
+  `TransitionPayload.gate_view`, is bead `bhn-mol-g7o.16`'s test.
+
+  A `GateView` can outgrow the chat surface even with each `diff` capped. Spec 008 keeps next actions whole, cuts
+  only lists that a contract marks for slicing, and replaces an unmarked payload field that is too large with
+  `envelope.part_unshowable` (spec 008 FR-037, FR-039, FR-049). So `items`, `migrated_decisions`, `evidence_blockers` and
+  `incomplete_scope` MUST be marked for bounded retrieval under spec 008. Each item keeps its inline `diff`. A caller
+  MUST assemble the whole view before it asks the user to approve, and MUST NOT offer the approval replay from a
+  partial view. When a section can't be retrieved whole, the caller shows what it has and offers no approval. The
+  digest still binds the whole view, so the engine refuses any approval built from a partial one. The chain case of
+  a view that is too large, cut on the first call and then fetched whole before the approval, is bead
+  `bhn-mol-g7o.16`'s test. Source: reviews r1, r2 and r3 of PR #330.
 
 ### Key Entities
 

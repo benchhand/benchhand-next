@@ -148,6 +148,18 @@ History: FR-001's `decision`. No new FR.
 Task beads changed, each with an "Analyze r2 2026-12-10" paragraph after the old text: `bhn-e8i`, `bhn-xuc`,
 `bhn-3jc` and `bhn-s500q`, and spec 001's `bhn-mol-g7o.16`. No task or edge was added.
 
+## Review r3 (PR #330)
+
+A third review, on 2026-12-10 at `b556407a`, closed the five r2 findings and returned BLOCK with 2 new P1 findings.
+The lead fixed both directly.
+
+| Finding | Ruling | FR or row changed |
+| --- | --- | --- |
+| P1, FR-062 assumes at most one recorded candidate, but a version that moved through two staged edges has two | A provisional request without `to` is ambiguous whenever more than one recorded or outgoing candidate matches. It is refused with `flow.transition.target_ambiguous`, naming every candidate. The explicit `to` keeps recorded-step priority | FR-062 step 2; plan B5 row. Test in `bhn-xuc`: after `layout → parts` and `parts → detail` on `v3`, no `to` is refused naming three edges, `to: detail` returns the recorded decision and `to: bom` starts the `detail` gate's step |
+| P1, a `GateView` larger than spec 008's result bound can be cut while its replay action survives | The four sections are marked for bounded retrieval under spec 008, and each item keeps its inline `diff`. The caller assembles the whole view before asking for approval and never offers the replay from a partial view. The digest binds the whole view, so a partial one can't be approved | FR-073. The chain case of a view too large for one result is in `bhn-mol-g7o.16` |
+
+Changed in place: FR-062 and FR-073. No new FR, and no FR superseded.
+
 ## Checklists
 
 | | Before | After |
