@@ -40,7 +40,9 @@ const recheckVerifyTool: Tool.Descriptor.ToolDescriptor = #{
     #{
       `if`: #{ properties: #{ required: #{ `const`: false } } },
       then: #{ properties: #{ status: #{ `const`: "not_required" } } },
-      `else`: #{ properties: #{ status: #{ not: #{ `const`: "not_required" } } } },
+      `else`: #{
+        properties: #{ status: #{ not: #{ `const`: "not_required" } } },
+      },
     },
     #{
       `if`: #{ properties: #{ status: #{ `const`: "fail" } } },

@@ -60,6 +60,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.set": _not_built("config.set"),  # STUB(bhn-4fhw)
         "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
+        "flow.impact": _not_built("flow.impact"),  # STUB(bhn-wn9bm)
         "flow.migrate": _flow_migrate,
         "jobs.cancel": _not_built("jobs.cancel"),  # STUB(bhn-3ca0.1)
         "jobs.result": _not_built("jobs.result"),  # STUB(bhn-3ca0.1)
@@ -67,7 +68,10 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
         "provider.cli": _not_built("provider.cli"),  # STUB(bhn-mol-psm3.3)
         "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
+        "recheck.stamp": _not_built("recheck.stamp"),  # STUB(bhn-0to62)
+        "recheck.verify": _not_built("recheck.verify"),  # STUB(bhn-ribeo)
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
+        "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
     }
 )
 """The body factory of each built tool, by tool name."""
