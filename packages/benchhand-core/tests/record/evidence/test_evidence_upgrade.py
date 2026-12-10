@@ -28,6 +28,8 @@ from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Record
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.legacy import legacy_tree
 from record_support import convert
 
 from ..conftest import LAMP_ARM_HW
@@ -93,7 +95,7 @@ def migrated_v2(tmp_path: Path) -> Path:
 
 def read(root: Path) -> tuple[Record, BuiltVersion]:
     record = load_record(root)
-    return record, read_built_version(root, record, "v1", shipped_guidelines=None)
+    return record, read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
 
 
 def dumped(root: Path) -> dict[str, Any]:
@@ -173,6 +175,13 @@ def test_a_v3_packet_that_breaks_its_contract_stays_packet_invalid(migrated_v2: 
     assert [finding.code for finding in built.packet_findings] == ["packet.invalid"]
 
 
+def _snapshot(root: Path, record: Record) -> Record:
+    """The record snapshot of v1, read through the legacy tree as the reader reads it."""
+    with legacy_tree(ProjectLayout(root, legacy_record=True)) as tree:
+        assert tree is not None
+        return read_snapshot(tree, f"{VERSION}/record", record)
+
+
 def rebuilt_in_v3(migrated_v2: Path, tmp_path: Path) -> Path:
     """The twin: the migrated project with v1 built again in v3 forms, from its migrated documents."""
     twin = tmp_path / "twin"
@@ -192,8 +201,8 @@ def test_a_v2_built_version_and_its_v3_twin_agree(migrated_v2: Path, tmp_path: P
     twin_record, twin_built = read(twin)
     assert [dict(p.data) for p in built.packets] == [dict(p.data) for p in twin_built.packets]
     assert built.staleness == twin_built.staleness == ChangedSinceBuild({})
-    snapshot = read_snapshot(migrated_v2 / VERSION / "record", record)
-    twin_snapshot = read_snapshot(twin / VERSION / "record", twin_record)
+    snapshot = _snapshot(migrated_v2, record)
+    twin_snapshot = _snapshot(twin, twin_record)
     placed = inventory(snapshot.assembly, snapshot.parts)[0]
     twin_placed = inventory(twin_snapshot.assembly, twin_snapshot.parts)[0]
     assert fp.subject_fingerprints(view(snapshot), placed, built.current_geometry) == fp.subject_fingerprints(

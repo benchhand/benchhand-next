@@ -461,7 +461,7 @@ class TestNeverInstalledPacket:
             json.dumps(check_packet(expected, report), indent=1), encoding="utf-8"
         )
         seal(bundle, version_manifest_sha256=version_sha)
-        built = read_built_version(root, record, "v1", shipped_guidelines=None)
+        built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
         result = assess(record, built, TODAY).model_dump(mode="json", by_alias=True, exclude_none=True)
         return expected, result
 

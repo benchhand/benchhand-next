@@ -14,8 +14,9 @@ refused file never enters resolution: the id it declares resolves to nothing, an
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from benchhand_contracts import ContractViolation
@@ -31,6 +32,10 @@ from benchhand_core.record.evidence.guidelines import (
 )
 from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
 from benchhand_core.storage.inside import read_regular
+from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree
+
+LINKED = "is a symbolic link"
+NOT_A_FILE = "is not a regular file"
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,16 @@ class Layer:
     shown: str = ""
     copies: bool = False
     shipped: bool = False
+    tree: LegacyTree | None = None  # a version snapshot's folder under hw/, `directory` its project path
+
+
+@dataclass(frozen=True)
+class _File:
+    """One *.yaml entry of a layer: its name, why it is refused before it is read, and how to read it."""
+
+    name: str
+    refused: str | None
+    read: Callable[[], bytes]
 
 
 def _contract_problem(violation: ContractViolation) -> str:
@@ -56,12 +71,12 @@ def _contract_problem(violation: ContractViolation) -> str:
     return f"{violation.pointer or '/'}: this value breaks {rule}{lacks}"
 
 
-def _read(path: Path) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]]:
+def _read(file: _File) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]]:
     """The set in one file, or None, the id it declares (when it declares one) and why it is refused
     (guidelines.py:251)."""
     try:
-        raw = read_regular(path, MAX_TEXT_BYTES)
-    except OSError:  # past the byte cap, not a regular file, or unreadable
+        raw = file.read()
+    except OSError:  # past the byte cap, not a regular file, a refused path, or unreadable
         return None, None, ("cannot read the file: it is not a regular file within the size cap",)
     try:
         data = parse_yaml(raw.decode("utf-8"))
@@ -93,24 +108,57 @@ class _Scan:
     shipped: bool = False
 
 
+def _path_files(directory: Path) -> list[_File]:
+    """The *.yaml files of `directory`, which is never entered through a link; a link among them is refused."""
+    paths = sorted(directory.glob("*.yaml")) if directory.is_dir() and not directory.is_symlink() else []
+    return [
+        _File(path.name, LINKED if path.is_symlink() else None, partial(read_regular, path, MAX_TEXT_BYTES))
+        for path in paths
+    ]
+
+
+def _legacy_names(tree: LegacyTree, folder: str) -> list[str]:
+    """The *.yaml names in the folder `folder` under hw/; none when it is absent, no folder, or refused."""
+    try:
+        if tree.kind(folder) != "folder":
+            return []
+        return [name for name in tree.names(folder) if name.endswith(".yaml")]
+    except OSError:  # a refused path, or one that does not list, holds no set
+        return []
+
+
+def _legacy_files(tree: LegacyTree, folder: str) -> list[_File]:
+    """The *.yaml files of the folder `folder` under hw/, each read through the legacy tree; a link or anything
+    but a regular file among them is refused."""
+    files = []
+    for name in _legacy_names(tree, folder):
+        rel = f"{folder}/{name}"
+        try:
+            refused = None if tree.kind(rel) == "file" else NOT_A_FILE
+        except LegacyPathRefusedError:
+            refused = LINKED
+        files.append(_File(name, refused, partial(tree.read, rel, MAX_TEXT_BYTES)))
+    return files
+
+
+def _files(layer: Layer) -> list[_File]:
+    if layer.tree is None:
+        return _path_files(layer.directory)
+    return _legacy_files(layer.tree, layer.directory.as_posix())
+
+
 def _scan(layer: Layer) -> _Scan:
     """The valid sets of one directory by id, the ids its refused files declare, the refusals, and whether it
     holds a shipped set or a copy of one (guidelines.py:278)."""
     scan = _Scan()
-    directory = layer.directory
-    paths = sorted(directory.glob("*.yaml")) if directory.is_dir() and not directory.is_symlink() else []
-    for path in paths:
-        shown = f"{layer.shown}/{path.name}" if layer.shown else path.name
-        copy = path.name.startswith(SHIPPED_COPY)
-        if path.is_symlink() or (copy and not layer.copies):
-            reason = (
-                "is a symbolic link"
-                if path.is_symlink()
-                else f"{SHIPPED_COPY}* names are reserved for build copies"
-            )
+    for file in _files(layer):
+        shown = f"{layer.shown}/{file.name}" if layer.shown else file.name
+        copy = file.name.startswith(SHIPPED_COPY)
+        if file.refused is not None or (copy and not layer.copies):
+            reason = file.refused or f"{SHIPPED_COPY}* names are reserved for build copies"
             scan.refused.append(Refusal(shown, (reason,)))
             continue
-        guideline, ident, problems = _read(path)
+        guideline, ident, problems = _read(file)
         if guideline is not None and guideline.id in scan.found:
             problems = (f"{guideline.id} is already defined in this directory",)
         if guideline is None or problems:
@@ -160,6 +208,9 @@ def discover(layers: Iterable[Layer]) -> GuidelineCatalog:
     return GuidelineCatalog(winners, frozenset(blocked | collisions), has_shipped, tuple(refused))
 
 
-def holds_shipped_copies(directory: Path) -> bool:
-    """Whether a version's snapshot copied shipped sets."""
+def holds_shipped_copies(directory: Path, tree: LegacyTree | None = None) -> bool:
+    """Whether a version's snapshot copied shipped sets; with `tree`, `directory` is its project path under
+    hw/."""
+    if tree is not None:
+        return any(name.startswith(SHIPPED_COPY) for name in _legacy_names(tree, directory.as_posix()))
     return directory.is_dir() and any(directory.glob(f"{SHIPPED_COPY}*.yaml"))

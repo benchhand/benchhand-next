@@ -6,6 +6,10 @@
 
 It reports what reading met (presence, readability, record_version, contracts, part directory names,
 decision file names) and the core cross-references between documents that each contract alone cannot state.
+
+With `legacy_record`, the record-migration flag the edge decided, a project with no design/ but a prototype
+record under hw/ is read where it lies, read only (spec 003, FR-002): the findings are those of the same record
+under design/, each naming the file under hw/ where it lies. With the flag off such a project is record.missing.
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from benchhand_core.record.rules.retention import check as retention_check
 from benchhand_core.record.rules.stage_documents import StageOutputs
 from benchhand_core.record.rules.visibility import check as visibility_check
 from benchhand_core.record.store import RecordRead, VerificationMatrix, read_record
+from benchhand_core.storage.layout import ProjectLayout
 
 CHECK_SKIPPED = "record.check_skipped"
 BOM_CHECK = "BOM check"
@@ -100,16 +105,37 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     return findings
 
 
-def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[Finding]:
+def _at_legacy(finding: Finding) -> Finding:
+    """`finding` naming the place under hw/ of its path under design/, where the prototype record lies."""
+    if finding.path is None or not finding.path.startswith(f"{documents.DESIGN}/"):
+        return finding
+    return finding.model_copy(update={"path": documents.legacy(finding.path)})
+
+
+def validate(
+    root: Path, *, stage_outputs: StageOutputs | None = None, legacy_record: bool = False
+) -> list[Finding]:
     """Every finding on the record of the project at `root`; an error blocks, a warning or info never does.
 
     `stage_outputs` maps each record document to the stage that produces it, from the loaded flow (FR-014): a
     missing document is a finding only from that stage on, and with no readable product.yaml the check is named as
     skipped. With no map, every missing document is a finding at every stage, and part records are needed from the
-    layout stage on."""
-    if not (root / documents.DESIGN).is_dir():
+    layout stage on.
+
+    `legacy_record` is the record-migration flag, decided at the edge: with it on, the sealed history under hw/ is
+    read, and a project with no design/ has its prototype record under hw/ read where it lies."""
+    if (root / documents.DESIGN).is_dir():
+        return _validated(root, read_record(root), stage_outputs, legacy_record)
+    legacy = ProjectLayout(root, legacy_record=legacy_record).legacy_root
+    if legacy is None or not legacy.is_dir():
         return RecordMissingError(documents.DESIGN, "the project has no design/ directory").findings()
-    read = read_record(root)
+    read = read_record(root, from_legacy=True)
+    return [_at_legacy(finding) for finding in _validated(root, read, stage_outputs, legacy_record)]
+
+
+def _validated(
+    root: Path, read: RecordRead, stage_outputs: StageOutputs | None, legacy_record: bool
+) -> list[Finding]:
     unsettled = [found for found in read.errors if isinstance(found, RecordTransactionError)]
     if unsettled:  # an open, interrupted or changing transaction: the record is not judged, and never valid
         return [finding for found in unsettled for finding in found.findings()]
@@ -124,7 +150,7 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     if read.product is not None:
         findings.extend(commitments.check(read.product))
         findings.extend(drawing.check(read.product, read.parts))
-        findings.extend(evidence_anchor.check(root, read))
+        findings.extend(evidence_anchor.check(root, read, legacy_record=legacy_record))
     if read.trials is not None:
         # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
         known = read.decisions.keys() | read.refused_decisions

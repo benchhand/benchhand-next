@@ -99,9 +99,10 @@ def _refused(refusal: DigestRefusal, missing: tuple[str, ...]) -> Finding:
     return _anchor_error(message, action)
 
 
-def check(root: Path, read: RecordRead) -> list[Finding]:
+def check(root: Path, read: RecordRead, *, legacy_record: bool = False) -> list[Finding]:
     """The anchor finding of the project at `root`, whose record `read` holds: none without a frozen, anchored
-    product.yaml. A product.yaml that did not read has its own finding and is not read again (FR-026)."""
+    product.yaml. A product.yaml that did not read has its own finding and is not read again (FR-026). The frozen
+    version's sealed history under hw/ is read only with `legacy_record`; with it off the version is not built."""
     from benchhand_core.record.evidence.reader import (
         BuiltVersionError,
         version_digest,
@@ -115,7 +116,9 @@ def check(root: Path, read: RecordRead) -> list[Finding]:
     except RecordError:
         return [_unassessed()]
     try:
-        result = version_digest(root, record, frozen.version)
+        # STUB(bhn-kcveq): the digest reads the ledger files and sources at their design/ paths, so a frozen
+        # prototype record read from hw/ with no design/ refuses here, never a pass, until design/ reads alias hw/.
+        result = version_digest(root, record, frozen.version, legacy_record=legacy_record)
     except AssemblyTooLargeError:
         return [_unassessed()]  # FR-055: the size budget refuses the record; it is never read as empty
     except BuiltVersionError:
