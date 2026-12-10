@@ -5,17 +5,19 @@
 """Gate state, derived on every call and never stored (spec 001, research R10; data-model.md, "State
 transitions"; SC-009).
 
-A gate's state rests on its latest effective gate decision (FR-061): `approved`, `provisional` or `void`. A
-provisional gate whose full check on the same version passed is `full_passed`; a full check on another version
-doesn't count (FR-015). A failing full check or a MAJOR light-review finding on the provisional version is a
-pending VOID, which readers see as `void` from the moment the result exists (FR-017). A VOID on gate G reopens G's
-stage and every later stage for which the flow's `void_scope` holds: each other gate there whose decision came
-before the VOID reads `open`. Nothing is cached: each call reads the decision records and the results again.
+The record's effective gate decisions (FR-061) are replayed in id order: each sets its gate to `approved`,
+`provisional` or `void`, and a VOID on gate G then reopens, as the gates stand at that moment, every other gate in
+G's stage and in each later stage for which the flow's `void_scope` holds. A reopened gate reads `open` until a later
+decision of its own: re-approving G restores no other gate. A failing full check or a MAJOR light-review finding on
+the version of a provisional or approved staged gate is a pending VOID, which readers see as `void` from the moment
+the result exists (FR-017), and which reopens the same way. `decided_gates` stops there: a provisional gate reads
+`provisional` until `activation.derive_gates` finds its full step holds on the same version and raises it to
+`full_passed` (FR-015). Nothing is cached: each call reads the decision records and the results again.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -39,7 +41,7 @@ from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.record.model import Record
 
-__all__ = ["STAGES", "DerivedGate", "derive_gates", "gate_states", "previous_human_gate", "reopened_stages"]
+__all__ = ["STAGES", "DerivedGate", "decided_gates", "gate_states", "previous_human_gate", "reopened_stages"]
 
 # The record's stage enum, in order: a stage's index is its position here (data-model.md, VoidScopeActivation).
 STAGES: tuple[Stage, ...] = tuple(Stage)
@@ -99,33 +101,18 @@ def _pending_void(version: str, full_checks: Mapping[str, FullCheckFacts], facts
     return any((finding.severity or "").lower() == _MAJOR for finding in findings)
 
 
-def _full_passed(version: str, full_checks: Mapping[str, FullCheckFacts]) -> bool:
-    full = full_checks.get(version)
-    return full is not None and full.version == version and full.status is Outcome.pass_
-
-
-def _from_decision(
-    gate: DerivedGate, decision: GateDecision, full_checks: Mapping[str, FullCheckFacts], facts: FactReader
-) -> DerivedGate:
-    version = decision.version
-    if decision.status is Status.approved:
-        return replace(gate, state="approved", version=version, decision=decision.id)
-    if decision.status is Status.void:
-        return replace(gate, state="void", version=version, decision=decision.id)
-    if version is not None and _pending_void(version, full_checks, facts):
-        return replace(gate, state="void", version=version, decision=None)
+def _from_decision(gate: DerivedGate, decision: GateDecision) -> DerivedGate:
     state: GateStateName = (
-        "full_passed" if version is not None and _full_passed(version, full_checks) else "provisional"
+        "approved"
+        if decision.status is Status.approved
+        else "void"
+        if decision.status is Status.void
+        else "provisional"
     )
-    return replace(gate, state=state, version=version, decision=decision.id)
+    return replace(gate, state=state, version=decision.version, decision=decision.id)
 
 
-def _before(gate: DerivedGate, void: DerivedGate) -> bool:
-    """Whether `gate`'s decision came before `void`: always, for a pending VOID."""
-    return void.decision is None or gate.decision is None or _number(gate.decision) < _number(void.decision)
-
-
-def _built_on(gates: Sequence[DerivedGate]) -> dict[Stage, str]:
+def _built_on(gates: Iterable[DerivedGate]) -> dict[Stage, str]:
     """The version each stage's approval is on: the latest approved gate decision of the stage with a version."""
     approved = sorted(
         (g for g in gates if g.approved and g.version and g.decision), key=lambda g: _number(g.decision or "")
@@ -151,36 +138,61 @@ def reopened_stages(
     return frozenset(reopened)
 
 
-def _reopen(flow: LoadedFlow, cel: FlowCel, gates: list[DerivedGate]) -> list[DerivedGate]:
-    built_on = _built_on(gates)
-    derived = list(gates)
-    for void in (g for g in gates if g.state == "void" and g.version is not None):
-        stages = reopened_stages(flow, cel, void.stage, void.version or "", built_on)
-        derived = [
-            replace(g, state="open", version=None, decision=None)
-            if g.id != void.id and g.stage in stages and g.state != "open" and _before(g, void)
-            else g
-            for g in derived
-        ]
-    return derived
+def _reopen(
+    flow: LoadedFlow, cel: FlowCel, gates: dict[str, DerivedGate], void: DerivedGate
+) -> dict[str, DerivedGate]:
+    """`gates` after the VOID `void`: every other gate of a stage it reopens, as `gates` stand now, reads `open`."""
+    stages = reopened_stages(flow, cel, void.stage, void.version or "", _built_on(gates.values()))
+    return {
+        gate_id: replace(gate, state="open", version=None, decision=None)
+        if gate_id != void.id and gate.stage in stages and gate.state != "open"
+        else gate
+        for gate_id, gate in gates.items()
+    }
 
 
-def derive_gates(
+def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, DerivedGate]:
+    """Every gate of `flow`, by id in flow order, after replaying `record`'s effective gate decisions in id order."""
+    gates = {
+        gate.id: DerivedGate(id=gate.id, kind=Kind(gate.kind), stage=gate.stage, state="open")
+        for gate in flow.flow.gates
+    }
+    for decision in effective_gate_decisions(record):
+        gate = gates.get(decision.gate)
+        if gate is None:
+            continue
+        gates[gate.id] = decided = _from_decision(gate, decision)
+        if decided.state == "void" and decided.version is not None:
+            gates = _reopen(flow, cel, gates, decided)
+    return gates
+
+
+def _on_staged_version(gate: DerivedGate) -> bool:
+    """Whether `gate` is a provisional or approved staged gate on a version, which a result can void."""
+    return (
+        gate.kind is Kind.provisional_full_human
+        and gate.state in ("provisional", "approved")
+        and gate.version is not None
+    )
+
+
+def decided_gates(
     flow: LoadedFlow,
     record: Record,
     cel: FlowCel,
     full_checks: Mapping[str, FullCheckFacts],
     facts: FactReader,
 ) -> tuple[DerivedGate, ...]:
-    """Every gate of `flow`, in flow order, with its state derived from `record`'s gate decisions, the full
-    check of each version (`full_checks`, by version) and the light reviews `facts` gives."""
-    latest = {decision.gate: decision for decision in effective_gate_decisions(record)}
-    gates = []
-    for gate in flow.flow.gates:
-        derived = DerivedGate(id=gate.id, kind=Kind(gate.kind), stage=gate.stage, state="open")
-        decision = latest.get(gate.id)
-        gates.append(derived if decision is None else _from_decision(derived, decision, full_checks, facts))
-    return tuple(_reopen(flow, cel, gates))
+    """Every gate of `flow`, in flow order, with the state `record`'s gate decisions and the pending VOIDs give: a
+    failing full check of a version (`full_checks`, by version) or a MAJOR finding of its light reviews (`facts`).
+    A provisional gate reads `provisional` here; `activation.derive_gates` gives `full_passed`."""
+    gates = _replay(flow, record, cel)
+    for gate_id in list(gates):
+        gate = gates[gate_id]
+        if _on_staged_version(gate) and _pending_void(gate.version or "", full_checks, facts):
+            gates[gate_id] = pending = replace(gate, state="void", decision=None)
+            gates = _reopen(flow, cel, gates, pending)
+    return tuple(gates.values())
 
 
 def gate_states(gates: Sequence[DerivedGate]) -> GateStates:

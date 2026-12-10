@@ -11,8 +11,8 @@ gives the variables the CEL program reads. Nothing is cached: each call reads it
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from benchhand_contracts.base import ContractModel
@@ -49,9 +49,17 @@ from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.decision_schema import Status
 from pydantic import ValidationError
 
+from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
-from benchhand_core.flow.gates import DerivedGate, effective_gate_decisions, gate_states, previous_human_gate
+from benchhand_core.flow.gates import (
+    DerivedGate,
+    decided_gates,
+    effective_gate_decisions,
+    gate_states,
+    previous_human_gate,
+)
+from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.policy import EffectivePolicy
 from benchhand_core.record.evidence.built import Packet
 from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version
@@ -60,11 +68,13 @@ from benchhand_core.record.model import Record
 __all__ = [
     "FULL_CHECK_BUNDLE",
     "GateContext",
+    "GateInputs",
     "SealedVersion",
     "answer_facts",
     "bindings",
     "edge_activation",
     "gate_activation",
+    "gate_context",
     "read_sealed_version",
     "record_facts",
     "sealed_version",
@@ -148,7 +158,10 @@ def _full_check(label: str, packets: Sequence[Packet]) -> FullCheckFacts | None:
         if name == FULL_CHECK_BUNDLE and folder.rsplit("/", 1)[-1] == label:
             status = Outcome(packet.data["result"])
             return FullCheckFacts(
-                status=status, version=label, cases=[], sweep=SweepFacts(unproved_intervals=[])
+                status=status,
+                version=label,
+                cases=[],
+                sweep=SweepFacts(unproved_intervals=[]),
             )
     return None
 
@@ -213,6 +226,17 @@ def _provisional(record: Record, gate: str, label: str | None) -> ProvisionalFac
 
 
 @dataclass(frozen=True)
+class GateInputs:
+    """What one call derives its gate states from: the flow, the record, the effective policy and the late
+    facts."""
+
+    flow: LoadedFlow
+    record: Record
+    policy: EffectivePolicy
+    facts: FactReader
+
+
+@dataclass(frozen=True)
 class GateContext:
     """What every gate activation of one call reads: the flow, the record, the effective policy, the derived
     gate states and the late facts."""
@@ -257,3 +281,36 @@ def edge_activation(record: Record, facts: FactReader) -> EdgeActivation:
     """What an edge guard sees: the record facts, and the critique, bound as `{}` until its producer gives it."""
     critique = facts.critique()
     return EdgeActivation(record=record_facts(record, facts), critique=critique or CritiqueFacts())
+
+
+def _full_step_holds(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: SealedVersion) -> bool:
+    """Whether every requirement of `gate`'s full step holds on `sealed`: one that gives anything but true, or
+    whose evaluation fails, doesn't (fail closed)."""
+    data = bindings(gate_activation(context, gate.id, sealed))
+    for requirement in gate_requirements(context.flow, gate.id, "full"):
+        try:
+            if cel.eval(requirement.program, data) is not True:
+                return False
+        except RuntimeError:
+            return False
+    return True
+
+
+def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVersion]) -> GateContext:
+    """The context of one call, with every gate of the flow in flow order and its derived state
+    (`gates.decided_gates`). A provisional gate is `full_passed` when its version is among `sealed` (by label), has
+    a full check, and its full step holds on that version through `cel` (FR-015). The full step's activation reads
+    the gates as `decided_gates` gives them: `full_passed` changes no gate's `approved`."""
+    full_checks = {label: s.full_check for label, s in sealed.items() if s.full_check is not None}
+    decided = decided_gates(inputs.flow, inputs.record, cel, full_checks, inputs.facts)
+    context = GateContext(inputs.flow, inputs.record, inputs.policy, decided, inputs.facts)
+    derived = []
+    for gate in decided:
+        version = sealed.get(gate.version or "") if gate.state == "provisional" else None
+        full_passed = (
+            version is not None
+            and version.full_check is not None
+            and _full_step_holds(context, cel, gate, version)
+        )
+        derived.append(replace(gate, state="full_passed") if full_passed else gate)
+    return replace(context, gates=tuple(derived))

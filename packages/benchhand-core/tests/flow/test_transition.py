@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import json
 import shutil
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -30,17 +31,19 @@ from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.flow import activation, facts
 from benchhand_core.flow.activation import (
     GateContext,
+    GateInputs,
     SealedVersion,
     bindings,
     edge_activation,
     gate_activation,
+    gate_context,
     read_sealed_version,
 )
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
-from benchhand_core.flow.gates import DerivedGate, derive_gates
+from benchhand_core.flow.gates import DerivedGate, previous_human_gate
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.records import read_evaluation_record
@@ -51,7 +54,7 @@ from benchhand_core.record.store import render_new_decision
 from pydantic import ValidationError
 from record.evidence.conftest import build, seal
 
-from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
+from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
 
 ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
 GATE_STATE = "https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json"
@@ -61,6 +64,16 @@ STAGE_OF = {"intent": "intent", "layout_freeze": "layout", "parts": "parts", "de
 @pytest.fixture
 def flow(flow_folder: Path) -> LoadedFlow:
     load = load_flow(flow_source(flow_folder), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(flow_folder))
+    assert load.flow is not None, load.issues
+    return load.flow
+
+
+@pytest.fixture
+def shipped_flow() -> LoadedFlow:
+    """The shipped flow.yaml, the pinned legacy profile whose predicates the late-fact stubs must fail."""
+    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists and bundles.
+    source = (files("benchhand_core.flow") / "data" / "flow.yaml").read_bytes()
+    load = load_flow(source, cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
     assert load.flow is not None, load.issues
     return load.flow
 
@@ -123,18 +136,22 @@ def _record(root: Path) -> Record:
     return read.record
 
 
-def _full_checks(root: Path, record: Record, *labels: str) -> dict[str, Any]:
+def _sealed(root: Path, record: Record, *labels: str) -> dict[str, SealedVersion]:
     sealed = {label: read_sealed_version(root, record, label) for label in labels}
-    return {label: s.full_check for label, s in sealed.items() if s is not None and s.full_check is not None}
+    return {label: s for label, s in sealed.items() if s is not None}
+
+
+def _derive(root: Path, flow: LoadedFlow, reader: FactReader, *labels: str) -> GateContext:
+    """The gate context of one call on the record at `root`, its versions `labels` and the late facts `reader`."""
+    record = _record(root)
+    inputs = GateInputs(flow, record, _policy(root, flow), reader)
+    return gate_context(inputs, SyntaxOnlyCel(), _sealed(root, record, *labels))
 
 
 def _gates(
     root: Path, flow: LoadedFlow, reader: FactReader | None = None, *labels: str
 ) -> dict[str, DerivedGate]:
-    record = _record(root)
-    full = _full_checks(root, record, *labels)
-    derived = derive_gates(flow, record, SyntaxOnlyCel(), full, reader or NoLateFacts())
-    return {gate.id: gate for gate in derived}
+    return {gate.id: gate for gate in _derive(root, flow, reader or NoLateFacts(), *labels).gates}
 
 
 def _policy(root: Path, flow: LoadedFlow) -> EffectivePolicy:
@@ -268,6 +285,41 @@ def test_a_void_reopens_the_stages_its_void_scope_selects(lamp_arm: Path, flow: 
         "detail": "approved",
     }
 
+    _decide(lamp_arm, 16, "layout_freeze", "approved", version="v2")
+    reapproved = _gates(lamp_arm, flow)
+
+    # Re-approving layout restores no downstream approval: parts v1 stays open until a decision of its own.
+    assert {gate: reapproved[gate].state for gate in STAGE_OF} == {
+        "intent": "approved",
+        "layout_freeze": "approved",
+        "parts": "open",
+        "detail": "approved",
+    }
+    previous = previous_human_gate(tuple(reapproved.values()), "detail")
+    assert previous is not None
+    assert (previous.id, previous.approved) == ("parts", False)
+
+
+@pytest.mark.parametrize("arrival", ["failing full check", "MAJOR light-review finding"])
+def test_a_failure_that_arrives_after_approval_is_a_pending_void(
+    lamp_arm: Path, flow: LoadedFlow, arrival: str
+) -> None:
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "approved")
+    _decide(lamp_arm, 12, "parts", "approved")
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "approved"
+    reader: FactReader = NoLateFacts()
+    if arrival == "failing full check":
+        _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
+    else:
+        reader = _MajorReview()
+
+    gates = _gates(lamp_arm, flow, reader, "v1")
+
+    assert (gates["layout_freeze"].state, gates["layout_freeze"].version) == ("void", "v1")
+    assert gates["layout_freeze"].decision is None
+    assert gates["parts"].state == "open"  # built on the voided v1
+
 
 def test_deleting_state_and_caches_changes_no_derived_state(lamp_arm: Path, flow: LoadedFlow) -> None:
     sha = build(lamp_arm)
@@ -290,9 +342,7 @@ def test_deleting_state_and_caches_changes_no_derived_state(lamp_arm: Path, flow
 
 
 def _context(root: Path, flow: LoadedFlow, reader: FactReader) -> GateContext:
-    record = _record(root)
-    gates = derive_gates(flow, record, SyntaxOnlyCel(), {}, reader)
-    return GateContext(flow, record, _policy(root, flow), gates, reader)
+    return _derive(root, flow, reader)
 
 
 def _request(**fields: Any) -> GateDecisionRequest:
@@ -381,6 +431,32 @@ def test_the_default_fact_reader_gives_no_late_fact_and_a_requirement_on_one_fai
 def test_the_version_reader_carries_its_stub_marker() -> None:
     assert "STUB(bhn-2pbd)" in inspect.getsource(activation.read_sealed_version)
     assert "STUB(bhn-2pbd)" in inspect.getsource(activation.sealed_version)
+
+
+def _holds(flow: LoadedFlow, gate: str, step: str, data: dict[str, object], fragment: str) -> bool:
+    """Whether the one requirement of `step` of `gate` whose text holds `fragment` holds on `data`."""
+    (text,) = [r.expression for r in flow.requirements(gate, step) if fragment in r.expression]
+    return _passes(flow, gate, step, data, text)
+
+
+def _passing_full_check(root: Path, gate: str) -> SealedVersion:
+    """Built v1 with a sealed, passing full packet, and a provisional decision of `gate` on it."""
+    sha = build(root)
+    _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
+    _decide(root, 11, gate, "provisional")
+    sealed = read_sealed_version(root, _record(root), "v1")
+    assert sealed is not None and sealed.full_check is not None
+    return sealed
+
+
+def test_a_passing_full_packet_is_not_full_passed_while_the_full_step_fails(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    _passing_full_check(lamp_arm, "parts")
+
+    # The default reader gives neither light review, so parts' full step doesn't hold.
+    assert _gates(lamp_arm, shipped_flow, None, "v1")["parts"].state == "provisional"
+    assert _gates(lamp_arm, shipped_flow, _Synthetic(), "v1")["parts"].state == "full_passed"
 
 
 class _Synthetic(NoLateFacts):
