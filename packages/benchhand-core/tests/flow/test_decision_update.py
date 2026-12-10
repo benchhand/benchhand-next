@@ -285,6 +285,26 @@ def test_a_rename_past_the_staged_text_cap_does_not_quote_the_new_slug(lamp_arm:
     assert tree(lamp_arm) == before
 
 
+def test_a_citing_document_past_the_text_cap_after_its_rewrite_is_named_in_the_refusal(
+    lamp_arm: Path,
+) -> None:
+    """When the rewrite of a document that links to the decision is what goes past the text cap, the refusal is on
+    that document, whose name is the project's own, with the fixed message: not on the decision."""
+    citing = f"{DECISIONS}/DR-099-cites-the-pins.md"
+    text = f"# Cites\n\n[pins]({PINS})\n"
+    padding = store.MAX_DOCUMENT_BYTES.value - len(text.encode("utf-8"))
+    (lamp_arm / citing).write_text(text + "x" * padding, encoding="utf-8")
+    before = tree(lamp_arm)
+
+    outcome = update_decision(boundary(lamp_arm), DecisionUpdate("DR-003", slug="leaked-" + "a" * 60))
+
+    assert outcome.decision is None
+    assert [finding.code for finding in outcome.findings] == ["record.too_large"]
+    assert {finding.path for finding in outcome.findings} == {citing}
+    assert "leaked" not in outcome.findings[0].model_dump_json()
+    assert tree(lamp_arm) == before
+
+
 def test_a_link_at_the_old_name_is_refused_and_the_file_it_points_to_is_kept(lamp_arm: Path) -> None:
     """The removal of the old name would remove what a link there points to: the update is a conflict instead."""
     old = lamp_arm / DECISIONS / PINS
@@ -588,6 +608,48 @@ def test_rewrite_links_scans_a_long_backtick_run_once() -> None:
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
     assert elapsed < 2
+
+
+def test_rewrite_links_scans_many_distinct_runs_without_closers_in_linear_time() -> None:
+    """Runs of every length from 1 to 2,047, then 2 MB of text: each run's closer is a look-up, not a line scan."""
+    runs = " ".join("`" * length for length in range(1, 2048))
+    text = "a " + runs + " " + "x" * 2_000_000 + " [a](DR-003-old.md)\n"
+
+    started = time.perf_counter()
+    rewritten = rewrite_links(text, FROM_DECISIONS, OLD, NEW)
+    elapsed = time.perf_counter() - started
+
+    assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
+    assert elapsed < 2
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "```\n> ```\n[a](DR-003-old.md)\n```\n[b](DR-003-old.md)\n",
+            "```\n> ```\n[a](DR-003-old.md)\n```\n[b](DR-003-new.md)\n",
+            id="a-quoted-fence-line-inside-a-top-level-fence-does-not-close-it",
+        ),
+        pytest.param(
+            "> ```\n> [a](DR-003-old.md)\n\n[b](DR-003-old.md)\n",
+            "> ```\n> [a](DR-003-old.md)\n\n[b](DR-003-new.md)\n",
+            id="a-quoted-fence-ends-with-its-block-quote",
+        ),
+        pytest.param(
+            "a \\``[x](DR-003-old.md)` [y](DR-003-old.md)\n",
+            "a \\``[x](DR-003-old.md)` [y](DR-003-new.md)\n",
+            id="an-escaped-backtick-leaves-the-rest-of-its-run-to-open-a-span",
+        ),
+        pytest.param(
+            "a \\\\`[x](DR-003-old.md)` [y](DR-003-old.md)\n",
+            "a \\\\`[x](DR-003-old.md)` [y](DR-003-new.md)\n",
+            id="an-escaped-backslash-does-not-escape-the-backtick",
+        ),
+    ],
+)
+def test_rewrite_links_reads_quotes_and_escapes_as_markdown_does(text: str, expected: str) -> None:
+    assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == expected
 
 
 @pytest.mark.parametrize(

@@ -27,6 +27,7 @@ FR-008, task `bhn-pu2`). An index that exists is a document like any other, so i
 
 from __future__ import annotations
 
+import bisect
 import os
 import posixpath
 import re
@@ -147,12 +148,10 @@ def slug_of(title: str) -> str:
     return slug
 
 
-_QUOTE_MARKERS = re.compile(r"(?: {0,3}>[ \t]?)*")
+_QUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
 _FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r" {0,3}(`+|~+)[ \t]*\r?\n?")
-# A code span is a whole run of backticks, then text up to a run of the same length. The possessive run is never
-# given back, so a long run with no closer is scanned once, not once per shorter run.
-_CODE_SPAN = re.compile(r"(?<!`)(`++).+?(?<!`)\1(?!`)")
+_BACKTICK_RUN = re.compile(r"`+")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _INLINE_LINK = re.compile(r"(?P<lead>\]\(\s*<?)(?P<path>[^()\s<>#?]*)(?=[#?)>\s])")
 _LINK_DEFINITION = re.compile(r"^(?P<lead> {0,3}\[[^\]]+\]:\s*<?)(?P<path>[^\s<>#?]*)(?=[#?>\s]|$)")
@@ -167,18 +166,33 @@ def rewrite_links(text: str, citing_path: str, old_path: str, new_path: str) -> 
     A fenced block ends at a line of the opening fence's character, at least as long as the opening one; the
     fence lines of a block quote are read after their `>` markers."""
     rewrite = _link_rewriter(citing_path, old_path, PurePosixPath(new_path).name)
-    fence: str | None = None
+    fence: tuple[str, int] | None = None  # the open fence and the block-quote depth it opened at
     lines = []
     for line in text.splitlines(keepends=True):
-        inner = _QUOTE_MARKERS.sub("", line, count=1)
+        depth, inner = _unquoted(line)
+        if fence is not None and depth < fence[1]:
+            fence = None  # the block quote the fence opened in has ended, and the fence with it
         if fence is not None:
-            fence = None if _closes(fence, inner) else fence
+            if _closes(fence[0], _unquoted(line, fence[1])[1]):
+                fence = None
         elif opening := _FENCE_OPEN.match(inner):
-            fence = opening[1]
+            fence = (opening[1], depth)
         else:
             line = _outside_code_spans(line, rewrite)
         lines.append(line)
     return "".join(lines)
+
+
+def _unquoted(line: str, most: int | None = None) -> tuple[int, str]:
+    """The block-quote depth of `line`, counting at most `most` markers, and the line after them."""
+    depth = 0
+    while most is None or depth < most:
+        marker = _QUOTE_MARKER.match(line)
+        if marker is None:
+            break
+        line = line[marker.end() :]
+        depth += 1
+    return depth, line
 
 
 def _closes(fence: str, line: str) -> bool:
@@ -204,11 +218,46 @@ def _link_rewriter(citing_path: str, old_path: str, new_name: str) -> Callable[[
 def _outside_code_spans(line: str, rewrite: Callable[[str], str]) -> str:
     pieces = []
     last = 0
-    for span in _CODE_SPAN.finditer(line):
-        pieces.extend((rewrite(line[last : span.start()]), span[0]))
-        last = span.end()
+    for start, end in _code_spans(line):
+        pieces.extend((rewrite(line[last:start]), line[start:end]))
+        last = end
     pieces.append(rewrite(line[last:]))
     return "".join(pieces)
+
+
+def _code_spans(line: str) -> list[tuple[int, int]]:
+    """The code spans of `line` as (start, end): a run of backticks, not escaped by a backslash, up to the next run
+    of exactly its length. Each run is found once and each closer by a look-up, so a line of many runs with no
+    closers costs O(n log n), not one scan of the line per run."""
+    runs = [(run.start(), run.end()) for run in _BACKTICK_RUN.finditer(line)]
+    by_length: dict[int, list[int]] = {}
+    for index, (start, end) in enumerate(runs):
+        by_length.setdefault(end - start, []).append(index)
+    spans = []
+    index = 0
+    while index < len(runs):
+        start, end = runs[index]
+        if _escaped(line, start):  # `\`` is a literal backtick; the rest of the run may still open a span
+            start += 1
+        closer = _next_run(by_length.get(end - start, []), index) if end > start else None
+        if closer is None:
+            index += 1
+            continue
+        spans.append((start, runs[closer][1]))
+        index = closer + 1
+    return spans
+
+
+def _escaped(line: str, at: int) -> bool:
+    """Whether the character at `at` follows an odd number of backslashes."""
+    slashes = len(line[:at]) - len(line[:at].rstrip("\\"))
+    return slashes % 2 == 1
+
+
+def _next_run(indexes: list[int], after: int) -> int | None:
+    """The first run index in the sorted `indexes` past `after`."""
+    found = bisect.bisect_right(indexes, after)
+    return indexes[found] if found < len(indexes) else None
 
 
 def _linked_files(at: ProjectAnchor) -> list[str]:
@@ -338,17 +387,19 @@ def _finding(refusal: RecordError | FlowFileError | RecordTooLargeError) -> tupl
     return (refusal.finding(),) if isinstance(refusal, FlowFileError) else tuple(refusal.findings())
 
 
-def _fixed_findings(findings: Iterable[Finding], path: str) -> tuple[Finding, ...]:
+def _fixed_findings(findings: Iterable[Finding], path: str, kept: Iterable[str] = ()) -> tuple[Finding, ...]:
     """`findings` of a refused update of the decision file `path`, each with the fixed message of its code and on
     `path`, so that none quotes a value of the update or of the file, nor a file name made from one; the code and
     the field location stay, and so does the name of a work limit. A `flow.write.conflict` finding is fixed text
-    that names the file that changed, so it stays as it is."""
+    that names the file that changed, so it stays as it is. A finding on one of the `kept` files, the documents whose
+    links the update rewrites, stays on that file: their names come from the project, not from the update."""
+    kept = frozenset(kept)
     return tuple(
         found
         if found.code == CONFLICT
         else error(
             found.code,
-            path,
+            found.path if found.path in kept else path,
             _FIXED_MESSAGES.get(found.code, _REFUSED_UPDATE),
             pointer=found.pointer,
             line=found.line,
@@ -401,7 +452,7 @@ def _update(boundary: WriteBoundary, session: WriteSession, update: DecisionUpda
     if outcome.committed:  # written, its commit sync failed: the decision as written, and the finding
         return UpdateOutcome(updated, _fixed_findings(outcome.findings, new_path), tuple(rewrites))
     if not outcome.written:
-        return UpdateOutcome(None, _fixed_findings(outcome.findings, old_path))
+        return UpdateOutcome(None, _fixed_findings(outcome.findings, old_path, rewrites))
     return _verified(boundary, updated, old_path, rewrites)
 
 
