@@ -166,7 +166,7 @@ def test_an_assessment_of_other_inputs_is_stale_with_no_change_since(assessed: P
 
 def to_buy(data: dict[str, Any]) -> None:
     """The part becomes bought to its drawing; its intent and route stay as they are."""
-    data.update(make_buy="buy", procurement={"mode": "catalog"})
+    data.update(make_buy="buy", procurement={"mode": "made_to_drawing"})
 
 
 def test_a_sourcing_change_on_the_same_route_reopens_the_assessment(assessed: Path) -> None:
@@ -174,6 +174,24 @@ def test_a_sourcing_change_on_the_same_route_reopens_the_assessment(assessed: Pa
     `make_buy becomes buy`), though its route is unchanged."""
     before = current_digest(assessed)
     part(assessed, to_buy)
+    record = load_record(assessed)
+    assert input_digest(record) != before
+    assert is_current(record) is False
+
+
+def to_catalog(data: dict[str, Any]) -> None:
+    """Starting from the bought-to-drawing part: the same buy is taken as listed, with nothing else changed."""
+    data.update(make_buy="buy", procurement={"mode": "catalog"})
+
+
+def test_a_procurement_mode_change_alone_reopens_the_assessment(assessed: Path) -> None:
+    """A catalog buy is no part made on the machining route the record keeps (FR-067): with the part already
+    bought to drawing and assessed, changing only the procurement mode makes the assessment stale."""
+    part(assessed, to_buy)
+    selection_yaml(assessed, lambda data: data["assessment"].update(input_sha256=current_digest(assessed)))
+    assert is_current(load_record(assessed)) is True
+    before = current_digest(assessed)
+    part(assessed, to_catalog)
     record = load_record(assessed)
     assert input_digest(record) != before
     assert is_current(record) is False
@@ -263,6 +281,7 @@ SCOPE_EDITS: dict[str, Edit] = {
     "parts.*.material": lambda root: part(root, lambda d: d.update(material="changed")),
     "parts.*.intent": lambda root: part(root, lambda d: d["intent"].update(material_profile="changed")),
     "parts.*.make_buy": lambda root: part(root, to_buy),
+    "parts.*.procurement.mode": lambda root: part(root, to_catalog),
     "parts.*.transparency": lambda root: part(root, lambda d: d.update(transparency="translucent")),
     "assembly.occurrences.*.id": lambda root: document(
         root, "assembly.yaml", lambda d: d["occurrences"][0].update(id="ring-changed")
