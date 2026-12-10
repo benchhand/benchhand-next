@@ -165,20 +165,26 @@ def _no_full_step(gate: DerivedGate, decision: GateDecision) -> bool:
 
 
 def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, DerivedGate]:
-    """Every gate of `flow`, by id in flow order, after replaying `record`'s gate decisions in id order: each
-    effective one sets its gate's state, and every VOID, superseded or not, reopens at its place."""
+    """Every gate of `flow`, by id in flow order, after replaying `record`'s gate decisions in id order. A decision
+    the replay ignores (a provisional one on a single-human gate) supersedes nothing. Each other decision sets its
+    gate's state unless a counted decision supersedes it; a VOID always does, and reopens at its place, so only a
+    later decision on its own gate, or on a gate it reopened, replaces what it did."""
     gates = {
         gate.id: DerivedGate(id=gate.id, kind=Kind(gate.kind), stage=gate.stage, state="open")
         for gate in flow.flow.gates
     }
-    for decision, superseded in _gate_decisions(record):
-        gate = gates.get(decision.gate)
-        if gate is None or _no_full_step(gate, decision):
-            continue
-        decided = _from_decision(gate, decision)
-        if not superseded:
-            gates[gate.id] = decided
-        if decided.state == "void" and decided.version is not None:
+    counted = [
+        decision
+        for decision, _ in _gate_decisions(record)
+        if decision.gate in gates and not _no_full_step(gates[decision.gate], decision)
+    ]
+    superseded = {old for decision in counted for old in decision.supersedes or ()}
+    for decision in counted:
+        decided = _from_decision(gates[decision.gate], decision)
+        void = decided.state == "void" and decided.version is not None
+        if void or decision.id not in superseded:
+            gates[decision.gate] = decided
+        if void:
             gates = _reopen(flow, cel, gates, decided)
     return gates
 

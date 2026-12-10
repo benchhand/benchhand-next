@@ -70,14 +70,18 @@ def flow(flow_folder: Path) -> LoadedFlow:
     return load.flow
 
 
-@pytest.fixture
-def shipped_flow() -> LoadedFlow:
-    """The shipped flow.yaml, the pinned legacy profile whose predicates the late-fact stubs must fail."""
+def _shipped(name: str) -> LoadedFlow:
     # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists and bundles.
-    source = (files("benchhand_core.flow") / "data" / "flow.yaml").read_bytes()
+    source = (files("benchhand_core.flow") / "data" / name).read_bytes()
     load = load_flow(source, cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
     assert load.flow is not None, load.issues
     return load.flow
+
+
+@pytest.fixture
+def shipped_flow() -> LoadedFlow:
+    """The shipped flow.yaml, the pinned legacy profile whose predicates the late-fact stubs must fail."""
+    return _shipped("flow.yaml")
 
 
 def _decide(root: Path, number: int, gate: str, status: str, **fields: Any) -> None:
@@ -251,14 +255,18 @@ def test_an_approved_decision_is_approved(lamp_arm: Path, flow: LoadedFlow) -> N
     assert (gate.state, gate.approved, gate.facts().approved) == ("approved", True, True)
 
 
-@pytest.mark.parametrize(("approved_first", "state"), [(False, "open"), (True, "approved")])
+@pytest.mark.parametrize(
+    ("approved_first", "supersedes", "state"),
+    [(False, None, "open"), (True, None, "approved"), (True, ["DR-011"], "approved")],
+    ids=["alone", "after an approval", "superseding the approval"],
+)
 def test_a_provisional_decision_on_a_single_human_gate_is_ignored(
-    lamp_arm: Path, shipped_flow: LoadedFlow, approved_first: bool, state: str
+    lamp_arm: Path, shipped_flow: LoadedFlow, approved_first: bool, supersedes: list[str] | None, state: str
 ) -> None:
     sha = build(lamp_arm)
     if approved_first:
         _decide(lamp_arm, 11, "intent", "approved", version=None)
-    _decide(lamp_arm, 12, "intent", "provisional")
+    _decide(lamp_arm, 12, "intent", "provisional", supersedes=supersedes)
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
 
     # intent has no full step: its provisional decision on v1, with a passing full packet there, promotes nothing.
@@ -366,6 +374,19 @@ def test_a_void_reopens_the_stages_its_void_scope_selects(
     _decide(lamp_arm, 17, "parts", "approved", version="v2")
 
     assert _gates(lamp_arm, flow)["parts"].state == "approved"
+
+
+def test_a_void_superseded_by_a_decision_on_another_gate_still_voids_its_own_gate(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    _decide(lamp_arm, 11, "intent", "approved", version=None)
+    _decide(lamp_arm, 12, "layout_freeze", "approved", version="v1")
+    _decide(lamp_arm, 13, "layout_freeze", "approved", version="v2")
+    _decide(lamp_arm, 14, "layout_freeze", "void", version="v2", supersedes=["DR-013"])
+    _decide(lamp_arm, 15, "parts", "approved", version="v2", supersedes=["DR-014"])
+
+    # Nothing re-approved layout: the VOID still stands on its own gate, though a parts decision names it.
+    assert _gates(lamp_arm, flow)["layout_freeze"].state == "void"
 
 
 @pytest.mark.parametrize("arrival", ["failing full check", "MAJOR light-review finding"])
@@ -567,9 +588,9 @@ def test_drawings_not_assessed_refuse_the_detail_full_step(lamp_arm: Path, shipp
 _PLACEHOLDER_READS = {"version.drawings": ".all(", "full_check.sweep.unproved_intervals": ".size() == 0"}
 
 
-def test_no_shipped_step_relies_on_the_presence_of_a_sweep_interval_or_drawing(
-    shipped_flow: LoadedFlow,
-) -> None:
+@pytest.mark.parametrize("profile", ["flow.yaml", "hybrid.yaml"])
+def test_no_shipped_step_relies_on_the_presence_of_a_sweep_interval_or_drawing(profile: str) -> None:
+    shipped_flow = _shipped(profile)
     # flow/activation requires both facts, so a not-assessed one is a placeholder: a presence-style read such as
     # version.drawings.size() > 0 would hold on it.
     expressions = [
