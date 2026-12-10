@@ -137,6 +137,33 @@
     },
     {
       "descriptor": {
+        "name": "flow.impact",
+        "title": "Assess a change's impact",
+        "description": "Compares the record with the sealed version since_version over spec 007's domain fingerprints. Gives the changed domains per subject, the subjects added and removed, the obligations and evidence made stale, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and, after freeze, the affected parts. Refuses a since_version that names no sealed version. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/flow/impact.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "flow.impact.input.schema.json",
+      "output_schema": "flow.impact.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "flow.migrate",
         "title": "Move to the hybrid profile",
         "description": "Shows what moving the project to the hybrid flow profile would do, and changes nothing. With apply and the digest of the preview the user saw, it makes the move, and refuses when the preview changed or doesn't show every section.",
@@ -330,6 +357,60 @@
     },
     {
       "descriptor": {
+        "name": "recheck.stamp",
+        "title": "Stamp the recheck",
+        "description": "Writes the recheck stamp, .benchhand/recheck.json, which binds the evidence packet of the staged record to the gate decision that approved its stage, and replaces any earlier stamp. Refuses, and writes nothing, when the packet has a due unknown check, a partial changed-only check or a blocking result, or belongs to another record or stage.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/recheck/stamp.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "recheck.stamp.input.schema.json",
+      "output_schema": "recheck.stamp.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "recheck.verify",
+        "title": "Verify the recheck stamp",
+        "description": "Checks the recheck stamp against the staged record, or with committed against the HEAD commit. It reads the decision and the flow profile from that same tree and compares the stamp manifest's blob ids with the tree's. A recheck is required from the flow's recheck threshold on. A missing, stale or out-of-stage stamp fails, and a stale stamp's finding lists the record files changed since it. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/recheck/verify.schema.json#/$defs/RecheckVerifyArguments",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/recheck/verify.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "recheck.verify.input.schema.json",
+      "output_schema": "recheck.verify.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "rules.compile",
         "title": "Compile rule lists",
         "description": "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads nothing.",
@@ -354,6 +435,33 @@
       },
       "input_schema": "rules.compile.input.schema.json",
       "output_schema": "rules.compile.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "selection.assess",
+        "title": "Assess the selection",
+        "description": "Assesses the record's use case and compares each part's material, process and architecture candidates against its hard constraints and requirements. Gives each candidate's result, the use-case facts still missing with their questions, the recommendation, and whether the assessment recorded in design/manufacturing/selection.yaml is current. Reads the record and changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/selection/assess.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/selection-assessment.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "selection.assess.input.schema.json",
+      "output_schema": "selection.assess.output.schema.json"
     }
   ]
 }
