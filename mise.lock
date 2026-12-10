@@ -287,7 +287,7 @@ provenance = "github-attestations"
 version = "6.3.0"
 backend = "pipx:reuse"
 specifiers = ["6.3.0"]
-uv = { path = ".mise/locks/pipx-reuse/6.3.0~068c1fb0", digest = "sha256:288692e0a33eb619cdb4b6128e8e446ffd5c2354bf95a5bcfffc4dd23d28c986" }
+uv = { path = ".mise/locks/pipx-reuse/6.3.0~068c1fb0", digest = "sha256:500000a56cf7990329091432992d4d56983730b2fbbe7c2649dbd924f4055a29" }
 
 [tools."pipx:reuse".options]
 extras = "charset-normalizer"
