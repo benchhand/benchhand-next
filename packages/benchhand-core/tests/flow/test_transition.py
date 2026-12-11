@@ -28,7 +28,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     LightReviewFindings,
     ReviewReturn,
 )
-from benchhand_contracts.models.flow.flow_schema import TransitionRequest
+from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionRequest
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.flow import activation, facts
 from benchhand_core.flow.activation import (
@@ -95,7 +95,7 @@ def _decide(root: Path, number: int, gate: str, status: str, **fields: Any) -> N
         "date": "2026-12-01",
         "status": status,
         "gate": gate,
-        "stage": STAGE_OF[gate],
+        "stage": STAGE_OF.get(gate, gate),
     }
     front.update({"version": "v1", **fields})
     front = {key: value for key, value in front.items() if value is not None}
@@ -247,12 +247,97 @@ def test_a_passing_full_check_of_another_version_is_not_full_passed(lamp_arm: Pa
     assert {gate.id: gate.state for gate in context.gates}["layout_freeze"] == "provisional"
 
 
-def test_an_approved_decision_is_approved(lamp_arm: Path, flow: LoadedFlow) -> None:
-    _decide(lamp_arm, 11, "intent", "approved", version=None)
+def test_an_approved_decision_for_the_gate_edge_is_approved(lamp_arm: Path, flow: LoadedFlow) -> None:
+    _decide(lamp_arm, 11, "intent", "approved", version=None, transition={"from": "intent", "to": "specify"})
 
     gate = _gates(lamp_arm, flow)["intent"]
 
     assert (gate.state, gate.approved, gate.facts().approved) == ("approved", True, True)
+
+
+def test_an_approved_decision_with_no_transition_keeps_its_state_and_approves_no_edge(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    # FR-063: a gate decision in the record/decision 2.0.0 shape keeps its status in the gate's history, and the
+    # engine infers no edge from its gate name.
+    _decide(lamp_arm, 11, "intent", "approved", version=None)
+    context = _derive(lamp_arm, flow, NoLateFacts())
+    gate = {gate.id: gate for gate in context.gates}["intent"]
+    judged = _approved_on(context, "intent", ("intent", "specify"))
+
+    assert (gate.state, gate.approved, gate.facts().approved, judged) == ("approved", False, False, False)
+
+
+def test_the_release_decision_with_no_transition_is_approved(lamp_arm: Path, flow: LoadedFlow) -> None:
+    # FR-054: the release gate sits on no edge, so its decision carries no transition and approves it.
+    _decide(lamp_arm, 11, "release", "approved", version=None)
+    context = _derive(lamp_arm, flow, NoLateFacts())
+
+    assert {gate.id: gate for gate in context.gates}["release"].approved
+    assert _approved_on(context, "release", None)
+
+
+def test_a_decision_with_no_transition_does_not_approve_a_non_release_gate_on_no_edge(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    # FR-017, FR-057: only the release gate, on no edge at the last stage, is approved with no transition. A
+    # variant gate the flow puts on no edge approves nothing, in the activation's gates and as prev_human_gate.
+    edgeless_variant = replace(
+        flow,
+        flow=flow.flow.model_copy(
+            update={"edges": [edge for edge in flow.flow.edges if edge.gate != "variant"]}
+        ),
+    )
+    _decide(lamp_arm, 11, "variant", "approved", version=None, stage="concept")
+    context = _derive(lamp_arm, edgeless_variant, NoLateFacts())
+    activation = gate_activation(context, "layout_freeze", edge=("layout", "parts"))
+    item = next(item for item in activation.gates.items if item.id == "variant")
+    previous = activation.prev_human_gate
+
+    assert {gate.id: gate for gate in context.gates}["variant"].state == "approved"
+    assert not item.approved
+    assert previous is not None and (previous.id, previous.approved) == ("variant", False)
+
+
+def _with_edge(flow: LoadedFlow, edge: dict[str, str]) -> LoadedFlow:
+    """`flow` with one more declared edge."""
+    return replace(
+        flow, flow=flow.flow.model_copy(update={"edges": [*flow.flow.edges, FlowEdge.model_validate(edge)]})
+    )
+
+
+def _approved_on(context: GateContext, gate_id: str, edge: tuple[str, str] | None) -> bool:
+    """Whether `gate_id` reads approved in `gates` of its own activation judging `edge`."""
+    items = gate_activation(context, gate_id, edge=edge).gates.items
+    return next(item for item in items if item.id == gate_id).approved
+
+
+def test_a_decision_for_one_edge_through_a_gate_does_not_approve_another_edge_through_it(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    # FR-017: layout_freeze passes layout to parts, and here also layout to detail.
+    two_edges = _with_edge(flow, {"from": "layout", "to": "detail", "gate": "layout_freeze"})
+    _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    context = _derive(lamp_arm, two_edges, NoLateFacts())
+
+    assert _approved_on(context, "layout_freeze", ("layout", "parts"))
+    assert not _approved_on(context, "layout_freeze", ("layout", "detail"))
+    assert not _approved_on(context, "layout_freeze", None)
+    previous = gate_activation(context, "parts", edge=("parts", "detail")).prev_human_gate
+    assert previous is not None and (previous.id, previous.approved) == ("layout_freeze", True)
+
+
+def test_approving_another_edge_through_a_gate_moves_its_approval_to_that_edge(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    # The gate rests on its latest decision: the approval of layout to detail leaves layout to parts unapproved.
+    two_edges = _with_edge(flow, {"from": "layout", "to": "detail", "gate": "layout_freeze"})
+    _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _decide(lamp_arm, 12, "layout_freeze", "approved", transition={"from": "layout", "to": "detail"})
+    context = _derive(lamp_arm, two_edges, NoLateFacts())
+
+    assert not _approved_on(context, "layout_freeze", ("layout", "parts"))
+    assert _approved_on(context, "layout_freeze", ("layout", "detail"))
 
 
 @pytest.mark.parametrize(

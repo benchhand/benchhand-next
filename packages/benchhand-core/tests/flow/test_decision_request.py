@@ -26,7 +26,7 @@ from benchhand_core.flow.decision_request import (
     decision_for_request,
     engine_void,
 )
-from benchhand_core.flow.decision_writer import FlowDecisionWriter, GateDecisionError
+from benchhand_core.flow.decision_writer import FlowDecisionWriter, GateDecisionError, declared_edges
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import GateMode, PolicyService, Source, asks_user_by_gate
@@ -89,9 +89,9 @@ def _tree(root: Path) -> dict[str, bytes]:
     }
 
 
-def _write(root: Path, decision: Decision) -> Decision:
-    """The decision through the write boundary and the flow writer, read back from the project."""
-    with WriteBoundary(root, FlowDecisionWriter()).write([]) as session:
+def _write(root: Path, decision: Decision, flow: Flow) -> Decision:
+    """The decision through the write boundary and the flow writer of `flow`, read back from the project."""
+    with WriteBoundary(root, FlowDecisionWriter(declared_edges(flow))).write([]) as session:
         outcome = session.commit(decision, {})
     assert outcome.findings == () and outcome.decision_id is not None, outcome
     path = next((root / documents.DECISIONS_DIR).glob(f"{outcome.decision_id}-*.md"))
@@ -147,7 +147,7 @@ def test_a_default_hybrid_detail_step_is_written_through_channel_auto_with_no_hu
     context = _context(lamp_arm, hybrid, Stage.detail)
 
     decision = decision_for_request(context, _request(to="bom", version="v3", approval=APPROVAL))
-    written = _front(_write(lamp_arm, decision))
+    written = _front(_write(lamp_arm, decision, context.flow))
 
     assert written.approval is not None and written.approval.channel is Channel.auto
     assert written.approval.quote is None  # the request's approval is never read for an agent-owned step
@@ -178,7 +178,7 @@ def test_a_commitment_step_with_an_approval_carries_it(lamp_arm: Path, hybrid: F
     context = _context(lamp_arm, hybrid, Stage.specify)
 
     decision = decision_for_request(context, _request(to="concept", version="v3", approval=APPROVAL))
-    written = _front(_write(lamp_arm, decision))
+    written = _front(_write(lamp_arm, decision, context.flow))
 
     assert written.gate == "brief" and written.status.value == "approved"
     assert (
@@ -472,7 +472,9 @@ def test_the_release_step_runs_outside_edge_selection_and_records_no_transition(
     refusal = _refused(lamp_arm, context, _request(**request))
     assert refusal.finding.code == "decision.approval_missing"
 
-    written = _front(_write(lamp_arm, decision_for_request(context, _request(**request, approval=APPROVAL))))
+    written = _front(
+        _write(lamp_arm, decision_for_request(context, _request(**request, approval=APPROVAL)), context.flow)
+    )
     assert (written.gate, written.stage.value, written.transition) == ("release", "release", None)
     assert written.approval is not None and written.approval.channel is Channel.chat
 
@@ -554,7 +556,7 @@ def test_the_void_after_the_stage_advanced_resolves_to_the_recorded_step_not_the
 
     for fields in ({}, {"to": "parts"}):
         request = _request(decision="void", version="v3", approval=APPROVAL, **fields)
-        written = _front(_write(lamp_arm, decision_for_request(context, request)))
+        written = _front(_write(lamp_arm, decision_for_request(context, request), context.flow))
         assert (written.gate, written.stage.value, written.version) == ("layout_freeze", "layout", "v3")
         assert written.transition is not None and written.transition.to.value == "parts"
         assert written.supersedes == ["DR-012"] and written.approval is not None
@@ -620,7 +622,7 @@ def test_an_engine_void_carries_no_approval(lamp_arm: Path, hybrid: Flow) -> Non
     provisional = _provisional(12, "layout_freeze", ("layout", "parts"))
     context = _context(lamp_arm, hybrid, Stage.parts, [provisional])
 
-    written = _front(_write(lamp_arm, engine_void(context, provisional)))
+    written = _front(_write(lamp_arm, engine_void(context, provisional), context.flow))
 
     assert written.status.value == "void" and written.supersedes == ["DR-012"]
     assert written.approval is None
@@ -634,15 +636,19 @@ def test_an_agent_owned_step_the_writer_records_as_auto_is_no_validate_finding(
 ) -> None:
     _write_policy(lamp_arm, DEFAULT_POLICY | {"default": "ask"})
     context = _context(lamp_arm, hybrid, Stage.detail)
-    front = _front(_write(lamp_arm, decision_for_request(context, _request(to="bom", version="v3"))))
+    front = _front(
+        _write(lamp_arm, decision_for_request(context, _request(to="bom", version="v3")), context.flow)
+    )
     assert front.approval is not None and front.approval.channel is Channel.auto
 
     def own(findings: list[Any]) -> list[tuple[str, str | None]]:
         return [(f.code, f.pointer) for f in findings if (f.path or "").startswith("design/decisions/DR-")]
 
-    assert own(validate(lamp_arm, asks_user=asks_user_by_gate(hybrid))) == []
+    assert own(validate(lamp_arm, asks_user=asks_user_by_gate(hybrid), edges=declared_edges(hybrid))) == []
     # without the flow's `asks_user` every gate asks, so the same record is a finding
-    assert own(validate(lamp_arm)) == [("decision.approval_channel", "/approval/channel")]
+    assert own(validate(lamp_arm, edges=declared_edges(hybrid))) == [
+        ("decision.approval_channel", "/approval/channel")
+    ]
 
 
 def test_a_policy_with_an_entry_for_an_undeclared_gate_exempts_nothing_in_the_writer_or_in_validate(
@@ -650,14 +656,16 @@ def test_a_policy_with_an_entry_for_an_undeclared_gate_exempts_nothing_in_the_wr
 ) -> None:
     _write_policy(lamp_arm, DEFAULT_POLICY | {"default": "ask"})
     context = _context(lamp_arm, hybrid, Stage.detail)
-    front = _front(_write(lamp_arm, decision_for_request(context, _request(to="bom", version="v3"))))
+    front = _front(
+        _write(lamp_arm, decision_for_request(context, _request(to="bom", version="v3")), context.flow)
+    )
     assert front.approval is not None and front.approval.channel is Channel.auto
     asks_user = asks_user_by_gate(hybrid)
 
     def own(findings: list[Any]) -> list[tuple[str, str | None]]:
         return [(f.code, f.pointer) for f in findings if (f.path or "").startswith("design/decisions/DR-")]
 
-    assert own(validate(lamp_arm, asks_user=asks_user)) == []
+    assert own(validate(lamp_arm, asks_user=asks_user, edges=declared_edges(hybrid))) == []
 
     retired = DEFAULT_POLICY | {"default": "ask", "gates": {"retired_gate": {"mode": "ask"}}}
     _write_policy(lamp_arm, retired)
@@ -666,6 +674,6 @@ def test_a_policy_with_an_entry_for_an_undeclared_gate_exempts_nothing_in_the_wr
     refused = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY)
     refusal = _refused(lamp_arm, refused, _request(to="bom", version="v3"))
     assert refusal.finding.code == "decision.approval_missing"
-    assert own(validate(lamp_arm, asks_user=asks_user)) == [
+    assert own(validate(lamp_arm, asks_user=asks_user, edges=declared_edges(hybrid))) == [
         ("decision.approval_channel", "/approval/channel")
     ]

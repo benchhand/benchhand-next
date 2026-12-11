@@ -70,7 +70,14 @@ def write_decision(root: Path, front: dict[str, Any], slug: str = "test") -> Non
 
 
 def found(findings: list[Finding]) -> set[tuple[str, str | None, str | None]]:
-    return {(finding.code, finding.path, finding.pointer) for finding in findings}
+    """The code, path and pointer of each finding but the warning of a gate decision in the 2.0.0 shape, which has no
+    transition (FR-063): these tests give their decisions that shape and judge other rules, and the warning has its
+    own tests in `test_decision_transitions.py`."""
+    return {
+        (finding.code, finding.path, finding.pointer)
+        for finding in findings
+        if finding.code != "decision.transition_missing"
+    }
 
 
 def test_the_lamp_arm_record_validates_with_no_findings(lamp_arm: Path) -> None:
@@ -449,9 +456,11 @@ def test_a_void_with_an_approval_through_channel_auto_is_one_finding(lamp_arm: P
     }
     write_decision(lamp_arm, {"id": "DR-021", "title": "Withdrawn", "date": "2026-11-21", **front})
 
-    findings = [item for item in validate(lamp_arm) if item.path == "design/decisions/DR-021-test.md"]
+    findings = [item for item in validate(lamp_arm) if item.code == "decision.void_auto"]
 
-    assert [(item.code, item.pointer) for item in findings] == [("decision.void_auto", "/approval/channel")]
+    assert [(item.path, item.pointer) for item in findings] == [
+        ("design/decisions/DR-021-test.md", "/approval/channel")
+    ]
 
 
 @pytest.mark.parametrize("gate", ["layout_freeze", "design_freeze"])
@@ -469,9 +478,11 @@ def test_a_void_through_channel_auto_is_one_void_auto_finding_with_the_policy_pa
     }
     write_decision(lamp_arm, {"id": "DR-021", "title": "Withdrawn", "date": "2026-11-21", **front})
 
-    findings = [item for item in validate(lamp_arm) if item.path == "design/decisions/DR-021-test.md"]
+    findings = [item for item in validate(lamp_arm) if item.code == "decision.void_auto"]
 
-    assert [(item.code, item.pointer) for item in findings] == [("decision.void_auto", "/approval/channel")]
+    assert [(item.path, item.pointer) for item in findings] == [
+        ("design/decisions/DR-021-test.md", "/approval/channel")
+    ]
 
 
 def test_a_void_with_a_person_approval_or_none_is_no_finding(lamp_arm: Path) -> None:

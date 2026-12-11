@@ -16,6 +16,12 @@ the moment the result exists (FR-017), and which reopens the same way. `decided_
 gate reads `provisional` until `activation.gate_context` finds a passing full check on the same version and its full
 step holding there, and raises it to `full_passed` (FR-015). Nothing is cached: each call reads the decision
 records and the results again.
+
+A gate is approved for an edge only by a decision for that edge (spec 012, FR-017): a derived gate keeps the
+transition of the decision it rests on, and reads approved only when that transition is one of the edges it is judged
+on. A gate decision with no transition, the `record/decision` 2.0.0 shape, keeps its state in the gate's history and
+approves no edge (FR-063). Only the release gate, on no edge at the last stage (FR-057), is approved by a decision
+with no transition (FR-054); any other gate on no edge approves nothing.
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     VoidScopeActivation,
     VoidScopeStage,
 )
+from benchhand_contracts.models.flow.flow_schema import GateTransition
 from benchhand_contracts.models.flow.gate_state_schema import BenchhandGateStateProvisional as GateState
 from benchhand_contracts.models.flow.gate_state_schema import State
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
@@ -44,7 +51,16 @@ from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.record.model import Record
 
-__all__ = ["STAGES", "DerivedGate", "decided_gates", "gate_states", "previous_human_gate", "reopened_stages"]
+__all__ = [
+    "STAGES",
+    "DerivedGate",
+    "Edge",
+    "decided_gates",
+    "gate_states",
+    "judged_on",
+    "previous_human_gate",
+    "reopened_stages",
+]
 
 # The record's stage enum, in order: a stage's index is its position here (data-model.md, VoidScopeActivation).
 STAGES: tuple[Stage, ...] = tuple(Stage)
@@ -53,10 +69,16 @@ _MAJOR = "major"
 
 GateStateName = Literal["open", "provisional", "full_passed", "approved", "void"]
 
+# A flow edge through a gate, as the stage values it moves from and to.
+Edge = tuple[str, str]
+
 
 @dataclass(frozen=True)
 class DerivedGate:
-    """One gate's derived state, and the decision it rests on: None for an open gate and for a pending VOID."""
+    """One gate's derived state, and the decision it rests on: None for an open gate and for a pending VOID.
+    `transition` is that decision's edge, None when it names none. `edges` are the transitions that approve the
+    gate: its declared edges, `{None}` for the release gate on no edge, the empty set for any other gate on no edge,
+    and only the judged edge in a gate activation (`judged_on`)."""
 
     id: str
     kind: Kind
@@ -64,10 +86,13 @@ class DerivedGate:
     state: GateStateName
     version: str | None = None
     decision: str | None = None
+    transition: Edge | None = None
+    edges: frozenset[Edge | None] = frozenset()
 
     @property
     def approved(self) -> bool:
-        return self.state == "approved"
+        """Whether the gate is approved by a decision for one of `edges` (FR-017, FR-063)."""
+        return self.state == "approved" and self.transition in self.edges
 
     def contract(self) -> GateState:
         """The flow/gate-state record of this gate."""
@@ -123,13 +148,16 @@ def _from_decision(gate: DerivedGate, decision: GateDecision) -> DerivedGate:
         if decision.status is Status.void
         else "provisional"
     )
-    return replace(gate, state=state, version=decision.version, decision=decision.id)
+    transition = decision.transition
+    edge = (transition.from_.value, transition.to.value) if isinstance(transition, GateTransition) else None
+    return replace(gate, state=state, version=decision.version, decision=decision.id, transition=edge)
 
 
 def _built_on(gates: Iterable[DerivedGate]) -> dict[Stage, str]:
     """The version each stage's approval is on: the latest approved gate decision of the stage with a version."""
     approved = sorted(
-        (g for g in gates if g.approved and g.version and g.decision), key=lambda g: _number(g.decision or "")
+        (g for g in gates if g.state == "approved" and g.version and g.decision),
+        key=lambda g: _number(g.decision or ""),
     )
     return {gate.stage: gate.version for gate in approved if gate.version is not None}
 
@@ -158,7 +186,7 @@ def _reopen(
     """`gates` after the VOID `void`: every other gate of a stage it reopens, as `gates` stand now, reads `open`."""
     stages = reopened_stages(flow, cel, void.stage, void.version or "", _built_on(gates.values()))
     return {
-        gate_id: replace(gate, state="open", version=None, decision=None)
+        gate_id: replace(gate, state="open", version=None, decision=None, transition=None)
         if gate_id != void.id and gate.stage in stages and gate.state != "open"
         else gate
         for gate_id, gate in gates.items()
@@ -170,13 +198,41 @@ def _no_full_step(kind: Kind, decision: GateDecision) -> bool:
     return decision.status is Status.provisional and kind is not Kind.provisional_full_human
 
 
+_NO_EDGE: frozenset[Edge | None] = frozenset({None})
+_RELEASE_STAGE = STAGES[-1]
+
+
+def _declared_edges(flow: LoadedFlow) -> dict[str, frozenset[Edge | None]]:
+    """Each gate's declared edges, by gate id. Only the release gate, on no edge at the last stage (FR-057), takes
+    `{None}`; any other gate on no edge takes the empty set and approves nothing (FR-017)."""
+    edges: dict[str, set[Edge | None]] = {}
+    for edge in flow.flow.edges:
+        if edge.gate is not None:
+            edges.setdefault(edge.gate, set()).add((edge.from_.value, edge.to.value))
+    return {
+        gate.id: frozenset(edges[gate.id])
+        if gate.id in edges
+        else _NO_EDGE
+        if gate.stage is _RELEASE_STAGE
+        else frozenset()
+        for gate in flow.flow.gates
+    }
+
+
 def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, DerivedGate]:
     """Every gate of `flow`, by id in flow order, after replaying `record`'s gate decisions in id order. A decision
     the replay ignores (a provisional one on a single-human gate) supersedes nothing. Each other decision sets its
     gate's state unless a counted decision supersedes it; a VOID always does, and reopens at its place, so only a
     later decision on its own gate, or on a gate it reopened, replaces what it did."""
+    edges = _declared_edges(flow)
     gates = {
-        gate.id: DerivedGate(id=gate.id, kind=Kind(gate.kind), stage=gate.stage, state="open")
+        gate.id: DerivedGate(
+            id=gate.id,
+            kind=Kind(gate.kind),
+            stage=gate.stage,
+            state="open",
+            edges=edges[gate.id],
+        )
         for gate in flow.flow.gates
     }
     for decision, superseded in counted_gate_decisions(flow, record):
@@ -215,6 +271,12 @@ def decided_gates(
             gates[gate_id] = pending = replace(gate, state="void", decision=None)
             gates = _reopen(flow, cel, gates, pending)
     return tuple(gates.values())
+
+
+def judged_on(gate: DerivedGate, edge: Edge | None) -> DerivedGate:
+    """`gate` as the activation judging `edge` through it reads it: approved only by a decision for `edge` itself,
+    and by none when `edge` is None for a gate on an edge (FR-017)."""
+    return replace(gate, edges=gate.edges & {edge})
 
 
 def gate_states(gates: Sequence[DerivedGate]) -> GateStates:
