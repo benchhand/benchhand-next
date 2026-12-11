@@ -216,9 +216,9 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
 - **R4 The harness version.** Decision: the round runs the harness of the candidate's own tag, so a round is
   reproducible from the tag alone. When that harness has a bug, the lead may run a later harness commit, and the
   round's manifest records it (FR-004; lead question Q11).
-- **R5 Crash class.** Decision: the signature is the oracle id, the exception type or finding code, and the
-  innermost frame under `benchhand*` (or the tool name for a stdio failure), hashed with SHA-256 to 12 hex digits.
-  It names the corpus file and the finding (FR-031).
+- **R5 Crash class.** Decision: the signature is the oracle id, the exception type or finding code (or the case id,
+  for a failure with neither), and the innermost frame under `benchhand*` (or the tool name for a stdio failure),
+  hashed with SHA-256 to 12 hex digits. It names the corpus file and the finding (FR-031).
 - **R6 Determinism (O6).** Decision: two runs of one input on two copies of one tree compare their results after
   removing the fields whose schema format is `date-time` and the per-call id and duration fields. The published
   schemas mark no id or duration, so the harness keeps those as a list of JSON pointers, and start-up fails when
