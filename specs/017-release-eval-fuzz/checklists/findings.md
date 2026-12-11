@@ -45,7 +45,7 @@ fixes. Neither mark says whether the feature works.
 ## Crash classes and duplicates
 
 - [x] CHK007 - Is the crash class defined for a failure with no exception and no finding code? [Clarity: FR-031;
-  Key Entities, Finding; plan R5] **Fixed by analyze (FR-031).** Gap before analyze: A wrong value or a wrong pass has neither an exception type nor a
+  Key Entities, Finding; plan R5] **Fixed by analyze (FR-031, plan R5).** Gap before analyze: A wrong value or a wrong pass has neither an exception type nor a
   finding code, so its class is the oracle and the tool alone. Two unrelated wrong results of one tool then merge
   into one finding. Key Entities calls a finding "one crash class or failed case", which leaves the rule for a
   failed case open.

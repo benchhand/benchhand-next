@@ -31,15 +31,15 @@ No task was created. The tests went onto 14 of the 16 existing task beads.
 | SEC-009 | P2 | Fixed: FR-001 and US2 scenario 1 superseded; plan dependency list and round step 2. Test in `bhn-mv7d7` (no attestation check; missing sum refused) |
 | Harness CHK001 | Fail | Fixed with SEC-009 (FR-001) |
 | Harness CHK002 | Fail | Fixed: FR-002 (children start from the candidate interpreter, cleared environment, guard checks it); plan R3. Test in `bhn-mv7d7` |
-| Harness CHK005 | Fail | Fixed: plan, Target Platform superseded. The tag's Linux run is supplemental and its absence leaves no case `unrun`. Test in `bhn-7lrtz` |
-| Harness CHK009 | Fail | Fixed: FR-034 (every oracle applies; only O6 is off, for F8 to F10 and agent runs), FR-008; binding format loses `oracles`. Tests in `bhn-t3a7y`, `bhn-mv7d7` |
+| Harness CHK005 | Fail | Fixed: plan, Target Platform superseded. The tag's Linux run is advisory for its F5 and F6 results only; a missing `cited` result stays `unrun` (round 1). Test in `bhn-7lrtz` |
+| Harness CHK009 | Fail | Fixed: FR-034's table of the oracles per case kind (round 1), FR-008; binding format loses `oracles`. Tests in `bhn-t3a7y`, `bhn-mv7d7` |
 | Harness CHK010 | Fail | Fixed: US5 scenario 1 superseded (seed reaches the behaviour; other schema-valid sets may refuse by name). Test in `bhn-ma9cz` |
 | Harness CHK011 | Fail | Fixed with SEC-005 (FR-050) |
 | Harness CHK012 | Fail | Fixed: FR-034 O5 compares outside `.benchhand/`. Test in `bhn-mv7d7` |
 | Harness CHK013 | Fail | Fixed: FR-034 O6 (simple cases and journey steps twice, one F1 to F7 example in ten, the second run counts toward no budget). Tests in `bhn-mv7d7`, `bhn-axlq1`, `bhn-p1va0`, `bhn-yf6si` |
 | Harness CHK014 | Fail | Fixed: plan R6 superseded (a pointer list, checked against the schemas at start-up). Test in `bhn-mv7d7` |
 | Harness CHK017 | Fail | Fixed: spec, Fuzz budgets (each cap is per target, F1's per tool) |
-| Harness CHK021 | Fail | Fixed with SEC-008 (FR-030: open findings' reproducers replay from the last `findings.json`, not the committed corpus). Test in `bhn-7lrtz` |
+| Harness CHK021 | Fail | Fixed with SEC-008 (FR-030: each `findings.json` carries every open finding forward, and the round replays them all; round 1). Test in `bhn-7lrtz` |
 | Findings CHK001 | Fail | Fixed: FR-036 P1 (any input that reaches a boundary from a file or a call) |
 | Findings CHK002 | Fail | Fixed: FR-036 (a finding that fits two levels takes the higher) |
 | Findings CHK004 | Fail | Fixed: edge case "A blocked prerequisite" (a harness bead, not a product finding) |
@@ -75,19 +75,37 @@ Counts: 38 rows fixed (9 security, 27 checklist, 2 needs-analyze), 4 to `## Lows
   at its level.
 - O6 runs every simple case and journey step twice, and one example in ten of F1 to F7. Doubling every fuzz
   example would not fit SC-009.
-- Bindings carry no `oracles` list, so no author can drop one (FR-008, FR-034).
+- Bindings carry no `oracles` list, so no author can drop one. FR-034's table sets them per case kind, and a
+  `cited` case is judged by FR-010 alone (round 1).
 - Each cap is per target, F1's per tool, because the per-kind reading couldn't be bounded before the kinds are counted.
-- The tag's Linux CI run is supplemental. It tests the checkout at the `ci` budget, which FR-002 and FR-043 item 5
-  don't accept as round evidence.
+- The tag's Linux CI run is advisory for its F5 and F6 results, which test the checkout at the `ci` budget. Its
+  `cited` results are required, and a missing one stays `unrun` (round 1).
 - Byte bounds start at 1 MiB per child stream per call and 20 GiB of scratch per round (plan R15).
-- A memory breach by the call under test is an O2 failure, a finding. Reaching a byte bound stops the step, and
-  its unobserved cases are `incomplete`.
-- An open finding's reproducer lives in the round's scratch and its `findings.json` entry, and joins
-  `tests/fuzz/corpus/` with its reviewed fix. That keeps PR runs green before the fix and the committed corpus
-  read-only.
+- A memory breach by the call under test is an O2 failure, a finding. At any limit, cap or the deadline the step
+  stops: a started case with unobserved checks is `incomplete` and keeps an O2 failure it saw, and unstarted work
+  is `unrun` (FR-050, round 1).
+- An open finding's draft holds its reproducer data: the input bytes, or the seed and case id. The reproducer
+  joins `tests/fuzz/corpus/` with its reviewed fix, and only then gets a corpus path. Each `findings.json` carries
+  every open finding forward (FR-030, round 1).
 - A failure with no exception and no finding code takes the case id as its class's middle element (FR-031).
 - A missing runner prerequisite is a harness bead. A wrong-spec finding takes the level of the oracle it broke.
-- Task A13 covers `model-build`, `model-export`, `model-inspect` and `freecad-runtime`; 78 agent runs per round.
+- Task A13 covers `model-build`, `model-export`, `model-inspect` and `freecad-runtime`, and its oracle requires a
+  build step that `freecad-runtime` executed, seen in the provider host's trace (round 1); 78 agent runs per round.
+
+## Owner calls
+
+The GPT analyze check of round 1 asked three release-facing questions. Routine approvals are off, so the lead
+decided them, and each is on the analyze bead as a note:
+
+- **Linux F5 and F6.** The tag's Linux run is advisory for its supplemental F5 and F6 evidence only. A missing
+  `cited` JUnit result from that run stays `unrun` (plan, Target Platform).
+- **Agent pass.** A task needs two passing runs of three in each host, and A13 must exercise FreeCAD through
+  `freecad-runtime` (FR-024; plan, task A13).
+- **Severity.** Malformed ordinary input that crashes, hangs or breaks a contract at a boundary is P1. A finding
+  short of P0 that only a crafted name, symlink or race can reach is P3. P0 still wins: a write outside the project
+  or lost user data is P0 whatever input reaches it, F5's symlink probe included. F8's scripted orderings and
+  random interleavings are ordinary concurrent edits under ADR-0026, not crafted races (FR-036; the lead confirmed
+  this reading during round 1).
 
 ## Checklists
 
@@ -121,20 +139,47 @@ SC-008 are outcomes of the release round, which `bhn-7lrtz`'s report reads off.
 
 ## Word growth
 
-`spec.md` plus `plan.md` went from 13,545 to 14,725 words, 8.7%, under the 10% cap.
+`spec.md` plus `plan.md` went from 13,545 to 14,895 words, 9.97%, under the 14,900-word cap (110%). Round 1 added
+170 words, and paid for most of them by cutting text that restated FR-021, FR-022, FR-028 and FR-047.
+
+## Round 1 fixes
+
+The GPT analyze check blocked the first pass. Round 1 applies the lead's rulings on its findings.
+
+| Id | Fix | Where it landed |
+| --- | --- | --- |
+| FR-034 / CHK009, CHK013 (P0) | One table maps each case kind to its oracles. `cited` cases take FR-010 alone. O6 runs on every simple case and journey step, and on one in ten F1 to F7 examples. Key Entities drops `oracles` from the binding | spec FR-034, O6, Key Entities; plan, The case inventory format; `bhn-t3a7y` |
+| T013 (P1) | Before the freeze, `just eval-inventory --check` reads only the bindings under `tools/eval/` and accepts `not-built`. A round classifies its cases from the frozen `## Scope` alone | spec, Release scope; `bhn-t3a7y`, `bhn-97575` |
+| SEC-001 (P1) | Raw host stdout and stderr go to a scratch file under the run's scratch root only, never to live diagnostics or the report. The dummy-credential test checks both streams | spec FR-047; plan R12; `bhn-xz9hb` |
+| SEC-005/006 (P1) | At a cap, a started case with unobserved checks is `incomplete` and keeps an O2 failure it saw. Work never started is `unrun` | spec FR-050; plan, How a round runs, Risks; `bhn-7lrtz` |
+| SEC-008 / CHK021 (P1) | The draft holds the reproducer data, and a corpus path comes only with promotion. Each `findings.json` carries every open finding forward, and the round replays them all | spec FR-030; plan, Filing findings step 3; `bhn-7lrtz` |
+| Harness CHK005 (P1) | The tag's Linux run is advisory for F5 and F6 only. A missing `cited` result stays `unrun` | plan, Target Platform; `bhn-7lrtz` |
+| Agents CHK003 (P1) | A13's oracle adds a build step that `freecad-runtime` executed, seen in the provider host's trace | plan, task A13; `bhn-xz9hb` |
+| T001 (P1) | `cad-review-dfm` and `cad-review-mech` are `report-only` gap items, exempt from binding drift and from the zero-unbound count | spec FR-007; plan, The case inventory format (`report_only`); `bhn-t3a7y` |
+| Findings CHK007 (P2) | R5 takes the case id when a failure has no exception type and no finding code | plan R5 |
+| A3/A4 (P2) | Each low names the phase that owns it and the reason | `## Lows` |
+| Owner severity call | P1 is malformed ordinary input at a boundary. Crafted names, symlinks and races are P3, short of P0 | spec FR-036; `## Owner calls` |
+
+One more acceptance edit: `bhn-t3a7y` now says its `oracles` refusal follows FR-034's table, in place of the
+earlier reason "FR-034 applies every oracle".
 
 ## Lows
 
-For the lead to file. None blocks implementation.
+None blocks implementation. Each names the phase that owns it and why.
 
-- **A1 (Low).** Coverage: FR-039, FR-045 and FR-046 have no task, by design (see Coverage).
+- **A1 (Low).** Coverage: FR-039, FR-045 and FR-046 have no task, by design (see Coverage). Owner: the round loop,
+  in the rc.10 round and the rc.11 fix lanes. These FRs bind the lead and the fix lanes, not a build task.
 - **A2 (Medium, deferred).** The descriptions of `bhn-mv7d7` (`gh attestation verify`), `bhn-ma9cz` (writes to
   `tests/fuzz/corpus/f01/`) and `bhn-xz9hb` (A01 to A12, the redaction test) still state what this pass
-  superseded. Each acceptance now says which sentence it replaces. This pass may change acceptance only, so the
-  lead edits the descriptions.
+  superseded. Each acceptance now says which sentence it replaces. Owner: the implement step
+  (`bhn-vower.speckit.implement`), where the lead edits each description before a lane claims the task. This pass
+  may change acceptance only.
 - **A3 (Low).** plan.md Summary item 6 says the agent suite runs "in Claude Code and Codex"; R12 and FR-026 allow
-  Pi in Codex's place.
-- **A4 (Low).** spec.md Current state is dated `18629243`; the source counts may have moved since.
+  Pi in Codex's place. Owner: the documentation update step (`bhn-vower.speckit.docs-update`). The host check of
+  R12 settles Codex or Pi before the cut, and that step records the host that ran.
+- **A4 (Low).** spec.md Current state is dated `18629243`; the source counts may have moved since. Owner: the
+  documentation update step. T001's generator (`bhn-1zp22`) measures the live counts, so that step replaces the
+  dated ones after T001 lands.
 
 ## For other specs
 
