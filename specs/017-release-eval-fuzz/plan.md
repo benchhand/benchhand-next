@@ -56,14 +56,14 @@ later candidate). The harness's own logic, the generator, the
 crash-class signature and the oracles get unit tests under `tools/eval/tests/`, as `tools/` modules do now.
 
 **Target Platform**: macOS arm64 and Linux x86_64, the platforms of the install smoke in the design plan. The round
-runs on the owner's Mac. Supplemental Linux checks come from CI's `tests` job in `ci.yml`, on the checkout at the
-exact tag, in the run that `release-candidate.yml` makes on the tag. That run is the Linux evidence for the
-candidate. The nightly schedule run tests wheels built from `main`, and is early warning only, never candidate
-evidence. Both are distinct from the installed-wheel round evidence; each shard uploads its JUnit XML as `junit-shard-<N>` (B8). F5
-and F6 also run on the tag's Linux run, because case-insensitive names and lock behaviour differ between the
-platforms. That run tests the checkout at the `ci` budget, so it is supplemental: a failure there goes through
-triage as a nightly failure does (spec FR-038), and its absence leaves no case `unrun`. Superseded by analyze
-2026-12-12 (harness CHK005). History: a missing Linux result was `unrun`.
+runs on the owner's Mac. CI's `tests` job in `ci.yml` runs on the checkout at the exact tag, in the run that
+`release-candidate.yml` makes on the tag, and each shard uploads its JUnit XML as `junit-shard-<N>` (B8). That run
+gives the `cited` results, and a missing one stays `unrun` (spec FR-010). The nightly schedule run tests wheels
+built from `main`, and is early warning only. Neither is installed-wheel round evidence. F5 and F6 also run on the
+tag's run, because case-insensitive names and lock behaviour differ between the platforms. Those results are
+advisory, at the `ci` budget: a failure goes through triage as a nightly failure does (spec FR-038), and a missing
+one leaves no case `unrun`. Superseded by analyze 2026-12-12 (harness CHK005). History: a missing Linux F5 or F6
+result was `unrun`.
 
 **Project Type**: a dev tool under `tools/eval/` and test suites under `tests/eval/` and `tests/fuzz/`.
 
