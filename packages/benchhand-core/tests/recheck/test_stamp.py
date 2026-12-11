@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import date
 from importlib.resources import files
 from pathlib import Path
@@ -29,17 +30,28 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import EvidenceAssessment, Finding
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.decision_schema import GateDecision
+from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
-from benchhand_core.middleware import CallContext, ChainSlots, Envelope, Surface, ToolBody, ToolRegistry
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    ChainSlots,
+    Envelope,
+    Surface,
+    ToolBody,
+    ToolRegistry,
+    build_chain,
+)
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from benchhand_core.recheck import git as recheck_git
 from benchhand_core.recheck import limits
 from benchhand_core.recheck import stamp as recheck_stamp
-from benchhand_core.recheck.git import GIT_UNAVAILABLE, READ_LIMIT, SNAPSHOT_MOVED
+from benchhand_core.recheck.git import GIT_UNAVAILABLE, READ_LIMIT, SNAPSHOT_MOVED, SNAPSHOT_UNAVAILABLE
 from benchhand_core.recheck.stamp import (
     DECISION_NOT_STAGED,
     PACKET_REFUSED,
@@ -47,7 +59,6 @@ from benchhand_core.recheck.stamp import (
     STRAY_FILE,
     PinnedRecord,
     RecheckStamp,
-    assessment_sha256,
     stamp,
 )
 from benchhand_core.record import documents
@@ -55,6 +66,7 @@ from benchhand_core.record.model import Decision
 from benchhand_core.record.store import save_decision
 from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock
+from benchhand_core.tools import recheck_stamp as recheck_stamp_tool
 from benchhand_core.tools.recheck_stamp import TOOL, recheck_stamp_body
 from record_support import convert
 
@@ -121,6 +133,15 @@ def _fixture_assessment(**changes: Any) -> EvidenceAssessment:
 APPROVED = _fixture_assessment()
 
 
+def _digest(assessment: EvidenceAssessment) -> str:
+    """The canonical digest a gate decision's ``evidence_sha256`` holds, computed here rather than by the code
+    under test."""
+    dumped = json.dumps(
+        assessment.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(dumped.encode()).hexdigest()
+
+
 def _returning(assessment: EvidenceAssessment) -> Assessor:
     def assessor(_pinned: PinnedRecord, _today: date) -> EvidenceAssessment:
         return assessment
@@ -143,7 +164,7 @@ def _decision(decision_id: str = "DR-001", **front: Any) -> Decision:
         "stage": "parts",
         "version": "v1",
         "transition": {"from": "parts", "to": "detail"},
-        "evidence_sha256": assessment_sha256(APPROVED),
+        "evidence_sha256": _digest(APPROVED),
         **front,
     }
     present = {name: value for name, value in fields.items() if value is not None}
@@ -179,7 +200,7 @@ def project(tmp_path: Path, template_design: Path) -> Path:
 
 def _stamp(root: Path, assessor: Assessor = _APPROVING, today: date = _DAY) -> RecheckStamp | Finding:
     with ProjectLock.hold(root) as lock:
-        return stamp(root, lock, today=today, assessor=assessor)
+        return stamp(root, lock, assessor=assessor, today=today)
 
 
 def _stamped(root: Path, **options: Any) -> RecheckStamp:
@@ -238,7 +259,7 @@ def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(p
     )
     assert wire["manifest_sha256"] == "a" * 64
     assert wire["expected_sha256"] == "b" * 64
-    assert wire["assessment_sha256"] == assessment_sha256(APPROVED)
+    assert wire["assessment_sha256"] == _digest(APPROVED)
     assert sorted(wire["manifest"]) == _staged_paths(project)
     for path, entry in wire["manifest"].items():
         assert entry == {
@@ -292,7 +313,7 @@ def test_a_second_stamp_replaces_the_first_whole(project: Path) -> None:
     """FR-045: a later advance with its own decision stamps again, and only the second stamp is left."""
     _stamped(project)
     second = _fixture_assessment(version="v2")
-    save_decision(project, _decision("DR-002", version="v2", evidence_sha256=assessment_sha256(second)))
+    save_decision(project, _decision("DR-002", version="v2", evidence_sha256=_digest(second)))
     _git(project, "add", documents.DESIGN)
 
     written = _stamped(project, assessor=_returning(second))
@@ -336,7 +357,6 @@ def test_a_stamp_waits_for_both_the_decision_and_the_advance_to_be_staged(
         pytest.param({"status": "provisional"}, id="a provisional decision"),
         pytest.param({"transition": {"from": "detail", "to": "bom"}}, id="a transition to another stage"),
         pytest.param({"transition": None}, id="no transition"),
-        pytest.param({"version": None}, id="no version"),
     ],
 )
 def test_a_decision_that_doesnt_approve_the_staged_stage_refuses(
@@ -348,6 +368,17 @@ def test_a_decision_that_doesnt_approve_the_staged_stage_refuses(
     refusal = _refused(project, DECISION_NOT_STAGED)
 
     assert refusal.path == documents.PRODUCT.path
+
+
+def test_a_staged_decision_that_records_no_version_refuses_the_packet(project: Path) -> None:
+    """The version isn't a selection criterion: the highest-id approving decision is selected, and its missing
+    version refuses the packet."""
+    save_decision(project, _decision("DR-002", version=None))
+    _git(project, "add", documents.DESIGN)
+
+    refusal = _refused(project, PACKET_REFUSED)
+
+    assert (refusal.subject, refusal.message) == ("version", "the staged decision DR-002 records no version")
 
 
 def test_of_several_staged_decisions_the_highest_id_is_bound(project: Path) -> None:
@@ -373,7 +404,7 @@ def test_a_record_of_an_unsupported_version_is_refused_by_the_loader(project: Pa
 
 def _approving(project: Path, packet: EvidenceAssessment) -> None:
     """Stage a decision DR-002 that approved ``packet``, so only the FR-033 rule can refuse it."""
-    save_decision(project, _decision("DR-002", evidence_sha256=assessment_sha256(packet)))
+    save_decision(project, _decision("DR-002", evidence_sha256=_digest(packet)))
     _git(project, "add", documents.DESIGN)
 
 
@@ -476,6 +507,26 @@ def test_a_decision_without_an_evidence_digest_refuses(project: Path) -> None:
     assert _refused(project, PACKET_REFUSED).subject == "evidence_sha256"
 
 
+_APPROVAL = {"channel": "chat", "by": "The owner", "quote": "Approve the parts gate."}
+
+
+def test_a_packet_whose_manifest_hash_isnt_the_approved_one_refuses(project: Path) -> None:
+    """The packet's digest matches the decision; the manifest hash the approver saw doesn't."""
+    save_decision(project, _decision("DR-002", approval={**_APPROVAL, "manifest_sha256": "c" * 64}))
+    _git(project, "add", documents.DESIGN)
+
+    refusal = _refused(project, PACKET_REFUSED)
+
+    assert refusal.subject == "manifest_sha256"
+
+
+def test_a_packet_whose_manifest_hash_is_the_approved_one_stamps(project: Path) -> None:
+    save_decision(project, _decision("DR-002", approval={**_APPROVAL, "manifest_sha256": "a" * 64}))
+    _git(project, "add", documents.DESIGN)
+
+    assert _stamped(project).decision == "DR-002"
+
+
 def test_an_assessment_that_fails_refuses_closed(project: Path) -> None:
     def failing(_pinned: PinnedRecord, _today: date) -> EvidenceAssessment:
         raise OSError("the built version can't be read")
@@ -485,11 +536,45 @@ def test_an_assessment_that_fails_refuses_closed(project: Path) -> None:
     assert refusal.subject == "assessment"
 
 
+def test_an_assessment_that_returns_nothing_refuses_closed(project: Path) -> None:
+    def empty(_pinned: PinnedRecord, _today: date) -> Any:
+        return None
+
+    refusal = _refused(project, PACKET_REFUSED, assessor=empty)
+
+    assert refusal.subject == "assessment"
+
+
+def test_an_obligation_with_a_stage_outside_the_flow_refuses_closed(project: Path) -> None:
+    status = APPROVED.statuses[0]
+    obligation = status.obligation.model_copy(update={"stage": "nowhere"})
+    packet = APPROVED.model_copy(update={"statuses": [status.model_copy(update={"obligation": obligation})]})
+
+    # The packet's digest dumps a stage the model doesn't know, which pydantic warns of.
+    with pytest.warns(UserWarning, match="serialized value may not be as expected"):
+        _approving(project, packet)
+        refusal = _refused(project, PACKET_REFUSED, assessor=_returning(packet))
+
+    assert refusal.subject == _OBLIGATION
+    assert refusal.message == f"obligation {_OBLIGATION} names no stage of the flow"
+
+
+def test_a_scratch_write_that_fails_refuses_closed(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing(_scratch: Path, _blobs: object) -> None:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(recheck_stamp, "_materialise", failing)
+
+    refusal = _refused(project, PACKET_REFUSED)
+
+    assert refusal.subject == "assessment"
+
+
 def test_the_default_assessment_on_main_refuses_and_writes_no_stamp(project: Path) -> None:
     """STUB(bhn-mol-opew.5): spec 007 can't read the sealed versions from the pinned blobs yet, so the stamp
-    fails closed."""
+    fails closed. The entry point runs with no assessor and no day given."""
     with ProjectLock.hold(project) as lock:
-        refusal = stamp(project, lock, today=_DAY)
+        refusal = stamp(project, lock)
 
     assert isinstance(refusal, Finding)
     assert (refusal.code, refusal.subject) == (PACKET_REFUSED, "assessment")
@@ -644,7 +729,7 @@ def test_a_lock_that_isnt_held_is_refused_before_anything_is_read(project: Path)
         pass
 
     with pytest.raises(ValueError, match="only while its holder holds it"):
-        stamp(project, lock, today=_DAY, assessor=_returning(APPROVED))
+        stamp(project, lock, assessor=_returning(APPROVED), today=_DAY)
     assert not (project / STAMP_PATH).exists()
 
 
@@ -654,7 +739,7 @@ def test_a_reader_during_the_write_sees_the_old_or_the_new_stamp_whole(
     _stamped(project)
     old = (project / STAMP_PATH).read_bytes()
     second = _fixture_assessment(version="v2")
-    save_decision(project, _decision("DR-002", version="v2", evidence_sha256=assessment_sha256(second)))
+    save_decision(project, _decision("DR-002", version="v2", evidence_sha256=_digest(second)))
     _git(project, "add", documents.DESIGN)
     seen: list[tuple[str, bytes]] = []
     real_replace = os.replace
@@ -727,4 +812,73 @@ def test_the_tool_gives_git_that_cant_run_as_an_error(project: Path, monkeypatch
 
     assert shown.status is EnvelopeStatus.error
     assert [finding.code for finding in shown.findings] == [GIT_UNAVAILABLE]
+    assert not (project / STAMP_PATH).exists()
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        pytest.param(READ_LIMIT, EnvelopeStatus.error, id="a read limit"),
+        pytest.param(SNAPSHOT_UNAVAILABLE, EnvelopeStatus.error, id="an unavailable snapshot"),
+        pytest.param(GIT_UNAVAILABLE, EnvelopeStatus.error, id="git unavailable"),
+        pytest.param(PACKET_REFUSED, EnvelopeStatus.refused, id="a refused packet"),
+        pytest.param(DECISION_NOT_STAGED, EnvelopeStatus.refused, id="no staged decision"),
+        pytest.param(SNAPSHOT_MOVED, EnvelopeStatus.refused, id="a moved snapshot"),
+        pytest.param(STRAY_FILE, EnvelopeStatus.refused, id="a stray file"),
+    ],
+)
+def test_the_tool_gives_each_refusal_the_status_fr_064_names(
+    project: Path, monkeypatch: pytest.MonkeyPatch, code: str, status: EnvelopeStatus
+) -> None:
+    """FR-064: a read limit, an unavailable snapshot and missing Git are errors with one finding, no payload and
+    no retry; the other refusals are refused, with a retry."""
+    finding = Finding.model_validate(
+        {"code": code, "severity": "error", "message": "the stamp is refused", "subject": "recheck"}
+    )
+    monkeypatch.setattr(recheck_stamp_tool, "stamp", lambda *_args, **_options: finding)
+
+    shown = _call(project, recheck_stamp_body(_returning(APPROVED), lambda: _DAY))
+
+    assert shown.status is status
+    assert [found.code for found in shown.findings] == [code]
+    assert shown.payload is None
+    if status is EnvelopeStatus.error:
+        assert shown.next_actions == []
+    else:
+        [again] = shown.next_actions
+        assert again.tool == TOOL and not again.needs_user
+
+
+@dataclass(frozen=True)
+class _RunInputs:
+    """A run's inputs as the shipped wiring sees them, with no configuration file."""
+
+    project_root: Path | None
+    config_files: tuple[ConfigRead, ...] = ()
+
+    def config(self) -> BenchhandConfig:
+        return BenchhandConfig()
+
+    def report_config(self, call: CallState) -> None:
+        return None
+
+
+def test_the_shipped_tool_refuses_the_packet_and_writes_no_stamp(project: Path) -> None:
+    """The shipped registry and wiring, with no test body: the default assessment fails closed on main
+    (STUB(bhn-mol-opew.5))."""
+    _registry, chain = build_chain(
+        _RunInputs(project), defined_flags=defined_flags(_FLAGS_FILE), enabled_flags=()
+    )
+    context = CallContext(
+        project_root=project,
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.mcp,
+    )
+
+    shown = chain.call(TOOL, b"{}", context)
+
+    assert shown.status is EnvelopeStatus.refused
+    assert [finding.code for finding in shown.findings] == [PACKET_REFUSED]
     assert not (project / STAMP_PATH).exists()
