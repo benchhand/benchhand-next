@@ -212,6 +212,9 @@ class _SaveWhileRendering:
         (self.root / (self.path or path)).write_text(self.saved, encoding="utf-8")
         return path, text
 
+    def render_update(self, decision: Decision) -> tuple[str, str]:
+        return self.render(decision)
+
 
 def test_an_editor_save_between_the_rendering_and_the_commit_gives_a_conflict_and_writes_nothing(
     lamp_arm: Path,
@@ -265,6 +268,9 @@ class _LinkWhileRendering:
         path, text = RecordStoreDecisionWriter().render(decision)
         os.symlink(f"{self.root}/{self.referent}", self.root / path)  # a str keeps a trailing slash
         return path, text
+
+    def render_update(self, decision: Decision) -> tuple[str, str]:
+        return self.render(decision)
 
 
 def test_a_dangling_link_at_the_allocated_decision_path_is_a_conflict_and_is_left_as_it_was(
