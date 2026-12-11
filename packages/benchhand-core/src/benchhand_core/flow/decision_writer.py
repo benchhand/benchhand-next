@@ -17,14 +17,19 @@ A new gate decision is complete when it carries:
 
 - `evidence_sha256`, the evidence assessment's digest at the decision, on every gate decision (FR-032);
 - `transition`, the edge it approves, on every gate decision but the release decision, which sits on no edge and
-  carries none (FR-015, FR-054).
+  carries none (FR-015, FR-054). The release decision is the one whose gate and stage are both `release`: a
+  `release` gate at another stage sits on an edge and needs a transition, and the release decision with a
+  transition is refused, since it sits on none.
 
-The engine fills both from the request and the record; the writer refuses a gate decision that lacks one, with a
-finding that carries a stable code, the decision file's path, the field's JSON pointer and the action that fixes
-it (FR-044). Whether the transition is one the flow declares is the interpreter's check (spec 012, FR-016).
+The engine fills both from the request and the record; the writer refuses a gate decision that lacks one, or
+that names a transition where there is no edge, with a finding that carries a stable code, the decision file's
+path, the field's JSON pointer and the action that fixes it (FR-044). Whether the transition is one the flow
+declares is the interpreter's check (spec 012, FR-016).
 
 An update of a decision that exists (`render_update`) applies none of these rules, so a gate decision written in
-the 2.0.0 shape, which has neither field, still takes a retitle or a status change (FR-054, FR-013).
+the 2.0.0 shape, which has neither field, still takes a retitle or a status change (FR-054, FR-013). The write
+boundary judges what an update may change (`check_update`): never the decision's kind, never a field the
+decision has, and a field it lacks only while its gate, stage and version stay as they are.
 """
 
 from __future__ import annotations
@@ -34,53 +39,58 @@ from dataclasses import dataclass
 from benchhand_contracts import Finding
 from benchhand_contracts.models.record.decision_schema import GateDecision
 
-from benchhand_core.flow.findings import EVIDENCE_DIGEST_MISSING, TRANSITION_MISSING
+from benchhand_core.flow.findings import KIND_CHANGED
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error, pointer
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import render_new_decision
 
-RELEASE_GATE = "release"
-"""The one gate that sits on no edge (spec 001, FR-057): its decision carries no transition."""
+RELEASE = "release"
+"""The gate and the stage of the release decision, the one gate decision that sits on no edge (spec 001, FR-057):
+it carries no transition."""
 
-_TRANSITION_MISSING = "the gate decision names no transition, and only the release gate sits on no edge"
+_TRANSITION_MISSING = "the gate decision names no transition, and only the release decision sits on no edge"
 _TRANSITION_ACTION = "Set transition to the declared edge the gate decision approves."
+_TRANSITION_UNDECLARED = "the release decision names a transition, and it sits on no edge"
+_TRANSITION_UNDECLARED_ACTION = "Remove transition from the release decision."
 _EVIDENCE_DIGEST_MISSING = "the gate decision carries no evidence_sha256"
 _EVIDENCE_DIGEST_ACTION = "Set evidence_sha256 to the evidence assessment's digest at the decision."
+_KIND_CHANGED = "an update keeps the decision's kind, and this one turns a decision into the other kind"
+_KIND_CHANGED_ACTION = (
+    "Keep the decision's kind; record a new decision for the other kind. Nothing was written."
+)
+_UPDATE_ACTION = "Keep the field the decision file has, or set it; nothing was written."
 
 
-class TransitionMissingError(RecordError):
-    """A new gate decision on an edge names no transition."""
+class GateDecisionError(RecordError):
+    """A decision the writer refuses, with its one finding: a code, the decision file's path, the field's JSON
+    pointer and the action that fixes it."""
 
-    code = TRANSITION_MISSING
-
-    def findings(self) -> list[Finding]:
-        return [
-            error(
-                TRANSITION_MISSING,
-                self.path,
-                _TRANSITION_MISSING,
-                pointer=pointer("transition"),
-                action=_TRANSITION_ACTION,
-            )
-        ]
-
-
-class EvidenceDigestMissingError(RecordError):
-    """A new gate decision carries no evidence digest."""
-
-    code = EVIDENCE_DIGEST_MISSING
+    def __init__(self, finding: Finding) -> None:
+        super().__init__(finding.path or "", finding.message, code=finding.code)
+        self.finding = finding
 
     def findings(self) -> list[Finding]:
-        return [
-            error(
-                EVIDENCE_DIGEST_MISSING,
-                self.path,
-                _EVIDENCE_DIGEST_MISSING,
-                pointer=pointer("evidence_sha256"),
-                action=_EVIDENCE_DIGEST_ACTION,
-            )
-        ]
+        return [self.finding]
+
+
+def _refusal(path: str, code: str, field: str, message: str, action: str) -> GateDecisionError:
+    return GateDecisionError(error(code, path, message, pointer=pointer(field), action=action))
+
+
+def _on_no_edge(front: GateDecision) -> bool:
+    """The release decision: the gate and the stage are both `release`."""
+    return front.gate == RELEASE and front.stage == RELEASE
+
+
+def _digest_missing(path: str, action: str) -> GateDecisionError:
+    return _refusal(
+        path, "decision.evidence_digest_missing", "evidence_sha256", _EVIDENCE_DIGEST_MISSING, action
+    )
+
+
+def _transition_missing(path: str, action: str) -> GateDecisionError:
+    return _refusal(path, "decision.transition_missing", "transition", _TRANSITION_MISSING, action)
 
 
 def _check_gate_fields(decision: Decision, path: str) -> None:
@@ -88,9 +98,35 @@ def _check_gate_fields(decision: Decision, path: str) -> None:
     if not isinstance(front, GateDecision):
         return
     if front.evidence_sha256 is None:
-        raise EvidenceDigestMissingError(path, _EVIDENCE_DIGEST_MISSING)
-    if front.transition is None and front.gate != RELEASE_GATE:
-        raise TransitionMissingError(path, _TRANSITION_MISSING)
+        raise _digest_missing(path, _EVIDENCE_DIGEST_ACTION)
+    if front.transition is None and not _on_no_edge(front):
+        raise _transition_missing(path, _TRANSITION_ACTION)
+    if front.transition is not None and _on_no_edge(front):
+        raise _refusal(
+            path,
+            "decision.transition_undeclared",
+            "transition",
+            _TRANSITION_UNDECLARED,
+            _TRANSITION_UNDECLARED_ACTION,
+        )
+
+
+def check_update(old: Decision, new: Decision, path: str) -> None:
+    """Refuse an update of the decision file at `path`, `old` as it reads, to `new` that a new write would refuse
+    for a field the update takes away or never had: it raises `GateDecisionError` for a change of kind, for a
+    gate decision that drops an `evidence_sha256` or a `transition` that `old` has, and for one that lacks a field
+    `old` lacks too (a decision of the 2.0.0 shape) while its gate, stage or version differs from `old`'s. A
+    legacy gate decision keeps its omissions through a retitle or a status change only."""
+    if isinstance(old.front, GateDecision) != isinstance(new.front, GateDecision):
+        raise _refusal(path, KIND_CHANGED, "kind", _KIND_CHANGED, _KIND_CHANGED_ACTION)
+    before, after = old.front, new.front
+    if not isinstance(before, GateDecision) or not isinstance(after, GateDecision):
+        return
+    carried = (before.gate, before.stage, before.version) == (after.gate, after.stage, after.version)
+    if after.evidence_sha256 is None and (before.evidence_sha256 is not None or not carried):
+        raise _digest_missing(path, _UPDATE_ACTION)
+    if after.transition is None and not _on_no_edge(after) and (before.transition is not None or not carried):
+        raise _transition_missing(path, _UPDATE_ACTION)
 
 
 @dataclass(frozen=True)
@@ -108,4 +144,4 @@ class FlowDecisionWriter:
         return render_new_decision(decision)
 
 
-__all__ = ["RELEASE_GATE", "FlowDecisionWriter"]
+__all__ = ["RELEASE", "FlowDecisionWriter", "GateDecisionError", "check_update"]

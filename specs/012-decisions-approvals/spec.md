@@ -827,6 +827,7 @@ equal, and run the migrate reference test.
   refuses them with `chain.validation.argument_invalid` and the argument's JSON Pointer (spec 011 FR-035). Writer
   and validate: `decision.target_ambiguous` (FR-062), `decision.transition_undeclared` (FR-016, FR-062),
   `decision.transition_missing` (the writer's refusal of FR-016 and validate's warning of FR-063),
+  `decision.evidence_digest_missing` (the writer's refusal of a gate decision with no evidence digest, FR-032),
   `decision.void_unmatched` (FR-010), `decision.void_auto` (FR-047), `decision.intervals_version` (FR-051),
   `decision.policy_scope` (FR-052) and `decision.migrated_gate` (FR-053). The existing `decision.approval_missing`,
   `decision.reference`, `decision.not_approving`, `flow.write.migrated_gate`, `flow.write.conflict` and

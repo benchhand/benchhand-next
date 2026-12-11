@@ -23,10 +23,12 @@ from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
 from benchhand_core.flow.decision_index import INDEX_PATH
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.flow.decisions import DecisionUpdate, slug_of, update_decision
-from benchhand_core.flow.findings import CONFLICT, EVIDENCE_DIGEST_MISSING, TRANSITION_MISSING
+from benchhand_core.flow.findings import CONFLICT
 from benchhand_core.record import documents, store
+from benchhand_core.record.errors import RecordError
 from benchhand_core.record.formats import join_front_matter
 from benchhand_core.record.model import Decision, as_json
+from benchhand_core.record.store import RecordTransaction
 
 DECISIONS = documents.DECISIONS_DIR
 DIGEST = "ab" * 32
@@ -129,12 +131,11 @@ def test_numbers_continue_after_the_highest_existing_record(empty: Path) -> None
     [("DR-001-press-fit-pivot-pins.md", CONFLICT), ("DR-001-other.md", "decision.duplicate")],
     ids=["the decision's own file name", "another file name with the same id"],
 )
-def test_an_explicit_number_that_is_taken_is_refused_and_the_record_stays(
+def test_a_file_that_lands_on_the_allocated_number_after_the_allocation_is_refused_and_stands(
     empty: Path, landing: str, code: str
 ) -> None:
-    """The boundary gives the number, so a number is taken only by a file that lands after the allocation: one at
-    the decision's own file name, or at another name with the same id. The write is refused and the file that landed
-    stands."""
+    """A race, not a requested number: a file lands after the allocation, at the decision's own file name or at
+    another name with the same id. The write is refused and the file that landed stands."""
     landed = empty / DECISIONS / landing
     saved = join_front_matter(as_json(design("Saved by hand").front), BODY)
 
@@ -148,6 +149,26 @@ def test_an_explicit_number_that_is_taken_is_refused_and_the_record_stays(
 
     assert not outcome.written and [finding.code for finding in outcome.findings] == [code]
     assert names(empty) == [landing] and landed.read_text("utf-8") == saved
+
+
+def test_an_explicit_number_that_is_taken_is_refused_and_design_decisions_stays_byte_identical(
+    empty: Path,
+) -> None:
+    """The prototype's taken-number case: number 1 is requested while DR-001 exists, through the transaction's
+    claim. The refusal leaves the whole decisions folder, the index included, as it was."""
+    write(empty, design())
+    write(empty, design("Use aluminium"))
+    before = tree(empty)
+
+    with pytest.raises(RecordError) as refused, RecordTransaction(empty) as transaction:
+        transaction.claim_decision_id("DR-001")
+
+    assert refused.value.code == "decision.duplicate"
+    assert tree(empty) == before
+    assert INDEX_PATH in before and names(empty) == [
+        "DR-001-press-fit-pivot-pins.md",
+        "DR-002-use-aluminium.md",
+    ]
 
 
 def test_writing_creates_a_missing_directory(empty: Path) -> None:
@@ -200,7 +221,7 @@ def test_a_refusal_names_the_field_with_a_code_the_path_and_an_action(lamp_arm: 
     outcome = write(lamp_arm, gate(transition=None))
 
     (finding,) = outcome.findings
-    assert finding.code == TRANSITION_MISSING
+    assert finding.code == "decision.transition_missing"
     assert (
         finding.path is not None
         and finding.path.startswith(f"{DECISIONS}/DR-011-")
@@ -261,7 +282,7 @@ def test_a_hand_edit_of_the_index_is_overwritten_by_the_next_write(empty: Path) 
 # --- the gate decision's transition and evidence digest (FR-015, FR-032, FR-054) ---------------------------
 
 
-@pytest.mark.parametrize("status", ["approved", "provisional", "void"])
+@pytest.mark.parametrize("status", ["approved", "provisional"])
 def test_every_gate_decision_on_an_edge_carries_its_transition_and_its_evidence_digest(
     empty: Path, status: str
 ) -> None:
@@ -272,7 +293,10 @@ def test_every_gate_decision_on_an_edge_carries_its_transition_and_its_evidence_
     assert as_json(read.front)["transition"] == EDGE and as_json(read.front)["evidence_sha256"] == DIGEST
 
     before = tree(empty)
-    for missing, code in (("transition", TRANSITION_MISSING), ("evidence_sha256", EVIDENCE_DIGEST_MISSING)):
+    for missing, code in (
+        ("transition", "decision.transition_missing"),
+        ("evidence_sha256", "decision.evidence_digest_missing"),
+    ):
         outcome = write(
             empty, gate(status=status, **{missing: None}, **({"approval": approval} if approval else {}))
         )
@@ -287,17 +311,57 @@ def test_the_release_decision_on_no_edge_carries_no_transition_but_a_digest(empt
     assert "transition" not in as_json(store.read_decision(empty, names(empty)[0]).front)
 
     outcome = write(empty, gate(**release, evidence_sha256=None))
-    assert [finding.code for finding in outcome.findings] == [EVIDENCE_DIGEST_MISSING]
+    assert [finding.code for finding in outcome.findings] == ["decision.evidence_digest_missing"]
+
+
+def test_the_release_gate_at_another_stage_needs_a_transition(empty: Path) -> None:
+    outcome = write(empty, gate(gate="release", stage="layout", transition=None))
+
+    (finding,) = outcome.findings
+    assert not outcome.written and finding.code == "decision.transition_missing"
+    assert finding.pointer == "/transition" and finding.action
+    assert not (empty / DECISIONS).exists()
+
+
+def test_the_release_decision_with_a_transition_is_refused_since_it_sits_on_no_edge(empty: Path) -> None:
+    outcome = write(empty, gate(gate="release", stage="release"))
+
+    (finding,) = outcome.findings
+    assert not outcome.written and finding.code == "decision.transition_undeclared"
+    assert finding.pointer == "/transition" and finding.action
+    assert not (empty / DECISIONS).exists()
 
 
 def test_a_design_decision_needs_neither_field(empty: Path) -> None:
     assert write(empty, design()).written
 
 
+# --- an update may not do what a new write refuses (FR-054) --------------------------------------------------
+
+LEGACY = "DR-011-layout-freeze-of-v3.md"
+LEGACY_PATH = f"{DECISIONS}/{LEGACY}"
+
+
+def update(root: Path, decision: Decision) -> WriteOutcome:
+    """The boundary's update of the decision file `LEGACY`, with no link rewritten."""
+    with boundary(root).write([LEGACY_PATH]) as session:
+        return session.commit_update(LEGACY_PATH, decision, {})
+
+
 def test_an_update_of_a_legacy_gate_decision_without_a_transition_still_succeeds(lamp_arm: Path) -> None:
     """FR-054: a gate decision in the 2.0.0 shape has no transition or digest; a retitle and a status change take
     it through the writer's update rule, which the new-decision rule doesn't reach."""
-    plant(lamp_arm, "DR-011-layout-freeze-of-v3.md", gate(transition=None, evidence_sha256=None, id="DR-011"))
+    plant(
+        lamp_arm,
+        LEGACY,
+        gate(
+            transition=None,
+            evidence_sha256=None,
+            id="DR-011",
+            status="provisional",
+            approval={"channel": "auto"},
+        ),
+    )
 
     outcome = update_decision(
         boundary(lamp_arm), DecisionUpdate("DR-011", title="Layout freeze of v3 renamed", status="void")
@@ -306,3 +370,66 @@ def test_an_update_of_a_legacy_gate_decision_without_a_transition_still_succeeds
     assert outcome.findings == () and outcome.decision is not None
     front = as_json(store.read_decision(lamp_arm, "DR-011-layout-freeze-of-v3-renamed.md").front)
     assert front["status"] == "void" and "transition" not in front and "evidence_sha256" not in front
+
+
+def refused_update(root: Path, decision: Decision, code: str, pointer: str) -> None:
+    before = tree(root)
+
+    outcome = update(root, decision)
+
+    (finding,) = outcome.findings
+    assert not outcome.written and finding.code == code
+    assert finding.path == LEGACY_PATH and finding.pointer == pointer and finding.action
+    assert tree(root) == before
+
+
+def test_an_update_may_not_turn_a_design_decision_into_a_gate_decision(lamp_arm: Path) -> None:
+    plant(lamp_arm, LEGACY, design("Layout freeze of v3", id="DR-011"))
+
+    refused_update(lamp_arm, gate(id="DR-011"), "flow.write.kind_changed", "/kind")
+
+
+def test_an_update_may_not_turn_a_gate_decision_into_a_design_decision(lamp_arm: Path) -> None:
+    plant(lamp_arm, LEGACY, gate(id="DR-011"))
+
+    refused_update(lamp_arm, design("Layout freeze of v3", id="DR-011"), "flow.write.kind_changed", "/kind")
+
+
+@pytest.mark.parametrize(
+    ("missing", "code"),
+    [
+        ("transition", "decision.transition_missing"),
+        ("evidence_sha256", "decision.evidence_digest_missing"),
+    ],
+)
+def test_an_update_may_not_remove_a_field_the_gate_decision_has(
+    lamp_arm: Path, missing: str, code: str
+) -> None:
+    plant(lamp_arm, LEGACY, gate(id="DR-011"))
+
+    refused_update(lamp_arm, gate(id="DR-011", **{missing: None}), code, f"/{missing}")
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{"gate": "parts_freeze"}, {"stage": "parts"}, {"version": "v4"}],
+    ids=["gate", "stage", "version"],
+)
+def test_a_legacy_omission_is_not_carried_over_to_another_gate_stage_or_version(
+    lamp_arm: Path, changed: dict[str, str]
+) -> None:
+    plant(lamp_arm, LEGACY, gate(id="DR-011", evidence_sha256=None, transition=None))
+
+    refused_update(
+        lamp_arm,
+        gate(id="DR-011", evidence_sha256=None, transition=None, **changed),
+        "decision.evidence_digest_missing",
+        "/evidence_sha256",
+    )
+    plant(lamp_arm, LEGACY, gate(id="DR-011", transition=None))
+    refused_update(
+        lamp_arm,
+        gate(id="DR-011", transition=None, **changed),
+        "decision.transition_missing",
+        "/transition",
+    )
