@@ -22,9 +22,9 @@ It only proposes. It writes nothing, never writes `recheck_from` and never chang
 applies the proposal at the next transition, and only when it lowers `recheck_from` (FR-043). The change set that
 list item 16 reads is the comparison's own `changed`, `additions` and `removals` (FR-027, FR-057).
 
-It fails closed. A domain that no stage names reopens the first stage. An unread input whose domains are unknown
-widens the window to every stage at or before `flow.stage`. A reference that doesn't resolve makes every part of
-its side affected.
+It fails closed. A domain that no stage names reopens the first stage and widens the window to every stage at or
+before `flow.stage`. An unread input whose domains are unknown widens the window the same way. A reference that
+doesn't resolve makes every part of its side affected.
 """
 
 from __future__ import annotations
@@ -94,18 +94,31 @@ def _up_to(stage: Stage) -> tuple[Stage, ...]:
     return STAGES[: STAGES.index(stage) + 1]
 
 
+def _unnamed(domains: Iterable[str], table: StageTable) -> set[str]:
+    """The domains of `domains` that no stage's `recheck_domains` names."""
+    return set(domains) - set().union(*table.recheck_domains.values())
+
+
 def reopened_stages(domains: Iterable[str], flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
     """Each stage at or before `flow_stage` whose `recheck_domains` names one of `domains`, in flow order. A later
     stage reopens nothing, because its checks haven't run (FR-058)."""
     changed = set(domains)
-    named = set().union(*table.recheck_domains.values())
     reopened = {
         stage for stage in _up_to(flow_stage) if table.recheck_domains.get(stage, frozenset()) & changed
     }
-    if changed - named:
-        # Fail closed: a changed domain that no stage's recheck_domains names reopens the first stage.
+    if _unnamed(changed, table):
+        # Fail closed (lead ruling 4): a changed domain that no stage's recheck_domains names reopens the first
+        # stage, and `recheck_window` widens the window to every stage at or before flow.stage.
         reopened.add(STAGES[0])
     return tuple(stage for stage in STAGES if stage in reopened)
+
+
+def recheck_window(domains: Iterable[str], flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
+    """The stages a change of `domains` puts in the recheck window, in flow order: the stages it reopens, or every
+    stage at or before `flow_stage` when no stage names one of them (fail closed)."""
+    if _unnamed(domains, table):
+        return _up_to(flow_stage)
+    return reopened_stages(domains, flow_stage, table)
 
 
 def proposed_recheck_from(
@@ -132,7 +145,7 @@ def _unread_window(impact: Impact, flow_stage: Stage, table: StageTable) -> dict
         if unread.input.endswith(_SELECTION_INPUT):
             window[unread.input] = tuple(stage for stage in STAGES if stage in table.selection_stages)
         elif _GUIDELINES in unread.input:
-            window[unread.input] = reopened_stages(("source",), flow_stage, table)
+            window[unread.input] = recheck_window(("source",), flow_stage, table)
         else:
             window[unread.input] = _up_to(flow_stage)
     if not window:
@@ -212,8 +225,8 @@ def _side_parts(side: Side) -> set[str]:
 
 
 def _links(side: Side) -> tuple[list[set[str]], Finding | None]:
-    """The parts each joint, interface and assembly step of `side` links, and the first reference that names no
-    part. A side with such a reference links every part it has, because none of them is proved unrelated."""
+    """The parts each joint, interface and assembly step of `side` links, or the first reference that names no
+    part. A side with such a reference proves no part of it unrelated, so the caller counts every part of it."""
     placed = Placement(side.inventory, ())
     assembly, interfaces = as_json(side.record.assembly), as_json(side.record.interfaces)
     groups: list[set[str]] = []
@@ -222,7 +235,7 @@ def _links(side: Side) -> tuple[list[set[str]], Finding | None]:
         for at, end in ends:
             found = _end_part(placed, path, at, end, joint=path == ASSEMBLY and at.startswith("/joints"))
             if isinstance(found, Finding):
-                return [_side_parts(side)], side.located(found)
+                return [], side.located(found)
             if found is not None:
                 parts.add(found)
         groups.append(parts)
@@ -245,13 +258,14 @@ def _closure(seeds: set[str], groups: Sequence[set[str]]) -> set[str]:
 def _affected_parts(
     impact: Impact, sides: Sequence[Side], after: Side
 ) -> tuple[tuple[str, ...], tuple[Finding, ...]]:
-    """After design freeze, the changed, added and removed parts and every part linked to one of them over the
-    sides that were read (FR-028). Before freeze, none."""
+    """After design freeze, the changed, added and removed parts and every part a joint, an interface or an
+    assembly step links to one of them, closed transitively over the sides that were read (FR-028). A side with a
+    reference that names no part adds every part it has and one finding (fail closed). Before freeze, none."""
     if after.record.product.flow.frozen is None:
         return (), ()
     parts = set().union(*(_side_parts(side) for side in sides))
-    seeds = {key for key in (*impact.changed, *impact.additions, *impact.removals) if key in parts}
-    if not seeds:
+    affected = {key for key in (*impact.changed, *impact.additions, *impact.removals) if key in parts}
+    if not affected:
         return (), ()
     groups: list[set[str]] = []
     findings: list[Finding] = []
@@ -259,11 +273,12 @@ def _affected_parts(
         linked, unresolved = _links(side)
         groups += linked
         if unresolved is not None:
+            affected |= _side_parts(side)
             message = f"{unresolved.message}; every part of this side counts as affected"
             findings.append(
                 unresolved.model_copy(update={"code": AFFECTED_PARTS_UNRESOLVED, "message": message})
             )
-    return tuple(sorted(_closure(seeds, groups))), tuple(findings)
+    return tuple(sorted(_closure(affected, groups))), tuple(findings)
 
 
 def reopen(impact: Impact, before: Side | NoSide, after: Side | NoSide, table: StageTable) -> Reopened:
@@ -275,12 +290,12 @@ def reopen(impact: Impact, before: Side | NoSide, after: Side | NoSide, table: S
     domains = {
         domain
         for changed in (impact.changed, impact.removed_domains)
-        for d in changed.values()
-        for domain in d
+        for subject_domains in changed.values()
+        for domain in subject_domains
     }
     reopened = reopened_stages(domains, flow_stage, table)
     window = _unread_window(impact, flow_stage, table)
-    stages = set(reopened).union(*window.values())
+    stages = set(recheck_window(domains, flow_stage, table)).union(*window.values())
     affected: tuple[tuple[str, ...], tuple[Finding, ...]] = ((), ())
     if isinstance(after, Side):
         sides = [side for side in (before, after) if isinstance(side, Side)]
