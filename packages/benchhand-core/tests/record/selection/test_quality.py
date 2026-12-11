@@ -530,6 +530,11 @@ def test_a_property_recorded_only_as_unknown_is_unknown_not_absent(lamp_arm: Pat
         # A word the code cannot match is a condition it cannot credit.
         ("dry, humid", (0, 60), Outcome.unknown, "cannot be matched to a value: humid"),
         ("dry, 23 deg_C, 60 deg_C", (0, 60), Outcome.unknown, "cannot be matched to a value"),
+        # Each token is matched whole: `.5 deg_C` is not read as 5 deg_C.
+        (".5 deg_C", (0, 60), Outcome.unknown, "cannot be matched to a value: .5 deg_c"),
+        ("dry 23 deg_C", (0, 60), Outcome.unknown, "cannot be matched to a value: dry 23 deg_c"),
+        # A named gauge needs a recorded gauge on the value, whatever the property.
+        ("dry, A50mm", (0, 60), Outcome.unknown, "no gauge is recorded, A50mm requested"),
     ],
 )
 def test_a_stated_condition_that_cannot_be_matched_to_the_value_is_unknown(

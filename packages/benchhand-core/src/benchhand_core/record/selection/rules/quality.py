@@ -99,18 +99,18 @@ FORM_OF_KIND = {
 }
 Property = materials_schema.Property
 GAUGED_PROPERTY = "elongation_at_break"
-# A test temperature in a criterion's test-conditions text: `23 deg_C` or `15..35 deg_C`.
-TEMPERATURE_TEXT = re.compile(
-    r"(-?\d+(?:\.\d+)?)(?:\s*\.\.\s*(-?\d+(?:\.\d+)?))?\s*(?:deg_c|°c)(?![a-z0-9_])"
-)
-# The words of that text that name a conditioning.
+# A test temperature, as a whole token of a criterion's test-conditions text: `23 deg_C` or `15..35 deg_C`.
+TEMPERATURE_TOKEN = re.compile(r"(-?\d+(?:\.\d+)?)(?:\s*\.\.\s*(-?\d+(?:\.\d+)?))?\s*(?:deg_c|°c)")
+# The tokens of that text that name a conditioning, and those that name an elongation gauge.
 CONDITIONING_WORDS = {
     "dry": materials_schema.Conditioning.dry,
     "wet": materials_schema.Conditioning.conditioned,
     "conditioned": materials_schema.Conditioning.conditioned,
     "saturated": materials_schema.Conditioning.conditioned,
     "as_received": materials_schema.Conditioning.as_received,
+    "as received": materials_schema.Conditioning.as_received,
 }
+GAUGE_WORDS = {g.value.casefold(): g for g in materials_schema.Gauge if g is not materials_schema.Gauge.other}
 
 
 @dataclass(frozen=True)
@@ -135,7 +135,7 @@ class Terms:
 @dataclass(frozen=True)
 class Stated:
     """The test conditions a criterion's text states: conditioning, elongation gauge, test temperature, and the
-    words that name none of them."""
+    tokens that name none of them."""
 
     conditioning: frozenset[materials_schema.Conditioning]
     gauges: frozenset[materials_schema.Gauge]
@@ -178,36 +178,45 @@ def needs_allowable(use_case: product_schema.UseCase) -> bool | None:
     return policy.families == "all" and not policy.trial
 
 
-def _stated_temperature(text: str) -> tuple[Quantity | None, list[str], str]:
-    """The test temperature the text states, such as `23 deg_C` or `15..35 deg_C`, the temperature texts that
-    cannot be read as one (two of them, or an interval that runs backwards), and the text without them."""
-    found = list(TEMPERATURE_TEXT.finditer(text))
-    rest = TEMPERATURE_TEXT.sub(" ", text)
-    if not found:
-        return None, [], rest
-    texts = [match.group(0).strip() for match in found]
-    lower, upper = found[0].group(1), found[0].group(2)
-    if len(found) > 1 or (upper is not None and float(upper) < float(lower)):
-        return None, texts, rest
+def _temperature(token: str) -> Quantity | None:
+    """The test temperature a whole token states, or None when the token is not one (an interval that runs
+    backwards included)."""
+    match = TEMPERATURE_TOKEN.fullmatch(token)
+    if match is None:
+        return None
+    lower, upper = match.group(1), match.group(2)
     unit = quantity_schema.Units.deg_c
     if upper is None:
-        return quantity_schema.Quantity(value=float(lower), units=unit), [], rest
-    return quantity_schema.Quantity4(lower=float(lower), upper=float(upper), units=unit), [], rest
+        return quantity_schema.Quantity(value=float(lower), units=unit)
+    if float(upper) < float(lower):
+        return None
+    return quantity_schema.Quantity4(lower=float(lower), upper=float(upper), units=unit)
 
 
 def stated_conditions(criterion: common_schema.Criterion) -> Stated:
     """The conditioning, the test temperature and the elongation gauge the criterion's test-conditions text
-    names, such as `wet, 23 deg_C, A50mm`. Words are normalised (case, trailing punctuation); any that names
-    none of them is kept in `unmatched`, because a condition the code cannot match is a condition it cannot
-    credit."""
-    text = (criterion.conditions or "").casefold().replace("as received", "as_received")
-    temperature, unmatched, rest = _stated_temperature(text)
-    tokens = [token for token in (t.strip(".,;:()") for t in re.split(r"[\s,;]+", rest)) if token]
-    gauges = {g.value.casefold(): g for g in materials_schema.Gauge if g is not materials_schema.Gauge.other}
-    conditioning = frozenset(CONDITIONING_WORDS[t] for t in tokens if t in CONDITIONING_WORDS)
-    named = frozenset(gauges[t] for t in tokens if t in gauges)
-    unmatched += [t for t in tokens if t not in CONDITIONING_WORDS and t not in gauges]
-    return Stated(conditioning, named, temperature, tuple(unmatched))
+    names, such as `wet, 23 deg_C, A50mm`. The text splits into comma- or semicolon-separated tokens (case and
+    spacing normalised, trailing full stops dropped), each matched whole. A token that names none of them, or a
+    second test temperature, is kept in `unmatched`: a condition the code cannot match is one it cannot credit."""
+    text = (criterion.conditions or "").casefold()
+    tokens = [
+        token for token in (" ".join(t.split()).rstrip(".").strip() for t in re.split(r"[,;]", text)) if token
+    ]
+    temperatures = [(token, _temperature(token)) for token in tokens]
+    stated = [(token, found) for token, found in temperatures if found is not None]
+    unmatched = [
+        token
+        for token, found in temperatures
+        if found is None and token not in CONDITIONING_WORDS and token not in GAUGE_WORDS
+    ]
+    if len(stated) > 1:
+        unmatched += [token for token, _ in stated]
+    return Stated(
+        conditioning=frozenset(CONDITIONING_WORDS[t] for t in tokens if t in CONDITIONING_WORDS),
+        gauges=frozenset(GAUGE_WORDS[t] for t in tokens if t in GAUGE_WORDS),
+        temperature=stated[0][1] if len(stated) == 1 else None,
+        unmatched=tuple(unmatched),
+    )
 
 
 def terms(ctx: Context, view: PartView, criterion: common_schema.Criterion) -> Terms:
@@ -254,13 +263,18 @@ def _temperature_gap(prop: Property, wanted: Terms) -> str | None:
 
 
 def _conditions_gap(prop: Property, wanted: Terms) -> str | None:
-    """Why the value's test conditions are not those the criterion states: conditioning, and for an elongation the
-    gauge, which a value must always state."""
+    """Why the value's test conditions are not those the criterion states: conditioning, a named gauge, which the
+    value must record whatever the property, and for an elongation a gauge, which a value must always state."""
     conditions = prop.conditions
     if wanted.conditioning and conditions.conditioning not in wanted.conditioning:
         asked = " or ".join(sorted(c.value for c in wanted.conditioning))
         return f"tested {conditions.conditioning.value}, {asked} requested"
-    if wanted.gauge_required and conditions.gauge is None:
+    gauge = conditions.gauge
+    if wanted.gauges and gauge not in wanted.gauges:
+        asked = " or ".join(sorted(g.value for g in wanted.gauges))
+        was = f"gauge {gauge.value} is" if gauge else "no gauge is"
+        return f"{was} recorded, {asked} requested"
+    if wanted.gauge_required and gauge is None:
         return "no gauge is recorded, so the elongation cannot be compared with a threshold"
     return None
 
