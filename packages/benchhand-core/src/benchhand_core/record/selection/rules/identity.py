@@ -10,6 +10,7 @@ and test conditions. Whatever the record doesn't state stays unknown, and unknow
 from __future__ import annotations
 
 from collections.abc import Sequence
+from enum import Enum
 from typing import Any
 
 from benchhand_contracts.models.common import quantity_schema
@@ -17,7 +18,7 @@ from benchhand_contracts.models.record import common_schema, part_schema
 from benchhand_contracts.models.record import manufacturing_capabilities_schema as capabilities_schema
 
 from benchhand_core.record import units
-from benchhand_core.record.selection.rules.context import PartView
+from benchhand_core.record.selection.rules.context import PartView, Step
 
 SHEET_CUTTING_KINDS = frozenset({"laser", "waterjet", "plasma"})
 # The approved operation (a material approval's `operations`) that a route step of each kind does. A kind that
@@ -109,15 +110,33 @@ def recorded_route(view: PartView) -> bool:
     return recorded.status == proposed.status == "not_applicable"
 
 
+def _same_step(operation: part_schema.Operation, step: Step) -> bool:
+    """Whether the record's operation is the candidate's step: the same named capability and the same stated
+    provider. A capability or provider that either side doesn't state, or states differently, is another step."""
+    if not isinstance(operation.capability, str) or operation.capability != step.capability:
+        return False
+    return (
+        operation.provider is not None
+        and step.provider is not None
+        and operation.provider.value == step.provider.value
+    )
+
+
 def recorded_stock(view: PartView, index: int) -> part_schema.Stock | None:
-    """The stock the record's operation at route position `index` cuts, when the candidate is the recorded route.
-    A candidate on another route states no stock: its step carries none, and another operation's stock never
+    """The stock the record's operation at route position `index` cuts, when the candidate is the recorded route
+    and the step is that operation: the same capability, the same provider and the same stock material. A
+    candidate on another route, or a step of another shop, states no stock: another operation's stock never
     stands in for it."""
     if not recorded_route(view) or view.part is None or view.part.intent is None:
         return None
     route = view.part.intent.route
-    setup = route.root[index].setup if isinstance(route, part_schema.Route) else None
-    return setup.stock if setup is not None else None
+    if not isinstance(route, part_schema.Route) or not _same_step(route.root[index], view.cpart.route[index]):
+        return None
+    setup = route.root[index].setup
+    stock = setup.stock if setup is not None else None
+    if stock is not None and isinstance(stock.material_profile, str):
+        return stock if stock.material_profile == view.cpart.material_profile else None
+    return stock
 
 
 def stock_coating(stock: part_schema.Stock | None) -> str | None:
@@ -177,11 +196,17 @@ def _extraction_gap(label: str, approval: capabilities_schema.MaterialApproval) 
 
 
 def _thickness_gap(
-    label: str, approval: capabilities_schema.MaterialApproval, stock: part_schema.Stock | None
+    label: str, kind: str, approval: capabilities_schema.MaterialApproval, stock: part_schema.Stock | None
 ) -> str | None:
+    """The thickness an approval states is a scope on every step it is credited to. A cutting step needs the
+    approval to state one; another step is held to it only when the approval states one (or states it unknown)."""
     approved = approval.thickness
-    if not isinstance(approved, common_schema.QuantityFact2):
+    if isinstance(approved, common_schema.FactUnknown) or (
+        not isinstance(approved, common_schema.QuantityFact2) and kind in SHEET_CUTTING_KINDS
+    ):
         return f"{label} states no thickness, so the stock it covers is unknown"
+    if not isinstance(approved, common_schema.QuantityFact2):
+        return None
     stated = stock.thickness if stock is not None else None
     if not isinstance(stated, common_schema.QuantityFact2):
         return f"the step states no stock thickness, so {label} at {_show(approved.value)} can't be checked"
@@ -190,29 +215,145 @@ def _thickness_gap(
     return None
 
 
-def _coating_gap(
-    label: str, approval: capabilities_schema.MaterialApproval, stock: part_schema.Stock | None
-) -> str | None:
-    approved = approval.coating
-    if not isinstance(approved, common_schema.TextFact2) or not text_key(str(approved.value)):
-        return f"{label} does not identify the coating it covers"
+def _stock_coating_gap(label: str, approved: str, stock: part_schema.Stock | None) -> str | None:
     stated = stock_coating(stock)
     if stated is None or not text_key(stated):
-        return f"the step states no stock coating, so {label} for {approved.value} can't be checked"
-    if text_key(stated) != text_key(str(approved.value)):
-        return f"the stock's coating {stated} is not the {approved.value} that {label} covers"
+        return f"the step states no stock coating, so {label} for {approved} can't be checked"
+    if text_key(stated) != text_key(approved):
+        return f"the stock's coating {stated} is not the {approved} that {label} covers"
+    return None
+
+
+def _coating_gap(
+    label: str, kind: str, approval: capabilities_schema.MaterialApproval, stock: part_schema.Stock | None
+) -> str | None:
+    approved = approval.coating
+    if isinstance(approved, common_schema.TextFact2) and text_key(approved.value):
+        return _stock_coating_gap(label, approved.value, stock)
+    if isinstance(approved, common_schema.FactUnknown) or kind in SHEET_CUTTING_KINDS:
+        return f"{label} does not identify the coating it covers"
     return None
 
 
 def approval_gaps(
     label: str, kind: str, approval: capabilities_schema.MaterialApproval, stock: part_schema.Stock | None
 ) -> Sequence[str]:
-    """Each way `approval` doesn't cover a step of `kind`, or isn't known to; empty when it covers the step. The
-    operation is checked for every step. A cutting step also needs the approval to name the thickness and coating
-    of its stock and, for a laser, the extraction (`label` names the approval in the reasons)."""
-    gaps = [_operation_gap(label, kind, approval)]
-    if kind in SHEET_CUTTING_KINDS:
-        gaps += [_thickness_gap(label, approval, stock), _coating_gap(label, approval, stock)]
-        if kind == "laser":
-            gaps.append(_extraction_gap(label, approval))
+    """Each way `approval` doesn't cover a step of `kind`, or isn't known to; empty when it covers the step. Every
+    step is held to the operation, thickness and coating the approval states; a cutting step also needs the
+    approval to state the thickness and coating of its stock and, for a laser, the extraction (`label` names the
+    approval in the reasons)."""
+    gaps = [
+        _operation_gap(label, kind, approval),
+        _thickness_gap(label, kind, approval, stock),
+        _coating_gap(label, kind, approval, stock),
+    ]
+    if kind == "laser":
+        gaps.append(_extraction_gap(label, approval))
     return [gap for gap in gaps if gap is not None]
+
+
+class Reach(Enum):
+    """Whether a forbidden entry is about the step: it `applies`, it is `outside` (another operation, other stock),
+    or whether it applies can't be resolved from the record, which is `unknown`."""
+
+    applies = "applies"
+    outside = "outside"
+    unknown = "unknown"
+
+
+def _operation_reach(label: str, kind: str, entry: capabilities_schema.MaterialApproval) -> tuple[Reach, str]:
+    modes = [mode.value for mode in entry.operations or []]
+    if not modes:
+        return Reach.applies, ""
+    operation = STEP_OPERATION.get(kind)
+    if operation is None:
+        return (
+            Reach.unknown,
+            f"{label} is for {', '.join(modes)}; which of these a {kind} step does is unknown",
+        )
+    if operation not in modes:
+        return Reach.outside, f"{label} is only for {', '.join(modes)}, not {operation}"
+    return Reach.applies, ""
+
+
+def _overlap(forbidden: Quantity, stock: Quantity) -> Reach:
+    inside, outside = _span(stock), _span(forbidden)
+    if inside is None or outside is None or isinstance(units.compare(forbidden, stock), units.Unknown):
+        return Reach.unknown
+    slack = units.ABSOLUTE_TOLERANCE + units.RELATIVE_TOLERANCE * max(abs(outside[0]), abs(outside[1]))
+    if inside[1] < outside[0] - slack or inside[0] > outside[1] + slack:
+        return Reach.outside
+    return Reach.applies if _covers(forbidden, stock) else Reach.unknown
+
+
+def _thickness_reach(
+    label: str, entry: capabilities_schema.MaterialApproval, stock: part_schema.Stock | None
+) -> tuple[Reach, str]:
+    forbidden = entry.thickness
+    if isinstance(forbidden, common_schema.FactUnknown):
+        return (
+            Reach.unknown,
+            f"{label} states its thickness as unknown, so whether it covers this stock is unknown",
+        )
+    if not isinstance(forbidden, common_schema.QuantityFact2):
+        return Reach.applies, ""
+    stated = stock.thickness if stock is not None else None
+    if not isinstance(stated, common_schema.QuantityFact2):
+        return (
+            Reach.unknown,
+            f"the step states no stock thickness, so {label} at {_show(forbidden.value)} can't be checked",
+        )
+    reach = _overlap(forbidden.value, stated.value)
+    if reach is Reach.outside:
+        return (
+            reach,
+            f"the stock thickness {_show(stated.value)} lies outside {label} at {_show(forbidden.value)}",
+        )
+    if reach is Reach.unknown:
+        return (
+            reach,
+            f"the stock thickness {_show(stated.value)} only partly lies within {label} at {_show(forbidden.value)}",
+        )
+    return reach, ""
+
+
+def _coating_reach(
+    label: str, entry: capabilities_schema.MaterialApproval, stock: part_schema.Stock | None
+) -> tuple[Reach, str]:
+    forbidden = entry.coating
+    if isinstance(forbidden, common_schema.FactUnknown):
+        return (
+            Reach.unknown,
+            f"{label} states its coating as unknown, so whether it covers this stock is unknown",
+        )
+    if not isinstance(forbidden, common_schema.TextFact2):
+        return Reach.applies, ""
+    stated = stock_coating(stock)
+    if stated is None or not text_key(stated):
+        return (
+            Reach.unknown,
+            f"the step states no stock coating, so {label} for {forbidden.value} can't be checked",
+        )
+    if text_key(stated) != text_key(forbidden.value):
+        return Reach.outside, f"the stock's coating {stated} is not the {forbidden.value} that {label} covers"
+    return Reach.applies, ""
+
+
+def prohibition_reach(
+    label: str, kind: str, entry: capabilities_schema.MaterialApproval, stock: part_schema.Stock | None
+) -> tuple[Reach, str]:
+    """Whether a forbidden `entry` is about a step of `kind` on `stock`. One scope that the step is outside of
+    settles it: a prohibition for another operation or other stock doesn't apply. Otherwise a scope that can't
+    be resolved from the record leaves it unknown, and a prohibition whose scopes all hold applies."""
+    verdicts = [
+        _operation_reach(label, kind, entry),
+        _thickness_reach(label, entry, stock),
+        _coating_reach(label, entry, stock),
+    ]
+    for reach, reason in verdicts:
+        if reach is Reach.outside:
+            return reach, reason
+    unresolved = [reason for reach, reason in verdicts if reach is Reach.unknown]
+    if unresolved:
+        return Reach.unknown, "; ".join(unresolved)
+    return Reach.applies, ""

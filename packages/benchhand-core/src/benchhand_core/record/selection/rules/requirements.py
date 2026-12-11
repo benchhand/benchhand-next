@@ -61,18 +61,29 @@ def _authored(requirement: requirements_schema.Requirement, evaluation: Authored
 def _unstated(
     requirement: requirements_schema.Requirement, criterion: common_schema.Criterion, authored: list[Authored]
 ) -> Judged:
-    """The result for a criterion no evaluation states. An authored pass against another criterion is named."""
+    """The result for a criterion no evaluation states. The results the candidate records against another
+    criterion are named, and only named: they are diagnostic, and never count toward the candidate's status."""
     reason = f"no evaluation states {criterion_text(criterion)}: an unevaluated criterion is never a pass"
-    other = [e for e in authored if e.outcome is common_schema.Outcome.pass_ and e.criterion is not None]
-    if other and other[0].criterion is not None:
-        reason += (
-            f"; the authored pass states {criterion_text(other[0].criterion)}, which is another criterion"
-        )
+    for other in authored:
+        if other.criterion is not None:
+            reason += (
+                f"; the authored {other.outcome.value} states {criterion_text(other.criterion)}, "
+                "which is another criterion"
+            )
     return _judged(requirement, Outcome.unknown, reason, criterion)
 
 
 def _blanket(authored: list[Authored]) -> list[Authored]:
     return [e for e in authored if e.outcome is common_schema.Outcome.not_applicable and e.criterion is None]
+
+
+def _effective(
+    requirement: requirements_schema.Requirement, criterion: common_schema.Criterion
+) -> common_schema.Criterion:
+    """The criterion as the requirement holds it: under the conditions it states itself, else under the
+    service conditions of the requirement."""
+    conditions = criterion.conditions or requirement.conditions
+    return criterion.model_copy(update={"conditions": conditions})
 
 
 def _for_criterion(
@@ -86,23 +97,6 @@ def _for_criterion(
     return [_unstated(requirement, criterion, authored)]
 
 
-def _unmatched(
-    requirement: requirements_schema.Requirement,
-    criteria: list[common_schema.Criterion],
-    authored: list[Authored],
-) -> list[Judged]:
-    """The failures and unknowns the candidate records against some other criterion. They still count; a pass or
-    a not-applicable against another criterion does not."""
-    kept = []
-    for evaluation in authored:
-        stated = evaluation.criterion is not None and any(
-            same_criterion(c, evaluation.criterion) for c in criteria
-        )
-        if not stated and _OUTCOMES[evaluation.outcome] in (Outcome.fail, Outcome.unknown):
-            kept.append(_authored(requirement, evaluation))
-    return kept
-
-
 def _for_requirement(requirement: requirements_schema.Requirement, authored: list[Authored]) -> list[Judged]:
     criteria = requirement.acceptance or []
     if not criteria:
@@ -110,8 +104,9 @@ def _for_requirement(requirement: requirements_schema.Requirement, authored: lis
             return [_authored(requirement, e) for e in authored]
         reason = f"{requirement.id} has no structured acceptance criteria and the candidate records no evaluation of it"
         return [_judged(requirement, Outcome.unknown, reason, None)]
-    found = [item for c in criteria for item in _for_criterion(requirement, c, authored)]
-    return found + _unmatched(requirement, criteria, authored)
+    return [
+        item for c in criteria for item in _for_criterion(requirement, _effective(requirement, c), authored)
+    ]
 
 
 def requirement_results(ctx: Context, view: PartView) -> list[Judged]:

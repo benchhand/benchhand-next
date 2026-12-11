@@ -23,7 +23,12 @@ from benchhand_contracts.models.record import part_schema, product_schema
 
 from benchhand_core.record.model import Record
 from benchhand_core.record.selection.occurrences import RequirementParts, placement, requirement_parts
-from benchhand_core.record.selection.rules.links import function_links, part_links
+from benchhand_core.record.selection.rules.links import (
+    interface_ends,
+    interface_links,
+    load_links,
+    part_links,
+)
 
 MaterialProfile = materials_schema.Profile
 CapabilityProfile = capabilities_schema.Profile
@@ -53,14 +58,19 @@ class PartView:
 @dataclass(frozen=True)
 class Context:
     """The record as the rules read it. `equipment` is the capability ids the use case lists as available, or None
-    when it lists none. `requirement_parts` carries the occurrence resolver's findings, and `linked` is every requirement id that
-    a part's intent or a proposed part's declared functions name."""
+    when it states no list (unknown or not applicable). `requirement_parts` carries the occurrence resolver's
+    findings. `part_requirements` is the requirement ids each record part's intent names, or an interface that
+    ends at it, and `interface_requirements` those each interface's functional contract names. `linked` is
+    every requirement id any of them names; a candidate's own proposed parts are not in it, as they belong to
+    that candidate alone."""
 
     record: Record
     materials: dict[str, MaterialProfile]
     capabilities: dict[str, CapabilityProfile]
     equipment: frozenset[str] | None
     requirement_parts: RequirementParts
+    part_requirements: dict[str, frozenset[str]]
+    interface_requirements: dict[str, frozenset[str]]
     linked: frozenset[str]
 
     @property
@@ -84,20 +94,32 @@ def _equipment(record: Record) -> frozenset[str] | None:
     return frozenset(listed.root) if isinstance(listed, product_schema.Equipment) else None
 
 
-def _linked(record: Record) -> frozenset[str]:
-    found: set[str] = set()
-    for part in record.parts.values():
-        found |= part_links(part)
-    document = record.manufacturing.get("selection")
-    for candidate in document.candidates if isinstance(document, SelectionDocument) else []:
-        for cpart in candidate.parts:
-            found |= function_links(cpart.proposed.functions if cpart.proposed is not None else None)
-    return frozenset(found)
+def _interface_requirements(record: Record) -> dict[str, frozenset[str]]:
+    return {i.id: frozenset(interface_links(i)) for i in record.interfaces.interfaces}
+
+
+def _part_requirements(record: Record) -> dict[str, frozenset[str]]:
+    loads = load_links(record.product.use_case.loads)
+    found = {pn: part_links(part, loads) for pn, part in record.parts.items()}
+    for interface in record.interfaces.interfaces:
+        for end in interface_ends(interface):
+            found.setdefault(end, set()).update(interface_links(interface))
+    return {pn: frozenset(ids) for pn, ids in found.items()}
 
 
 def context(record: Record) -> Context:
     """The rules' view of `record`."""
     parts = requirement_parts(record.requirements, record.interfaces, placement(record))
+    by_part = _part_requirements(record)
+    by_interface = _interface_requirements(record)
+    linked = frozenset().union(*by_part.values(), *by_interface.values())
     return Context(
-        record, _materials(record), _capabilities(record), _equipment(record), parts, _linked(record)
+        record,
+        _materials(record),
+        _capabilities(record),
+        _equipment(record),
+        parts,
+        by_part,
+        by_interface,
+        linked,
     )

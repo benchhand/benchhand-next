@@ -27,6 +27,7 @@ from .support import (
     capability,
     cpart,
     criterion,
+    decision,
     edit_yaml,
     entry,
     evaluation,
@@ -37,6 +38,7 @@ from .support import (
     requirement,
     results,
     set_part,
+    source,
     step,
     write_record,
 )
@@ -105,22 +107,58 @@ def test_a_candidate_step_without_a_capability_is_conditional_never_a_crash(lamp
     assert unknown.outcome is Outcome.unknown
     assert unknown.reason is not None
     assert "no capability profile" in unknown.reason
-    assert results(printed, "material_approval") == []
+    [blocked] = results(printed, "material_approval")
+    assert blocked.outcome is Outcome.unknown
+    assert blocked.reason is not None
+    assert "the step's capability is not established" in blocked.reason
+    assert "no capability profile" in blocked.reason
 
 
-def test_a_missing_evaluation_keeps_an_alternative_conditional(lamp_arm: Path) -> None:
-    fixture = printed_cover()
+def alternatives() -> Fixture:
+    """The prototype's `wear_shaft_options` in small: a printed cover that scores higher and a machined one, each
+    with an authored pass for the wear requirement."""
+    fixture = printed_cover(
+        preferences=[{"id": "PRF-001", "text": "Lower cost", "source": source(), "weight": 1}],
+        materials=[material("tst_polymer_c"), material("tst_alloy", "wrought")],
+        capabilities=[
+            capability("tst_printer", "fdm", [approval("tst_polymer_c", operations=["print"])]),
+            capability("tst_mill", "cnc", [approval("tst_alloy", operations=["machine"])], "outsourced"),
+        ],
+    )
+    fixture.candidates[0]["preference_scores"] = [{"preference": "PRF-001", "score": 90}]
+    fixture.candidates.append(
+        candidate(
+            "machined_cover",
+            [cpart(FIRST_PART, "tst_alloy", step("cnc", "tst_mill", "outsourced"))],
+            evaluations=[evaluation("REQ-001", "pass", WEAR)],
+            preference_scores=[{"preference": "PRF-001", "score": 10}],
+        )
+    )
+    return fixture
+
+
+def test_a_missing_evaluation_keeps_an_alternative_conditional_and_hands_over_the_primary(
+    lamp_arm: Path,
+) -> None:
+    """The prototype's `test_a_missing_evaluation_keeps_an_alternative_conditional`: the primary is the printed
+    cover while it is evaluated, and the machined one once its evaluation is removed."""
+    fixture = alternatives()
+    write_record(lamp_arm, fixture)
+    before = judgement(lamp_arm)
+    assert decision(before, FIRST_PART).recommendation.primary == "printed_cover"
+
     fixture.candidates[0]["evaluations"] = []
     write_record(lamp_arm, fixture)
+    after = judgement(lamp_arm)
 
-    found = judgement(lamp_arm)
-
-    printed = entry(found, FIRST_PART, "printed_cover")
+    printed = entry(after, FIRST_PART, "printed_cover")
     assert printed.status is Status13.conditional
     [unknown] = results(printed, "REQ-001")
     assert unknown.outcome is Outcome.unknown
     assert unknown.reason is not None
     assert "no evaluation states wear_depth <= 0.1 mm" in unknown.reason
+    assert entry(after, FIRST_PART, "machined_cover").status is Status13.final
+    assert decision(after, FIRST_PART).recommendation.primary == "machined_cover"
 
 
 def test_an_authored_fail_eliminates_the_candidate(lamp_arm: Path) -> None:
@@ -266,20 +304,44 @@ def test_a_printed_material_profile_does_not_describe_stock(lamp_arm: Path) -> N
     assert outcomes(judgement(lamp_arm), "machined_cover", "material_form") == [Outcome.unknown]
 
 
+NO_EQUIPMENT = {"status": "unknown", "reason": "TST: not recorded"}
+INAPPLICABLE_EQUIPMENT = {"status": "not_applicable", "reason": "TST: nothing is made locally"}
+
+
 @pytest.mark.parametrize(
     "equipment, expected",
-    [(["tst_printer"], Outcome.pass_), (["tst_other"], Outcome.unknown)],
+    [
+        (["tst_printer"], Outcome.pass_),
+        (["tst_other"], Outcome.unknown),
+        (NO_EQUIPMENT, Outcome.unknown),
+        (INAPPLICABLE_EQUIPMENT, Outcome.unknown),
+    ],
 )
 def test_local_equipment_the_use_case_does_not_list_is_not_assumed(
-    lamp_arm: Path, equipment: list[str], expected: Outcome
+    lamp_arm: Path, equipment: object, expected: Outcome
 ) -> None:
+    """A local step needs its capability stated as available: an unknown or not-applicable equipment fact is as
+    unavailable as a list without it."""
     write_record(lamp_arm, printed_cover())
     edit_yaml(
         lamp_arm / DESIGN / "product.yaml",
         lambda data: data["use_case"]["capability"].update(equipment=equipment),
     )
 
-    assert outcomes(judgement(lamp_arm), "printed_cover", "capability") == [expected]
+    found = judgement(lamp_arm)
+
+    assert outcomes(found, "printed_cover", "capability") == [expected]
+    assert (entry(found, FIRST_PART, "printed_cover").status is Status13.final) is (expected is Outcome.pass_)
+
+
+def test_an_outsourced_step_does_not_need_the_use_case_equipment(lamp_arm: Path) -> None:
+    write_record(lamp_arm, alternatives())
+    edit_yaml(
+        lamp_arm / DESIGN / "product.yaml",
+        lambda data: data["use_case"]["capability"].update(equipment=NO_EQUIPMENT),
+    )
+
+    assert outcomes(judgement(lamp_arm), "machined_cover", "capability") == [Outcome.pass_]
 
 
 def test_candidates_for_different_parts_are_separate_decisions(lamp_arm: Path) -> None:
@@ -370,3 +432,106 @@ def test_a_reference_that_names_no_occurrence_is_a_finding_of_the_judgement(lamp
 
     assert finding.code == "selection.occurrence_unresolved"
     assert finding.subject == "@gone"
+
+
+def second_part_cover(*requirements: dict[str, object]) -> Fixture:
+    """A printed candidate for the second part with no evaluation of any requirement, and the given requirements,
+    which name a part no candidate has so none is on the candidate by its subject."""
+    fixture = printed_cover(
+        requirements=list(requirements),
+        candidates=[
+            candidate(
+                "printed_cover", [cpart(SECOND_PART, "tst_polymer_c", step("fdm", "tst_printer", "local"))]
+            )
+        ],
+    )
+    return fixture
+
+
+ELSEWHERE = [{"PN": "LMP-0003"}]
+
+
+def link_interface(lamp_arm: Path, ends: tuple[str, str], requirements: list[str]) -> None:
+    """IF-001 joins the given parts and names the requirements in its functional contract."""
+
+    def change(data: dict[str, object]) -> None:
+        row = next(row for row in data["interfaces"] if row["id"] == "IF-001")  # type: ignore[attr-defined]
+        row["from"], row["to"] = ends
+        if requirements:
+            row["functional"]["requirements"] = requirements
+
+    edit_yaml(lamp_arm / DESIGN / "interfaces.yaml", change)
+
+
+def assert_unevaluated_requirement_holds_the_candidate_back(lamp_arm: Path) -> None:
+    printed = entry(judgement(lamp_arm), SECOND_PART, "printed_cover")
+    [unknown] = results(printed, "REQ-001")
+    assert unknown.outcome is Outcome.unknown
+    assert printed.status is Status13.conditional
+
+
+def test_a_requirement_a_components_function_names_is_on_that_part(lamp_arm: Path) -> None:
+    write_record(lamp_arm, second_part_cover(requirement("REQ-001", subjects=ELSEWHERE, acceptance=[WEAR])))
+    component = {
+        "id": "main",
+        "witness": [0, 0, 0],
+        "functions": [{"function": "structural", "requirements": ["REQ-001"]}],
+    }
+    set_part(lamp_arm, SECOND_PART, lambda data: data["intent"].update(components=[component]))
+
+    assert_unevaluated_requirement_holds_the_candidate_back(lamp_arm)
+
+
+def test_a_requirement_a_load_of_the_parts_service_names_is_on_that_part(lamp_arm: Path) -> None:
+    write_record(lamp_arm, second_part_cover(requirement("REQ-001", subjects=ELSEWHERE, acceptance=[WEAR])))
+    load = {
+        "id": "tst_load",
+        "kind": "static",
+        "magnitude": {"status": "unknown", "reason": "TST: not measured"},
+        "direction": [0, 0, 1],
+        "requirements": ["REQ-001"],
+    }
+    edit_yaml(lamp_arm / DESIGN / "product.yaml", lambda data: data["use_case"].update(loads=[load]))
+    set_part(lamp_arm, SECOND_PART, lambda data: data["intent"].update(service={"loads": ["tst_load"]}))
+
+    assert_unevaluated_requirement_holds_the_candidate_back(lamp_arm)
+
+
+def test_a_requirement_an_interfaces_functional_contract_names_is_on_the_interfaces_ends(
+    lamp_arm: Path,
+) -> None:
+    write_record(lamp_arm, second_part_cover(requirement("REQ-001", subjects=ELSEWHERE, acceptance=[WEAR])))
+    link_interface(lamp_arm, (SECOND_PART, "LMP-0003"), ["REQ-001"])
+
+    assert_unevaluated_requirement_holds_the_candidate_back(lamp_arm)
+
+
+@pytest.mark.parametrize("by_subject", [True, False])
+def test_a_requirement_of_an_interface_the_candidate_declares_is_on_the_candidate(
+    lamp_arm: Path, *, by_subject: bool
+) -> None:
+    """The candidate changes IF-001 but names neither of its ends, so only the declaration puts the interface's
+    requirement on it."""
+    if by_subject:
+        wanted = requirement("REQ-001", subjects=[{"interface": "IF-001"}], acceptance=[WEAR])
+    else:
+        wanted = requirement("REQ-001", subjects=ELSEWHERE, acceptance=[WEAR])
+    fixture = second_part_cover(wanted)
+    fixture.candidates[0]["interfaces"] = ["IF-001"]
+    write_record(lamp_arm, fixture)
+    link_interface(lamp_arm, ("LMP-0003", "LMP-0004"), [] if by_subject else ["REQ-001"])
+
+    assert_unevaluated_requirement_holds_the_candidate_back(lamp_arm)
+
+
+def test_a_requirement_of_an_interface_the_candidate_does_not_declare_is_not_on_the_candidate(
+    lamp_arm: Path,
+) -> None:
+    fixture = second_part_cover(requirement("REQ-001", subjects=[{"interface": "IF-001"}], acceptance=[WEAR]))
+    write_record(lamp_arm, fixture)
+    link_interface(lamp_arm, ("LMP-0003", "LMP-0004"), [])
+
+    printed = entry(judgement(lamp_arm), SECOND_PART, "printed_cover")
+
+    assert results(printed, "REQ-001") == []
+    assert printed.status is Status13.final

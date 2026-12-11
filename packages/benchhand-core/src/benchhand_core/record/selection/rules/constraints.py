@@ -23,9 +23,12 @@ from benchhand_core.record.selection.rules.context import (
 )
 from benchhand_core.record.selection.rules.identity import (
     SHEET_CUTTING_KINDS,
+    Reach,
     approval_gaps,
+    prohibition_reach,
     recorded_stock,
 )
+from benchhand_core.record.selection.rules.purchase import purchase_result
 from benchhand_core.record.selection.rules.results import (
     CAPABILITY,
     MATERIAL_APPROVAL,
@@ -93,6 +96,11 @@ def _capability_verdict(ctx: Context, step: Step, profile: CapabilityProfile) ->
             f"the step says {step.provider.value}, but {profile.id} is a {provider} capability: "
             "another provider's capability is never credited"
         )
+    if provider == "local" and ctx.equipment is None:
+        return Outcome.unknown, (
+            f"use_case.capability.equipment states no available equipment, so {profile.id} is not known to be "
+            f"available; {NOT_ASSUMED}"
+        )
     if provider == "local" and ctx.equipment is not None and profile.id not in ctx.equipment:
         return Outcome.unknown, f"{profile.id} is not listed in use_case.capability.equipment; {NOT_ASSUMED}"
     return Outcome.pass_, f"{profile.id} is a {kind} capability ({provider})"
@@ -143,6 +151,33 @@ def _credit(
     return constraint_result(MATERIAL_APPROVAL, Outcome.unknown, "; ".join(reasons))
 
 
+def _prohibition(
+    view: PartView,
+    index: int,
+    profile: CapabilityProfile,
+    entries: list[capabilities_schema.MaterialApproval],
+) -> Judged | None:
+    """The result of the forbidden entries that are about this step, or None when none is. An entry for another
+    operation or other stock is not about it. A prohibition that may be about it, but whose scope the record
+    doesn't resolve, leaves the step unknown rather than approved."""
+    kind = view.cpart.route[index].kind.root
+    stock = recorded_stock(view, index)
+    label = f"{profile.id}'s prohibition of {view.cpart.material_profile}"
+    unresolved: list[str] = []
+    for entry in entries:
+        if entry.status is not capabilities_schema.Status.forbidden:
+            continue
+        reach, reason = prohibition_reach(label, kind, entry, stock)
+        if reach is Reach.applies:
+            text = f"{profile.id} forbids {view.cpart.material_profile}: {entry.reason}"
+            return constraint_result(MATERIAL_APPROVAL, Outcome.fail, text)
+        if reach is Reach.unknown:
+            unresolved.append(reason)
+    if unresolved:
+        return constraint_result(MATERIAL_APPROVAL, Outcome.unknown, "; ".join(unresolved))
+    return None
+
+
 def material_approval(view: PartView, index: int, profile: CapabilityProfile) -> Judged:
     """Whether the capability the step names approves the part's material for this step. An approval of another
     capability, another operation or other stock is never credited, and a forbidden entry fails the step."""
@@ -158,10 +193,9 @@ def material_approval(view: PartView, index: int, profile: CapabilityProfile) ->
     if not isinstance(approvals, capabilities_schema.Materials):
         return _scope_free_approval(profile, approvals, kind)
     entries = [entry for entry in approvals.root if entry.material == material]
-    forbidden = [entry for entry in entries if entry.status is capabilities_schema.Status.forbidden]
-    if forbidden:
-        reason = f"{profile.id} forbids {material}: {forbidden[0].reason}"
-        return constraint_result(MATERIAL_APPROVAL, Outcome.fail, reason)
+    prohibited = _prohibition(view, index, profile, entries)
+    if prohibited is not None:
+        return prohibited
     approved = [entry for entry in entries if entry.status is capabilities_schema.Status.approved]
     if not approved:
         reason = f"{profile.id} does not list {material}: an unlisted material is never assumed approved"
@@ -188,13 +222,20 @@ def step_results(ctx: Context, view: PartView, index: int) -> list[Judged]:
     found = [judged]
     if profile is not None and judged.result.outcome is Outcome.pass_:
         found.append(material_approval(view, index, profile))
+    else:
+        reason = f"not checked, as the step's capability is not established: {judged.result.reason}"
+        found.append(constraint_result(MATERIAL_APPROVAL, Outcome.unknown, reason))
     return [_with_step(item, index, kind) for item in found]
 
 
 def route_results(ctx: Context, view: PartView) -> list[Judged]:
-    """The material form and every non-purchased step's results. A purchase has no capability to check."""
+    """The material form and every step's results. A made step is checked against its capability. A purchase has
+    no capability; a part the candidate proposes is checked against its own purchase criteria, and a part the
+    record holds against its record."""
     found = [material_form(ctx, view)]
     for index, step in enumerate(view.cpart.route):
         if step.kind.root != "purchased":
             found.extend(step_results(ctx, view, index))
+        elif view.cpart.proposed is not None:
+            found.append(_with_step(purchase_result(view, step), index, "purchased"))
     return found

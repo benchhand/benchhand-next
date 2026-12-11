@@ -20,6 +20,7 @@ MATERIAL_FORM = "material_form"
 CAPABILITY = "capability"
 MATERIAL_APPROVAL = "material_approval"
 PROCESS_COVERAGE = "process_coverage"
+PURCHASE = "purchase"
 
 Outcome = assessment.Outcome
 

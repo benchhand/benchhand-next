@@ -147,8 +147,15 @@ def _replace(data: dict[str, Any], document: dict[str, Any]) -> None:
 
 
 def write_record(root: Path, fixture: Fixture) -> None:
-    """Replace the lamp-arm record's requirements, material and capability profiles and selection candidates."""
+    """Replace the lamp-arm record's requirements, material and capability profiles and selection candidates. The
+    use case lists every local capability as available equipment, so a test that is not about availability is
+    not held back by it; a test that is about it edits `product.yaml` after this."""
     design = root / DESIGN
+    local = [c["id"] for c in fixture.capabilities if c.get("provider") == "local"]
+    if local:
+        edit_yaml(
+            design / "product.yaml", lambda data: data["use_case"]["capability"].update(equipment=local)
+        )
 
     def rewrite(data: dict[str, Any]) -> None:
         data["requirements"] = fixture.requirements

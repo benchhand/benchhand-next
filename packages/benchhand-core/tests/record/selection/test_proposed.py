@@ -10,6 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+from benchhand_contracts.models.record import selection_assessment_schema as assessment
 from benchhand_contracts.models.record.selection_assessment_schema import Outcome, Status13
 
 from .support import (
@@ -41,17 +43,20 @@ def proposed(sourcing: str, **extra: Any) -> dict[str, Any]:
     return {"title": "TST new part", "sourcing": sourcing, "reason": "the candidate needs it"} | extra
 
 
-def catalogue_bearing() -> dict[str, Any]:
-    """A proposed catalogue part: its route is the purchase, whose criteria identify the item."""
-    purchase = {
-        "identity": known("TST maker 1234"),
-        "specification": known("TST bearing grade"),
-        "ratings": known("TST rated 80 N"),
-    }
+IDENTIFIED = {
+    "identity": known("TST maker 1234"),
+    "specification": known("TST bearing grade"),
+    "ratings": known("TST rated 80 N"),
+}
+
+
+def catalogue_bearing(**purchase: Any) -> dict[str, Any]:
+    """A proposed catalogue part: its route is the purchase, whose criteria identify the item. `purchase` replaces
+    those facts."""
     return cpart(
         NEW_PART,
         NOT_APPLICABLE,
-        {"kind": "purchased", "capability": NOT_APPLICABLE, "purchase": purchase},
+        {"kind": "purchased", "capability": NOT_APPLICABLE, "purchase": IDENTIFIED | purchase},
         proposed=proposed("catalogue"),
     )
 
@@ -87,6 +92,7 @@ def test_a_proposed_catalogue_candidate_is_judged_on_its_own_evidence_and_not_re
     assert part.reason is not None
     assert "proposed by the candidate, with no part record" in part.reason
     assert [e.outcome for e in results(bearing, "REQ-001")] == [Outcome.pass_]
+    assert [e.outcome for e in results(bearing, "purchase")] == [Outcome.pass_]
     assert found.decisions[0].recommendation.primary == "bought_bearing"
 
 
@@ -150,3 +156,92 @@ def test_a_proposed_part_meets_the_requirements_its_declared_functions_name(lamp
     [unknown] = results(bearing, "REQ-002")
     assert unknown.outcome is Outcome.unknown
     assert bearing.status is Status13.conditional
+
+
+UNKNOWN = {"status": "unknown", "reason": "TST: not looked up"}
+DESIGNATION = {
+    "kind": "standard_designation",
+    "standard": "ISO 4762",
+    "size": "M3",
+    "length": 8,
+    "property_class": "8.8",
+}
+
+
+def bought_bearing(lamp_arm: Path, bearing: dict[str, Any]) -> assessment.SelectionCandidate:
+    fixture = bearing_fixture(
+        candidates=[
+            candidate("bought_bearing", [bearing], evaluations=[evaluation("REQ-001", "pass", RATING)])
+        ]
+    )
+    write_record(lamp_arm, fixture)
+    return entry(judgement(lamp_arm), NEW_PART, "bought_bearing")
+
+
+@pytest.mark.parametrize(
+    "facts, gap",
+    [
+        ({"identity": UNKNOWN}, "names neither an identity nor a designation"),
+        ({"specification": UNKNOWN}, "specification is unknown"),
+        ({"ratings": UNKNOWN}, "ratings is unknown"),
+    ],
+)
+def test_a_catalogue_proposal_whose_purchase_does_not_identify_the_item_is_unknown(
+    lamp_arm: Path, facts: dict[str, Any], gap: str
+) -> None:
+    """Only the purchase facts change: the proposal still has its authored pass, its route and its part."""
+    bearing = bought_bearing(lamp_arm, catalogue_bearing(**facts))
+
+    [purchase] = results(bearing, "purchase")
+    assert purchase.outcome is Outcome.unknown
+    assert purchase.reason is not None
+    assert gap in purchase.reason
+    assert bearing.status is Status13.conditional
+
+
+def test_a_designation_identifies_a_catalogue_proposal_without_an_identity(lamp_arm: Path) -> None:
+    bearing = bought_bearing(lamp_arm, catalogue_bearing(identity=UNKNOWN, designation=DESIGNATION))
+
+    assert [e.outcome for e in results(bearing, "purchase")] == [Outcome.pass_]
+    assert bearing.status is Status13.final
+
+
+@pytest.mark.parametrize(
+    "optical, expected", [(None, Status13.conditional), (known("TST clear"), Status13.final)]
+)
+def test_a_see_through_catalogue_proposal_needs_its_optical_grade(
+    lamp_arm: Path, optical: dict[str, Any] | None, expected: Status13
+) -> None:
+    bearing = catalogue_bearing(**({"optical": optical} if optical is not None else {}))
+    bearing["proposed"] = proposed("catalogue", transparency="transparent")
+
+    assert bought_bearing(lamp_arm, bearing).status is expected
+
+
+def test_a_proposal_does_not_take_a_mandatory_requirement_from_a_rival(lamp_arm: Path) -> None:
+    """REQ-001 is on the product, and a proposal's declared function names it. The proposal's candidate is
+    the one it belongs to: the rival that never evaluated REQ-001 is held back whether or not it exists."""
+    functions = [{"function": "structural", "requirements": ["REQ-001"]}]
+    proposal = catalogue_bearing() | {"proposed": proposed("catalogue", functions=functions)}
+    printed = cpart(FIRST_PART, "tst_polymer_c", step("fdm", "tst_printer", "local"))
+    rival = candidate("rival", [printed])
+    fixture = bearing_fixture(
+        requirements=[requirement("REQ-001", acceptance=[RATING])],
+        materials=[material("tst_polymer_c")],
+        capabilities=[capability("tst_printer", "fdm", [approval("tst_polymer_c", operations=["print"])])],
+        candidates=[rival],
+    )
+    write_record(lamp_arm, fixture)
+    alone = entry(judgement(lamp_arm), FIRST_PART, "rival")
+
+    fixture.candidates = [rival, candidate("with_proposal", [printed, proposal])]
+    write_record(lamp_arm, fixture)
+    found = judgement(lamp_arm)
+    beside = entry(found, FIRST_PART, "rival")
+
+    assert alone.status is Status13.conditional
+    assert beside == alone
+    assert [e.outcome for e in results(beside, "REQ-001")] == [Outcome.unknown]
+    assert [e.outcome for e in results(entry(found, NEW_PART, "with_proposal"), "REQ-001")] == [
+        Outcome.unknown
+    ]
