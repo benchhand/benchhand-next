@@ -322,8 +322,8 @@ capability: selection-assessment # from the spec's capability map, where one is 
 ```
 
 The merge gives each case a status, written into the round's results: `pass`, `fail`, `blocked`, `incomplete`,
-`not-built`, `excluded` or `unrun` (FR-012). A case with no `expected`, or whose result lacks the evidence one of
-its oracles needs, is `incomplete`. A binding with `duplicate_of` is `excluded`, and counts as covered only when the
+`not-built`, `excluded` or `unrun` (FR-012). A case other than `cited` with no `expected`, or whose result lacks the
+evidence an oracle that applies to it needs (spec FR-034), is `incomplete`. A binding with `duplicate_of` is `excluded`, and counts as covered only when the
 case it names passed. A `cited` case takes its test's result from the cut tag's CI run (step 5). A binding whose `bound_sha256` differs from the source's `text_sha256` runs as `unrun` until a lane
 updates it (FR-009).
 

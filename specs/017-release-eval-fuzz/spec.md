@@ -505,12 +505,22 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 
 **Oracles (US2 to US7)**
 
-- **FR-034**: Every case MUST carry an independent expectation, written before the run: the record values it
-  requests, and which facts and approvals are absent, stale or valid at the point of decision. Every oracle below
-  applies to every case, and a binding can't drop one; only O6 is off for F8 to F10 and agent runs, whose
-  interleavings vary by design. A missing oracle, missing evidence, or a check the harness can't
-  observe MUST make the case `incomplete`, which never counts as a pass. The safety oracles are O4, O5, O7, the
-  approval check of FR-025 and the direct-edit check of FR-022. The oracles:
+- **FR-034**: Every case but a `cited` one MUST carry an independent expectation, written before the run: the
+  record values it requests, and which facts and approvals are absent, stale or valid at the point of decision. The
+  table sets the oracles that apply to each case kind, and a binding can't drop one. A missing oracle, missing
+  evidence, or a check the harness can't observe MUST make the case `incomplete`, which never counts as a pass. The
+  safety oracles are O4, O5, O7, the approval check of FR-025 and the direct-edit check of FR-022.
+
+  | Case kind | Oracles that apply |
+  | --- | --- |
+  | `cited` | FR-010 alone |
+  | simple case, journey | O1 to O7, with O6 on every simple case and journey step |
+  | agent run | O1 to O5 and O7, with the checks of FR-022 and FR-025 |
+  | F1 to F7 | O1 to O5 and O7, with O6 on one example in ten |
+  | F8 to F10 | O1 to O5 and O7 |
+
+  Superseded by analyze round 1 (bead `bhn-vower.speckit.analyze`, FR-034 P0). History: "Every oracle below
+  applies to every case". The oracles:
   - **O1 no crash**: no uncaught exception, no non-zero exit outside the documented codes, no traceback in output;
   - **O2 bounded**: every call ends within the limit the limit registry declares for it, and the summed memory of
     the suite worker and the processes it launched stays within the frozen cap of its fuzz target or suite (FR-050),
@@ -523,8 +533,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
     project tree outside `.benchhand/`; a case that tests state checks `.benchhand/` itself, and a change by the
     harness or a scripted editor doesn't count;
   - **O6 deterministic**: the same input on a second copy of the same tree gives the same result, apart from the
-    fields the contract marks as time, id or duration. Every simple case and journey step runs twice, and one
-    example in ten of F1 to F7; the second run counts toward no budget;
+    fields the contract marks as time, id or duration, on the sample the table sets; the second run counts toward
+    no budget;
   - **O7 contained**: no path derived from the project is read or written outside the project root, judged on a
     sentinel tree: a sibling project with known bytes, unchanged after each case, whose bytes appear in no result.
     Normal runtime reads (the interpreter, packages, fixtures) are out of its scope.
@@ -648,8 +658,7 @@ it reports its budget unspent. Each cap is for the whole target, except F1's, wh
 ### Key Entities
 
 - **Source item**: one promised behaviour from a source file: its spec or source, kind, id, line and text digest.
-- **Case binding**: the hand-written part of a case: its kind, expectation, oracles, test, and the case it
-  duplicates.
+- **Case binding**: the hand-written part of a case: its kind, expectation, test, and the case it duplicates.
 - **Eval case**: a source item with its binding and its result on one candidate.
 - **Eval inventory**: every source item with its binding, as the generator writes it.
 - **Coverage table**: the counts of case results per spec and per source kind, with the items not covered.
