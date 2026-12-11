@@ -109,7 +109,20 @@ class _Scan:
     blocked: set[str] = field(default_factory=set)
     refused: list[Refusal] = field(default_factory=list)
     shipped: bool = False
-    unlisted: bool = False
+    unlisted: str = ""  # the folder, when it exists and does not list
+
+
+@dataclass(frozen=True)
+class ShippedGuidelines:
+    """The shipped guideline sets, read once from their directory by `load_shipped`: the last layer of a catalog,
+    which the project's own sets override. A fixed source's assessment takes them, so no directory is read."""
+
+    scan: _Scan
+
+
+def load_shipped(directory: Path) -> ShippedGuidelines:
+    """The shipped guideline sets of `directory`, read from disk now, each refused as a project's set is."""
+    return ShippedGuidelines(_scan(Layer(directory, "shipped", shipped=True)))
 
 
 def _path_files(directory: Path) -> list[_File]:
@@ -160,7 +173,7 @@ def _scan(layer: Layer) -> _Scan:
     try:
         files = _files(layer)
     except (OSError, PathOutsideRootError):  # a folder that exists and does not list holds no set read
-        return _Scan(unlisted=True)
+        return _Scan(unlisted=layer.shown or layer.directory.as_posix())
     scan = _Scan()
     for file in files:
         shown = f"{layer.shown}/{file.name}" if layer.shown else file.name
@@ -195,7 +208,14 @@ def _refuse_key_collisions(winners: dict[str, GuidelineSet]) -> set[str]:
     return refused
 
 
-def discover(layers: Iterable[Layer]) -> GuidelineCatalog:
+def _layer_scan(layer: Layer | ShippedGuidelines) -> tuple[bool, _Scan]:
+    """Whether the layer is the shipped catalog, and what it holds."""
+    if isinstance(layer, ShippedGuidelines):
+        return True, layer.scan
+    return layer.shipped, _scan(layer)
+
+
+def discover(layers: Iterable[Layer | ShippedGuidelines]) -> GuidelineCatalog:
     """The catalog of the layers, the first holding an id winning (guidelines.py:312). A shipped layer that
     holds a valid set counts as read even when other layers win all its ids; a version's copy counts only
     when it wins."""
@@ -205,11 +225,11 @@ def discover(layers: Iterable[Layer]) -> GuidelineCatalog:
     unlisted: list[str] = []
     has_shipped = False
     for layer in layers:
-        scan = _scan(layer)
-        unlisted += [layer.shown or layer.directory.as_posix()] if scan.unlisted else []
+        shipped, scan = _layer_scan(layer)
+        unlisted += [scan.unlisted] if scan.unlisted else []
         blocked |= scan.blocked
         refused += scan.refused
-        has_shipped = has_shipped or (layer.shipped and scan.shipped)
+        has_shipped = has_shipped or (shipped and scan.shipped)
         for ident, guideline in scan.found.items():
             if ident not in winners and ident not in blocked:
                 winners[ident] = guideline

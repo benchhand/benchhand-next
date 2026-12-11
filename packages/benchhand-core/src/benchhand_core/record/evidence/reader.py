@@ -63,7 +63,12 @@ from benchhand_core.record.evidence.digest import (
     cited_paths,
     mismatched_citations,
 )
-from benchhand_core.record.evidence.guideline_files import Layer, holds_shipped_copies
+from benchhand_core.record.evidence.guideline_files import (
+    Layer,
+    ShippedGuidelines,
+    holds_shipped_copies,
+    load_shipped,
+)
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM, safe_name
@@ -744,16 +749,17 @@ def version_digest_from(source: FileSource, record: Record, version: str) -> Ver
 
 
 def _built_version(
-    source: FileSource, record: Record, version: str, shipped_guidelines: Path | None
+    source: FileSource, record: Record, version: str, shipped_guidelines: ShippedGuidelines | None
 ) -> BuiltVersion:
     manifest = sealed_manifest(source, version)
     geometry, unread_models = _geometry(source)
     collected = _collect(source, version, manifest.sha256)
     files = _acceptance_files(source, view(record), collected)
     verdicts = source.verdicts(ledger_queries(view(record)))
-    layers = [Layer(Path(documents.GUIDELINES_DIR), documents.GUIDELINES_DIR, tree=source)]
-    shipped = [Layer(shipped_guidelines, "shipped", shipped=True)] if shipped_guidelines is not None else []
-    layers += shipped
+    layers: list[Layer | ShippedGuidelines] = [
+        Layer(Path(documents.GUIDELINES_DIR), documents.GUIDELINES_DIR, tree=source)
+    ]
+    layers += [shipped_guidelines] if shipped_guidelines is not None else []
     guidelines = discover_guidelines(layers)
     snapshot = f"{SEALED_ROOT}/versions/{version}/record"
     snapshot_guidelines = Path(snapshot) / documents.GUIDELINES_DIR.removeprefix(f"{documents.DESIGN}/")
@@ -784,14 +790,19 @@ def read_built_version(
 ) -> BuiltVersion:
     """`read_built_version_from` the working tree at `root`, the current record's project, whose sealed history
     lies under hw/ and is read only with `legacy_record`, the record-migration flag the edge decided: with it
-    off, nothing under hw/ is opened and every version is not built. BuiltVersionError as there."""
+    off, nothing under hw/ is opened and every version is not built. BuiltVersionError as there.
+
+    `shipped_guidelines` is the directory of the shipped guideline sets, read from disk (`load_shipped`); None
+    reads the project's sets only. TODO: the shipped sets become a benchhand package asset when the guideline
+    catalog is ported (docs/design-plan.md, open items); until then the caller names the directory."""
     refuse_too_large(as_json(record.assembly))
     with _working_tree(root, version, legacy_record=legacy_record) as files:
-        return _built_version(files, record, version, shipped_guidelines)
+        shipped = load_shipped(shipped_guidelines) if shipped_guidelines is not None else None
+        return _built_version(files, record, version, shipped)
 
 
 def read_built_version_from(
-    source: FileSource, record: Record, version: str, *, shipped_guidelines: Path | None
+    source: FileSource, record: Record, version: str, *, shipped_guidelines: ShippedGuidelines | None
 ) -> BuiltVersion:
     """What the evidence of `record` (the current record of the project `source` holds) reads about built
     `version` from `source` alone (bhn-mol-opew.5; spec 013, FR-071): an edit to the working tree, or to any
@@ -800,10 +811,8 @@ def read_built_version_from(
     anything is read, when `record` is past the size budget (FR-055); a snapshot past it, or one whose path is
     refused, leaves the staleness not computed, with the refusal as its reason.
 
-    `shipped_guidelines` is the directory of the shipped guideline sets the project's own sets override;
-    None reads the project's sets only, so a build that resolved shipped sets reads as changed (stale, with
-    guideline.catalog_missing), never as unchanged. It is not part of the project, so it is read from disk
-    whatever `source` is. TODO: the shipped sets become a benchhand package asset when the guideline catalog is
-    ported (docs/design-plan.md, open items); until then the caller names the directory."""
+    `shipped_guidelines` are the shipped guideline sets the project's own sets override, as `load_shipped` read
+    them before: no directory is read here. None reads the project's sets only, so a build that resolved shipped
+    sets reads as changed (stale, with guideline.catalog_missing), never as unchanged."""
     refuse_too_large(as_json(record.assembly))
     return _built_version(source, record, version, shipped_guidelines)

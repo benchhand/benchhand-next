@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
+from benchhand_core.record.evidence.guideline_files import load_shipped
 from benchhand_core.record.evidence.paths import PathQuery, Verdict
 from benchhand_core.record.evidence.reader import (
     current_geometry,
@@ -47,6 +49,8 @@ EVIDENCE_SHA256 = "3e963fea0435a915338efcfc2dccac43cbd8f0d46435f824017eec9169c66
 EXPECTED_SHA256 = "8266cfbe60bde1f0ade1df93a299799df533bd44b596a7af5226d5cf1682c42b"
 ASSESSMENT_SHA256 = "6e329704fdcd66fc9394b469dcb41405fa3e0a3b49a5468ca64f0b141b1ec301"
 MODEL_SHA256 = "3a835e20d2d8b05e11bdd6a43f05253d38f257f3f86b158d61b4e47c821e4cca"
+# The shipped guideline sets of the prototype, at release.toml reference_commit.
+SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
 # The assessment with a folder named extra.yaml among the project's guideline sets, computed on main (c543c4309).
 GUIDELINE_FOLDER_ASSESSMENT_SHA256 = "6c22deb2e1b8624ca22a93487f863cb913186daaa42b2bf937dd8da0e424da39"
 
@@ -114,6 +118,25 @@ def test_a_fixed_source_gives_the_working_tree_result(project: Path) -> None:
     assert sha256_of(from_fixed) == ASSESSMENT_SHA256
     assert from_fixed["acceptance"]["evidence_sha256"] == EVIDENCE_SHA256
     assert version_digest_from(fixed, record, "v1") == VersionDigest(digest=EVIDENCE_SHA256)
+
+
+def test_a_fixed_source_reads_the_shipped_sets_it_is_given_never_their_folder(
+    project: Path, tmp_path: Path
+) -> None:
+    """The shipped sets are read before the assessment, so an edit to their folder afterwards changes nothing."""
+    shipped = tmp_path / "shipped"
+    shutil.copytree(SHIPPED, shipped)
+    record = load_record(project)
+    on_disk = read_built_version(project, record, "v1", shipped_guidelines=shipped, legacy_record=True)
+    given = load_shipped(shipped)
+    for path in shipped.glob("*.yaml"):
+        path.write_text("id: edited\n", encoding="utf-8")
+
+    built = read_built_version_from(FixedFiles(files_of(project)), record, "v1", shipped_guidelines=given)
+
+    assert built.guidelines.has_shipped
+    assert built.guidelines == on_disk.guidelines
+    assert assess(record, built, TODAY) == assess(record, on_disk, TODAY)
 
 
 def edit_cited_artifact(root: Path) -> None:
@@ -503,9 +526,6 @@ def test_a_guideline_entry_that_is_no_regular_file_is_refused_in_main_s_words(pr
         }
     ]
     assert sha256_of(result) == GUIDELINE_FOLDER_ASSESSMENT_SHA256
-
-
-SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
