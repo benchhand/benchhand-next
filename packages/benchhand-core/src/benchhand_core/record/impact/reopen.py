@@ -24,8 +24,10 @@ applies the proposal at the next transition, and only when it lowers `recheck_fr
 list item 16 reads is the comparison's own `changed`, `additions` and `removals` (FR-027, FR-057).
 
 It fails closed. A domain that no stage names reopens the first stage and widens the window to every stage at or
-before `flow.stage`. An incomplete comparison widens the window the same way, unless the selection alone is
-unread. A reference that doesn't resolve makes every part of its side affected.
+before `flow.stage`, and a `flow.stage` that is no stage widens the window of any change to every stage. An
+incomplete comparison widens the window the same way, unless the selection alone is unread; a selection stage
+that is no stage widens that window too and keeps the known selection stages. A reference that doesn't resolve
+makes every part of its side affected.
 """
 
 from __future__ import annotations
@@ -129,9 +131,10 @@ def reopened_stages(domains: Iterable[str], flow_stage: Stage, table: StageTable
 
 def recheck_window(domains: Iterable[str], flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
     """The stages a change of `domains` puts in the recheck window, in flow order: the stages it reopens, or every
-    stage at or before `flow_stage` when one of `domains` is named by no stage (fail closed)."""
+    stage at or before `flow_stage` when one of `domains` is named by no stage, and every stage when `flow_stage`
+    is a stage name that is not in STAGES (fail closed)."""
     changed = tuple(domains)
-    if _unnamed(changed, table):
+    if changed and (flow_stage not in STAGES or _unnamed(changed, table)):
         return _up_to(flow_stage)
     return reopened_stages(changed, flow_stage, table)
 
@@ -178,11 +181,12 @@ def _selection_only(impact: Impact, before: Side | NoSide, after: Side | NoSide)
 
 
 def _selection_window(flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
-    """The stages whose gate reads the selection, or every stage at or before `flow_stage` when one of them is a
-    stage name that is not in STAGES (fail closed)."""
-    if not table.selection_stages <= set(STAGES):
-        return _up_to(flow_stage)
-    return tuple(stage for stage in STAGES if stage in table.selection_stages)
+    """The stages whose gate reads the selection. A selection stage name that is not in STAGES adds every stage
+    at or before `flow_stage`, and a `flow_stage` that is not in STAGES gives every stage (fail closed)."""
+    stages = set(STAGES) & table.selection_stages
+    if flow_stage not in STAGES or not table.selection_stages <= set(STAGES):
+        stages |= set(_up_to(flow_stage))
+    return tuple(stage for stage in STAGES if stage in stages)
 
 
 def _unread_window(

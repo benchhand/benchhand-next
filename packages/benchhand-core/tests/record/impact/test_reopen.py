@@ -235,10 +235,12 @@ NOWHERE = cast("Stage", "nowhere")
 
 
 def test_a_stage_name_outside_the_flow_widens_the_window_and_never_raises() -> None:
-    """A flow.stage that is no stage counts every stage as at or before it, and a domain that only such a stage
-    names reopens the first stage, so the window widens to every stage at or before flow.stage."""
+    """A flow.stage that is no stage gives every stage for any change, whatever domains changed, and a domain
+    that only such a stage names reopens the first stage, so the window widens to every stage at or before
+    flow.stage."""
     assert recheck_window(("occurrences",), NOWHERE, TEST_FLOW) == tuple(Stage)
-    assert recheck_window(("lot",), NOWHERE, TEST_FLOW) == (Stage.release,)
+    assert recheck_window(("lot",), NOWHERE, TEST_FLOW) == tuple(Stage)
+    assert recheck_window((), NOWHERE, TEST_FLOW) == (), "no change opens no stage"
     table = replace(
         TEST_FLOW, recheck_domains={**TEST_FLOW.recheck_domains, NOWHERE: frozenset({"occurrences"})}
     )
@@ -276,6 +278,25 @@ def test_a_selection_stage_outside_the_flow_widens_the_selection_window(lamp_arm
     impact = in_process(status="incomplete", incomplete=(UnreadInput(f"design/{SELECTION}", ()),))
     table = replace(TEST_FLOW, selection_stages=frozenset({NOWHERE}))
     assert reopen(impact, side, side, table).recheck_stages == UP_TO_LAYOUT
+
+
+def test_a_selection_stage_outside_the_flow_keeps_the_known_selection_stages_after_flow_stage(
+    lamp_arm: Path,
+) -> None:
+    """At flow.stage intent, the widened selection window still holds layout, a known selection stage."""
+    flow(lamp_arm, stage="intent", recheck_from="intent")
+    side = read_side(lamp_arm)
+    impact = in_process(status="incomplete", incomplete=(UnreadInput(f"design/{SELECTION}", ()),))
+    table = replace(TEST_FLOW, selection_stages=frozenset({NOWHERE, Stage.layout}))
+    assert reopen(impact, side, side, table).recheck_stages == (Stage.ground, Stage.intent, Stage.layout)
+
+
+def test_a_flow_stage_outside_the_flow_gives_the_unread_selection_every_stage(lamp_arm: Path) -> None:
+    side = read_side(lamp_arm)
+    unknown = replace(side, record=replace(side.record, product=side.record.product.model_copy(deep=True)))
+    unknown.record.product.flow.stage = NOWHERE
+    impact = in_process(status="incomplete", incomplete=(UnreadInput(f"design/{SELECTION}", ()),))
+    assert reopen(impact, side, unknown, TEST_FLOW).recheck_stages == tuple(Stage)
 
 
 # --- the change set (FR-027, FR-057) --------------------------------------------------------------------------
