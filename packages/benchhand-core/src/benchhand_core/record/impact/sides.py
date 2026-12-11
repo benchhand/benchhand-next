@@ -88,10 +88,12 @@ class Side:
 class NoSide:
     """No side is formed, and the findings say why. `refused` is set only when `since_version` names no sealed
     version (`impact.version_unknown`), which refuses the whole call (FR-064). Otherwise the comparison reports
-    the findings (FR-031, FR-070)."""
+    the findings (FR-031, FR-070). `since` names the sealed version when its manifest read and its snapshot did
+    not, so the comparison still names the version and its carry-forward candidates."""
 
     findings: tuple[Finding, ...]
     refused: bool = False
+    since: Since | None = None
 
 
 def _inventory_problems(record: Record, placed: Inventory, findings: list[Finding]) -> tuple[Finding, ...]:
@@ -193,9 +195,9 @@ def _rebased(snapshot: str, found: Finding) -> Finding:
     return found.model_copy(update={"path": f"{snapshot}/{path.removeprefix(f'{documents.DESIGN}/')}"})
 
 
-def _in_snapshot(snapshot: str, findings: Iterable[Finding]) -> NoSide:
-    """No side, for `findings` of the snapshot folder `snapshot`, each with its path under that folder."""
-    return NoSide(tuple(_rebased(snapshot, found) for found in findings))
+def _in_snapshot(snapshot: str, findings: Iterable[Finding], since: Since) -> NoSide:
+    """No side, for `findings` of the snapshot folder `snapshot` of `since`, each with its path under that folder."""
+    return NoSide(tuple(_rebased(snapshot, found) for found in findings), since=since)
 
 
 def _unloaded(snapshot: str, manifest: Mapping[str, Any], record: Record) -> list[Finding]:
@@ -220,17 +222,18 @@ def _snapshot_side(tree: LegacyTree, current: Record, version: str) -> Side | No
     if tree.kind(f"{sealed}/{MANIFEST}") != "file":
         return _version_unknown(version)
     manifest = sealed_manifest(tree, version)
+    since = Since(version, manifest.sha256)
     if tree.kind(snapshot) != "folder":
-        return NoSide((error("record.missing", snapshot, f"{version} has no record snapshot"),))
+        return NoSide((error("record.missing", snapshot, f"{version} has no record snapshot"),), since=since)
     try:
         record = read_snapshot(tree, snapshot, current)
     except RecordError as failure:
-        return _in_snapshot(snapshot, failure.findings())
+        return _in_snapshot(snapshot, failure.findings(), since)
     unloaded = _unloaded(snapshot, manifest.data, record)
     if unloaded:
-        return NoSide(tuple(unloaded))
-    found = _side(record, version_geometry(manifest.data), Since(version, manifest.sha256))
-    return _in_snapshot(snapshot, found.findings) if isinstance(found, NoSide) else found
+        return NoSide(tuple(unloaded), since=since)
+    found = _side(record, version_geometry(manifest.data), since)
+    return _in_snapshot(snapshot, found.findings, since) if isinstance(found, NoSide) else found
 
 
 def _version_side(tree: LegacyTree | None, current: Record, version: str) -> Side | NoSide:
