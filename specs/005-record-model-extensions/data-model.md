@@ -131,13 +131,16 @@ to, when its named artifact:
 
 - is missing: `part.step_missing`;
 - differs from `step.sha256`: `part.step_changed`;
-- is a symlink or not a regular file: `record.path_refused` (FR-080), and the file isn't read.
+- resolves outside the record: `record.path_refused` (FR-080);
+- is not a regular file: `part.step_missing`, as it is not there to read.
+
+History: until bhn-uoc5 a symlink or a file that isn't regular gave `record.path_refused` and the file wasn't read.
 
 So a part with an envelope, a source and a changed STEP artifact reads as `F3-envelope`, with the envelope warning
 and `part.step_changed`, and doesn't count as a pass. A part counts as a pass only when its basis is cleared and it
 has no error finding. A consumer reads the findings with the basis. `fidelity.check` settles the STEP first, and opens
-`model.py` only when no STEP counts. So a counting STEP gives no finding, even beside a `model.py` that is a symlink
-or not a regular file. The basis qualifies an F3 reading. It isn't a new value of the stage
+`model.py` only when no STEP counts. So a counting STEP gives no finding, even beside a `model.py` that is not a
+regular file. The basis qualifies an F3 reading. It isn't a new value of the stage
 fidelity domain `F0` to `F3` (FR-017).
 
 ### Supplier calibration
