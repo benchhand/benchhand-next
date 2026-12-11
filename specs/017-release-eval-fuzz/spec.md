@@ -133,7 +133,9 @@ and a guard fails the whole suite when any benchhand module loads from the check
 **Acceptance Scenarios**:
 
 1. **Given** a candidate tag, **When** the round installs it, **Then** the wheels' checksums match the release's
-   `SHA256SUMS`, their attestation verifies, and `benchhand version` prints the tag's version.
+   `SHA256SUMS` and `benchhand version` prints the tag's version.
+   Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, SEC-009): no attestation check. History:
+   "…match the release's `SHA256SUMS`, their attestation verifies, and `benchhand version` prints the tag's version."
 2. **Given** each registered tool, **When** it is called once with its contract example and once with an invalid
    variant, **Then** both calls return an envelope that validates against the tool's output schema, and the invalid
    call gives a named finding.
@@ -340,12 +342,18 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 **Scope and the round (US2, US8)**
 
 - **FR-001**: A round MUST run against exactly one cut candidate tag `rc/v0.3.0-rc.N`. It MUST install the
-  candidate's wheels from its GitHub prerelease, verify them against the release's `SHA256SUMS` and their build
-  attestation, and check that `benchhand version` prints the tag's version. (Source: owner, 2026-12-11;
-  `docs/release/candidates.md`, Install a candidate.)
+  candidate's wheels from its GitHub prerelease into a fresh environment, refuse a wheel whose checksum is missing
+  from or differs from the release's `SHA256SUMS`, and refuse when `benchhand version` doesn't print the tag's
+  version. (Source: owner, 2026-12-11; `docs/release/candidates.md`, Install a candidate.)
+  Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, SEC-009, harness CHK001): the owner's
+  2026-12-06 cut removes the per-wheel attestation; the release pipeline's own provenance stays. History: "verify
+  them against the release's `SHA256SUMS` and their build attestation".
 - **FR-002**: Every suite of a round MUST run against that installation. A guard MUST stop a suite whose
-  benchhand modules load from a checkout, and it MUST name the module path. (Source: `docs/testing.md`, the wheel
-  kind; `tests/_rc_wheels.py`.)
+  benchhand modules load from a checkout, and it MUST name the module path. Every child that runs benchhand (the
+  stdio server, the debug-entry worker, the job service) MUST start from the candidate environment's interpreter,
+  with `PYTHONPATH` and `VIRTUAL_ENV` cleared and a working directory in scratch, and the guard MUST check that
+  interpreter's `benchhand*` modules before the suite. (Source: `docs/testing.md`, the wheel kind;
+  `tests/_rc_wheels.py`; analyze, harness CHK002.)
 - **FR-003**: The round MUST cover the installed CLI and the MCP server over stdio. A capability of the
   [release scope](#release-scope) that the candidate lacks or ships disabled MUST fail the round's prerequisites,
   and its cases MUST be `fail`, never `not-built`. (Source: owner, 2026-12-11; design plan, Phases 3 and 4.)
@@ -364,8 +372,13 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   SC in `specs/001-*` to `specs/016-*`, each with its spec, kind, heading or id, file line and a digest of its
   text. (Source: owner, 2026-12-11.)
 - **FR-007**: The inventory MUST also hold one source item for each bullet of the design plan's Verification
-  section, each entry of `docs/migration/issue-register.yaml`, and each use case of the prototype's skills under
-  `reference/skills/` and `cad-agent/skills/`. (Source: owner, 2026-12-11; ADR-0015.)
+  section, each entry of `docs/migration/issue-register.yaml`, and each test module under
+  `reference/skills/<skill>/tests/`, with the id `P-<skill>-<module>`. The prototype's skills `cad-review-dfm` and
+  `cad-review-mech` have no test in `reference/`; each is one gap item, never covered, listed in the coverage
+  table, and outside FR-043 item 4. (Source: owner, 2026-12-11; ADR-0015.)
+  Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, lead ruling on T001): the inventory reads
+  `reference/` only, which holds tests and no `SKILL.md`. History: "each use case of the prototype's skills under
+  `reference/skills/` and `cad-agent/skills/`".
 - **FR-008**: A generator MUST derive the source items from those files, so that a changed spec changes the
   inventory without a hand edit. Hand-written data MUST be limited to each item's binding: its case kind, its
   expectation, its oracles, its test and, where it applies, the case it duplicates. (Source: ADR-0017, by analogy
@@ -374,8 +387,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   is missing from the source files, and a binding whose item text digest changed since it was bound. (Source: US1.)
 - **FR-010**: Each case MUST have one of the kinds `simple`, `journey`, `agent`, `fuzz` or `cited`. A `cited`
   case MUST name an existing repository test, and counts only with that test's own green result on the exact cut
-  commit, read from CI's JUnit artifact. A skipped, missing or stale result MUST make it `unrun`. (Source: lead
-  question Q3.)
+  commit, read from CI's JUnit artifact. A red result MUST make it `fail`, and a skipped, missing or stale result
+  `unrun`. (Source: lead question Q3; analyze, findings CHK016.)
 - **FR-011**: Each user story and each acceptance scenario whose surface is a tool, an MCP resource or prompt, a
   CLI command or the UI MUST bind to a case that runs on the installed build. Other items MAY be `cited`. (Source: lead question Q3.)
 - **FR-012**: Each case result MUST be one of `pass`, `fail`, `blocked`, `incomplete`, `not-built`, `excluded` or

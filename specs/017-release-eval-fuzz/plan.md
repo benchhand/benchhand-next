@@ -41,7 +41,7 @@ The harness is test code and a dev tool. It ships in no wheel and adds no produc
 - new in the dev group: `hypothesis` and `hypothesis-jsonschema` (research R1);
 - the MCP Python SDK's client, already pinned in `tools/probe/probe.py`'s PEP 723 header, for the stdio sessions;
 - the generated JSON Schemas of `benchhand-contracts` and `jsonschema`, already a dev dependency, for O3;
-- `gh` for the release download and `gh attestation verify`, as `docs/release/candidates.md` uses it;
+- `gh` for the release download, as `docs/release/candidates.md` uses it (no attestation check: SEC-009);
 - `git`, FreeCAD and the kernels on the round's runner, for the journeys and F7.
 
 **Storage**: the inventory and bindings are files in the tree under `tools/eval/inventory/`. A round's manifest,
@@ -350,8 +350,8 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
 `fnox exec -- just eval-agents .git/agent-scratch/eval/rcN/manifest.json`.
 
 1. Make a scratch directory with `mktemp -d`. Check out the tag there with `git worktree add`.
-2. Download the prerelease's wheels and `SHA256SUMS` with `gh release download`, check every sum, and run
-   `gh attestation verify` on each wheel (FR-001).
+2. Download the prerelease's wheels and `SHA256SUMS` with `gh release download`, and refuse a wheel whose sum is
+   missing or differs (FR-001).
 3. Create a Python 3.12 environment and install every workspace wheel by path, with the test dependencies at the
    versions `uv.lock` pins. Check `benchhand version` against the tag.
 4. Write the round manifest (FR-004) to `.git/agent-scratch/eval/rcN/manifest.json`: round id, tag, commit, wheel
