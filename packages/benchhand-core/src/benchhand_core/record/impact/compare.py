@@ -115,12 +115,12 @@ def _selection(before: Record, after: Record) -> SelectionComparison:
     return SelectionComparison(compared=True, changed=input_digest(before) != input_digest(after))
 
 
-def _unresolved_ends(record: Record, side: Side) -> tuple[Finding, ...]:
-    """One `selection.occurrence_unresolved` finding on each `@occurrence` end of an interface that names no
-    occurrence, through the resolver selection reads (FR-025, IR-068)."""
+def _unresolved_ends(side: Side) -> tuple[Finding, ...]:
+    """One `selection.occurrence_unresolved` finding on each `@occurrence` end of an interface of `side` that
+    names no occurrence, through the resolver selection reads (FR-025, IR-068)."""
     placed = Placement(side.inventory, ())
     found: list[Finding] = []
-    for index, interface in enumerate(items(as_json(record.interfaces).get("interfaces"))):
+    for index, interface in enumerate(items(as_json(side.record.interfaces).get("interfaces"))):
         ends = [("from", mapping(interface).get("from")), ("to", mapping(interface).get("to"))]
         ends += [(position, end) for position, end in enumerate(items(mapping(interface).get("pair")))]
         for key, end in ends:
@@ -160,7 +160,7 @@ def _compared(before: Side, after: Side) -> Impact:
         carry_forward,
         selection,
         before.since,
-        findings=_unresolved_ends(after.record, after),
+        findings=_unresolved_ends(after),
     )
 
 
@@ -235,9 +235,10 @@ def _cut_map(
 
 
 def payload(impact: Impact) -> ChangeImpact:
-    """The `flow.impact` payload of `impact`: each list and map sorted by its key and cut at IMPACT_MAX_ENTRIES,
-    with `truncated` naming each cut list and the count left out (FR-056). A reader treats a non-empty
-    `truncated` as an incomplete result."""
+    """The `flow.impact` payload of `impact`: each list and map sorted by its key (subject key, obligation id,
+    evidence id or input path) and cut at IMPACT_MAX_ENTRIES, with `truncated` naming each cut list and the count
+    left out (FR-056). Findings have no key and keep their order. A reader treats a non-empty `truncated` as an
+    incomplete result."""
     truncated: dict[str, int] = {}
     since = (
         {}
