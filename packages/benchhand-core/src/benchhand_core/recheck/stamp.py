@@ -111,9 +111,11 @@ an assessment, refuses the stamp."""
 def pinned_assessment(pinned: PinnedRecord, today: date) -> EvidenceAssessment:
     """Spec 007's assessment of the version the staged decision names, over the pinned blobs only.
 
-    STUB(bhn-mol-opew.5): spec 007's assessment reads a project folder, not a blob source, so it reads the
-    scratch folder the pinned blobs were written to. The sealed versions aren't in that folder, so the built
-    version doesn't read and the stamp refuses; it fails closed until the blob source lands."""
+    STUB(bhn-mol-opew.5): spec 007's assessment now reads a `FileSource` (`read_built_version_from`, with
+    `FixedFiles` for fixed bytes), but the pinned snapshot holds only the files below design/ (`capture_staged`),
+    and the sealed versions lie below hw/. This reads the scratch folder the blobs were written to, where the
+    built version doesn't read, so the stamp refuses; it fails closed until the snapshot pins the sealed
+    versions and this reads them through a `FixedFiles` of the pinned blobs."""
     if pinned.decision.version is None:
         raise ValueError("the staged decision names no version")
     built = read_built_version(pinned.root, pinned.record, pinned.decision.version, shipped_guidelines=None)
