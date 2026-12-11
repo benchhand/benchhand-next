@@ -49,7 +49,7 @@ Actors:
 
 ### Session 2026-12-11
 
-The lead answered the spec writer's questions (Q1–Q16). Every recommended answer stands, with these changes:
+The lead answered the spec writer's questions (Q1 to Q16). Every recommended answer stands, with these changes:
 
 - Q4. Where does a round run? Locally on the owner's Mac. The fleet workers are retired. CI runs the `ci` and
   `nightly` profiles and the corpus replay.
