@@ -140,10 +140,10 @@ def recorded_stock(view: PartView, index: int) -> part_schema.Stock | None:
 
 
 def stock_coating(stock: part_schema.Stock | None) -> str | None:
-    """The coating of the stock a cutting step cuts, or None when the record states none.
-    # STUB(bhn-h0b4.speckit.implement.2): the contract's setup.stock has no coating field, so the record can't
-    state one and the coating of every stock stays unknown. Read it here once the contract carries it."""
-    return None
+    """The coating of the stock a cutting step cuts, or None when the record states none: an absent coating and
+    one the record states as unknown both stay unknown."""
+    coating = stock.coating if stock is not None else None
+    return coating.value if isinstance(coating, common_schema.TextFact2) else None
 
 
 def _show(quantity: Quantity) -> str:
