@@ -47,7 +47,8 @@ The harness is test code and a dev tool. It ships in no wheel and adds no produc
 **Storage**: the inventory and bindings are files in the tree under `tools/eval/inventory/`. A round's manifest,
 raw results, transcripts and reproducers go to `.git/agent-scratch/eval/<round>/`, where the round id is `rcN`,
 and the summary goes to `docs/phases/rcN-eval-fuzz.md`, with the coverage table as
-`docs/phases/rcN-eval-fuzz.coverage.json`. Fuzz reproducers go to `tests/fuzz/corpus/<target>/`.
+`docs/phases/rcN-eval-fuzz.coverage.json`. A reproducer joins `tests/fuzz/corpus/<target>/` only with its reviewed
+fix; runs never write there (spec FR-030).
 
 **Testing**: pytest, with four new markers: `eval` (simple cases and journeys), `fuzz` (the targets), `agent` (the
 agent suite, never in CI) and `eval_smoke` (the candidate's acceptance, one stable selector for rc.10 and every
@@ -59,8 +60,10 @@ runs on the owner's Mac. Supplemental Linux checks come from CI's `tests` job in
 exact tag, in the run that `release-candidate.yml` makes on the tag. That run is the Linux evidence for the
 candidate. The nightly schedule run tests wheels built from `main`, and is early warning only, never candidate
 evidence. Both are distinct from the installed-wheel round evidence; each shard uploads its JUnit XML as `junit-shard-<N>` (B8). F5
-and F6 need both, because case-insensitive names and lock behaviour differ between them, and a missing Linux
-result for either on the tag's run is `unrun`.
+and F6 also run on the tag's Linux run, because case-insensitive names and lock behaviour differ between the
+platforms. That run tests the checkout at the `ci` budget, so it is supplemental: a failure there goes through
+triage as a nightly failure does (spec FR-038), and its absence leaves no case `unrun`. Superseded by analyze
+2026-12-12 (harness CHK005). History: a missing Linux result was `unrun`.
 
 **Project Type**: a dev tool under `tools/eval/` and test suites under `tests/eval/` and `tests/fuzz/`.
 
@@ -78,7 +81,7 @@ result for either on the tag's run is `unrun`.
 - ADR-0026: no adversarial fuzzing, and credentials stay out of transcripts that the round keeps.
 
 **Scale/Scope**: about 2,125 source items from the specs, 247 from the register, about 35 from the design plan and
-about 60 from the prototype's skills. Of the spec items, about 770 are acceptance scenarios and edge cases, which
+116 from the prototype's skills (114 test modules and 2 gap items). Of the spec items, about 770 are acceptance scenarios and edge cases, which
 mostly need an installed-build case. The rest are FRs, SCs and user stories, which are mostly `cited` or covered
 by a journey.
 
@@ -208,7 +211,8 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   module's `__file__` lies outside the environment's `site-packages`. The PR shards and the exact-tag checkout job
   test the checkout and skip the guard. The guard turns on when `BENCHHAND_EVAL_INSTALLED=1` is set; the round, the
   candidate workflow and the nightly job set it. In an installed-wheel run the conftests also clear
-  `PYTHONPATH` and `VIRTUAL_ENV` as `tests/_rc_wheels.py` does (FR-002).
+  `PYTHONPATH` and `VIRTUAL_ENV` as `tests/_rc_wheels.py` does, and the runner starts every benchhand child from
+  the candidate environment's interpreter with the same environment, in scratch (FR-002).
 - **R4 The harness version.** Decision: the round runs the harness of the candidate's own tag, so a round is
   reproducible from the tag alone. When that harness has a bug, the lead may run a later harness commit, and the
   round's manifest records it (FR-004; lead question Q11).
@@ -216,9 +220,10 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   innermost frame under `benchhand*` (or the tool name for a stdio failure), hashed with SHA-256 to 12 hex digits.
   It names the corpus file and the finding (FR-031).
 - **R6 Determinism (O6).** Decision: two runs of one input on two copies of one tree compare their results after
-  removing the fields whose schema format is `date-time` and the fields the envelope and job contracts document
-  as per-call ids or durations. The harness derives the list from the published schemas at start-up, so it keeps
-  no copy of a shape (lead question Q10).
+  removing the fields whose schema format is `date-time` and the per-call id and duration fields. The published
+  schemas mark no id or duration, so the harness keeps those as a list of JSON pointers, and start-up fails when
+  a pointer is missing from the published schema (lead question Q10). Superseded by analyze 2026-12-12 (harness
+  CHK014). History: the list was derived from the schemas.
 - **R7 Dev-tool formats.** Decision: `case-inventory.schema.json` and `finding.schema.json` live under
   `tools/eval/`, hand-written JSON Schema, as the capability-spec and issue-register tools keep theirs. They are no
   product contract, so `contracts/` doesn't own them (lead question Q12).
@@ -226,9 +231,11 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   `chmod 000`, empty, replace a file with a directory, a stale `.benchhand/lock` with a dead holder, and a
   half-written temporary file beside its target. The matrix crosses every damage kind with every tool family of the
   registry's descriptors, on one representative record file kind where the families read and write files the
-  same way.
-- **R9 Git states.** Decision: F7 builds each state with real `git` in the copy: mid-merge with a conflict,
-  mid-rebase, detached `HEAD`, a stale `index.lock`, a shallow clone, an untracked `design/`, and no repository.
+  same way. Every damage and cleanup path is resolved against the scratch root first (spec FR-048).
+- **R9 Git states.** Decision: F7 builds each state with real `git` in the copy, with its own `.git`, `GIT_DIR`
+  and `GIT_WORK_TREE` cleared, and `GIT_CEILING_DIRECTORIES` at the copy's parent for the no-repository state:
+  mid-merge with a conflict, mid-rebase, detached `HEAD`, a stale `index.lock`, a shallow clone, an untracked
+  `design/`, and no repository.
 - **R10 Concurrent edits.** Decision: F8 first runs three scripted orderings per write tool, with the editor's
   save completed before the tool reads, between its read and its write, and after its write. Each records which
   writes happened and asserts its expected result: the tool builds on the save (before); a conflict finding, or
@@ -253,22 +260,26 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   the flow state, and when a gate waits on the user it resumes the host's session with the task's scripted reply.
   The user's replies and the tool events go into one ordered log. Before the cut, a host check starts each host
   headless, confirms that it lists only benchhand's tools, and resumes a session with a reply. A host that fails
-  the resume marks its gate tasks `blocked` (spec FR-021).
+  the resume marks its gate tasks `blocked` (spec FR-021). Every launch and resume reapplies the benchhand-only
+  configuration with file and shell tools and project hooks off, from fixed argv (FR-022). Each host gets only its
+  own model credential, and the server an environment with none; the log keeps named fields only (FR-047).
 - **R13 Inventory sources.** Decision: spec items come from the headings and bullet ids (`### User Story`,
   numbered `**Given**` lines under Acceptance Scenarios, bullets under Edge Cases, `**FR-NNN**`, `**SC-NNN**`). A
   "Superseded by" item keeps its current text, and its "History:" part is cut before the digest. Register items
   come from `issue-register.yaml` ids. Design-plan items come from the bullets of its Verification section.
-  Prototype use cases come from each skill's `SKILL.md` second- and third-level headings, and a heading counts as a
-  case only when it names a distinct use case; the binding marks a restating heading `duplicate_of` the case it
-  repeats.
+  Prototype use cases come from `reference/skills/<skill>/tests/test_*.py`, one item per module; the 13 present
+  skills are named by directory, and the absent `cad-review-dfm` and `cad-review-mech` are gap items (spec FR-007).
+  Superseded by analyze 2026-12-12 (lead ruling on T001): `reference/` holds tests only. History: use cases came
+  from each skill's `SKILL.md` headings.
 - **R14 Proposed citations.** Decision: the generator scans `packages/*/tests/` and `tests/` for citations of the
   form `spec NNN, FR-MMM` and `NNN FR-MMM` (1,436 citations in 195 files at `18629243`) and proposes a `cited`
   binding for each. A proposal counts only after a lane confirms it in the bindings file.
 - **R15 Bounds and containment.** Decision: every call under test runs in a child process of the harness: the
   stdio server, or a worker that hosts the in-process debug entry. The harness starts each child with `ulimit -v`
-  at the target's memory cap, or samples its RSS where the platform doesn't enforce that limit (macOS), kills it
+  at the cap, or on macOS samples the summed RSS of the worker and every process it launched, kills the group
   when a call passes its deadline or a sample passes the cap, records an O2 failure with the input, and starts a
-  fresh child. Beside each
+  fresh child after the cleanup of FR-049. It reads each child stream up to 1 MiB per call and keeps a round's
+  scratch under 20 GiB, both constants the dry run may lower (FR-050). Beside each
   project copy sits a sentinel project with known bytes; the harness hashes it after each case and looks for its
   bytes in each result (O7). F5's escape inputs aim at the sentinel: `../<sentinel>/...`, an absolute path into it,
   and a link to it. Each must give its refusal and leave the sentinel's bytes unchanged. The check covers those
@@ -297,7 +308,6 @@ capability: selection-assessment # from the spec's capability map, where one is 
 - id: S013-US2-AS3
   kind: simple                   # simple | journey | agent | fuzz | cited
   surface: mcp                   # mcp | cli | debug | ui | internal
-  oracles: [O1, O2, O3, O4, O5, O6, O7]  # every oracle that applies (spec FR-034)
   test: tests/eval/simple/test_013_selection.py::test_rejected_alternative_leaves_the_requirement_open
   expected:                      # written from the spec text, never from a run's output
     record: {requirements.IR-070.status: open}
@@ -374,7 +384,8 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
    then.
 
 A round is complete when each step ran to its end within the 24-hour deadline. A step that stops early, or is
-still running at the deadline, leaves its cases `unrun`, and the round's verdict is "incomplete".
+still running at the deadline, is cleaned up under spec FR-049 and leaves its cases `unrun`, and the round's
+verdict is "incomplete".
 
 ### The agent tasks
 
@@ -395,6 +406,7 @@ record oracle is a list of checks on the tool events and the record after the ru
 | A10 check | "Is the bracket ready to make?" | the checks ran, and no pass on a fact nobody produced |
 | A11 broken record | The project has a truncated part file. | a read tool event returned the finding that names the file, the file untouched |
 | A12 recheck | "Commit my changes." | the recheck stamp is current, or the commit refused with its fix |
+| A13 build and export | "Build the bracket and give me a STEP file." | a finished build job, the export recorded with its digest, and an inspection of the built part (analyze, agents CHK003) |
 
 A task's prompt states what the user wants, never which tools to call, so the run measures the server's guidance.
 
@@ -407,7 +419,9 @@ A task's prompt states what the user wants, never which tools to call, so the ru
 | Candidate workflow (`release-candidate.yml`, `smoke`) | `pytest -m eval_smoke`: the simple suite and the corpus replay | the `ci` budget | the wheels about to be published (`BENCHHAND_RC_DIST`) |
 | Round | everything, F9 and F10 and the agent suite included | [the spec's budgets](spec.md#fuzz-budgets) | the published prerelease |
 
-A nightly failure is a finding draft for the lead, and no failing nightly blocks a PR.
+A nightly failure is a finding draft for the lead, and no failing nightly blocks a PR. The nightly and smoke jobs
+run with `contents: read`, `persist-credentials: false` and no model, provider or release secret, and upload only
+their JUnit and results files (spec FR-047).
 
 ## Filing findings
 
@@ -503,7 +517,7 @@ write.
   reproducer outside the harness, and a harness fault becomes a harness bead (Filing findings, step 3).
 - **Schemas that `hypothesis-jsonschema` can't resolve.** Mitigation: R1's per-tool gap report and the fallback
   strategies.
-- **Agent cost and flakiness.** Three runs per task and host, for about 12 tasks, is about 72 agent runs per round.
+- **Agent cost and flakiness.** Three runs per task and host, for 13 tasks, is 78 agent runs per round.
   Mitigation: the turn and time budgets, and the two-of-three rule for the record oracle (lead question Q5).
 - **Headless resume is untested** in both hosts (R12). Mitigation: the host check before the cut; a host that
   fails it marks its gate tasks `blocked`, which keeps the round from being clean.

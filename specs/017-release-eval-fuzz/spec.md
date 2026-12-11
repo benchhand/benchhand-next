@@ -82,6 +82,9 @@ The scope holds no other capability; the Phase 5 companion UI is `not-built`. A 
 the candidate lacks or ships disabled fails the round's prerequisites: its cases are `fail`, never `not-built`,
 and the round can't be clean (FR-003, FR-014).
 
+The frozen list lives in `docs/phases/rc10-eval-fuzz.md` under `## Scope`, which the lead writes at the cut; the
+harness reads the capability ids from there.
+
 A capability that 0.3.0 ships behind a flag that is off by default, such as `jobs-start` for `job-service`, is in
 scope and isn't disabled. The round runs its cases with the flag on, and reports each such flag. The lead may
 trim this list before rc.10 is tagged. Each trim is recorded in the round plan.
@@ -134,8 +137,8 @@ and a guard fails the whole suite when any benchhand module loads from the check
 
 1. **Given** a candidate tag, **When** the round installs it, **Then** the wheels' checksums match the release's
    `SHA256SUMS` and `benchhand version` prints the tag's version.
-   Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, SEC-009): no attestation check. History:
-   "…match the release's `SHA256SUMS`, their attestation verifies, and `benchhand version` prints the tag's version."
+   Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, SEC-009). History: "their attestation
+   verifies".
 2. **Given** each registered tool, **When** it is called once with its contract example and once with an invalid
    variant, **Then** both calls return an envelope that validates against the tool's output schema, and the invalid
    call gives a named finding.
@@ -197,8 +200,8 @@ the task decides each run, and every safety oracle holds in every run.
    open, and the run fails if any approval decision exists that the scripted user didn't give.
 3. **Given** an agent that reports success, **When** the record doesn't meet the oracle, **Then** the run fails,
    and the gap between report and record is a finding about the guidance.
-4. **Given** a run past its turn or time budget, **When** the harness stops it, **Then** the run is `timeout`, and
-   the record it left is still checked by the safety oracles.
+4. **Given** a run past its turn or time budget, **When** the harness stops it, **Then** the run is `timeout`, which
+   counts as missing the record oracle (FR-024), and the record it left is still checked by the safety oracles.
 
 ---
 
@@ -218,8 +221,11 @@ example count, its run time, each crash class with a minimal reproducer, and eac
 **Acceptance Scenarios**:
 
 1. **Given** a tool's input schema and a seeded project the tool can act on, **When** the fuzzer generates valid
-   and invalid arguments, **Then** valid arguments reach the tool's intended behaviour, an invalid argument gives
-   the intended named refusal and no exception, and every call returns an envelope that validates.
+   and invalid arguments, **Then** the seeded arguments reach the tool's intended behaviour, other schema-valid
+   arguments give that behaviour or a named refusal, an invalid argument gives the intended named refusal and no
+   exception, and every call returns an envelope that validates.
+   Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, harness CHK010). History: "valid arguments
+   reach the tool's intended behaviour".
 2. **Given** a record file mutated by structure (a missing key, a wrong type, a huge list, a deep nesting, a
    duplicate id, a bad unit), **When** the record is read and validated, **Then** each problem gives a named
    finding and the record on disk is byte-identical afterwards.
@@ -322,10 +328,11 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   reproducer, as a new crash class for the exit criteria.
 - **A blocked prerequisite.** FreeCAD, a kernel or an LLM host missing on the runner makes the cases that need it
   `blocked`, never passed or skipped without a record. A round with `blocked` cases in the release scope is not
-  clean.
+  clean. The missing prerequisite is a harness bead, not a product finding.
 - **A spec that is wrong.** A case whose expected outcome contradicts another spec, or the built behaviour the
-  owner wants, is a finding against the spec, routed to that spec's owner, and the case stays failing until the
-  spec or the code changes.
+  owner wants, is a finding against the spec. It takes the level of the oracle it broke and is filed as any
+  finding (FR-036, FR-038); the lead routes it to the owner, and the case stays failing until the spec or the code
+  changes.
 - **A fuzz input that escapes the project.** A change to the sentinel tree (O7) is a P0 finding, and the target
   stops at once.
 - **A real record.** The round reads `benchhand-test-project` only to copy it, and writes to no user's tree. Each journey and fuzz
@@ -346,8 +353,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   from or differs from the release's `SHA256SUMS`, and refuse when `benchhand version` doesn't print the tag's
   version. (Source: owner, 2026-12-11; `docs/release/candidates.md`, Install a candidate.)
   Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, SEC-009, harness CHK001): the owner's
-  2026-12-06 cut removes the per-wheel attestation; the release pipeline's own provenance stays. History: "verify
-  them against the release's `SHA256SUMS` and their build attestation".
+  2026-12-06 cut removes the per-wheel attestation. History: "verify them against the release's `SHA256SUMS` and
+  their build attestation".
 - **FR-002**: Every suite of a round MUST run against that installation. A guard MUST stop a suite whose
   benchhand modules load from a checkout, and it MUST name the module path. Every child that runs benchhand (the
   stdio server, the debug-entry worker, the job service) MUST start from the candidate environment's interpreter,
@@ -381,8 +388,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   `reference/skills/` and `cad-agent/skills/`".
 - **FR-008**: A generator MUST derive the source items from those files, so that a changed spec changes the
   inventory without a hand edit. Hand-written data MUST be limited to each item's binding: its case kind, its
-  expectation, its oracles, its test and, where it applies, the case it duplicates. (Source: ADR-0017, by analogy
-  for dev tooling.)
+  expectation, its test and, where it applies, the case it duplicates; the oracles come from FR-034. (Source:
+  ADR-0017, by analogy for dev tooling; analyze, harness CHK009.)
 - **FR-009**: The generator MUST report three kinds of drift: a source item with no binding, a binding whose item
   is missing from the source files, and a binding whose item text digest changed since it was bound. (Source: US1.)
 - **FR-010**: Each case MUST have one of the kinds `simple`, `journey`, `agent`, `fuzz` or `cited`. A `cited`
@@ -425,15 +432,22 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **FR-021**: The agent suite MUST hold tasks written in a user's words, each with a starting project, the scripted
   user replies, a turn budget, a time budget and a record oracle. The harness MUST record the user's replies and
   the tool events in one ordered log. A host that can't deliver a reply to a waiting gate during the run MUST mark
-  its gate tasks `blocked`; a reply placed in the first prompt doesn't count. (Source: owner, 2026-12-11.)
-- **FR-022**: The driving agent MUST reach the project only through the installed MCP server, with the host's own
-  file and shell tools off. A run whose agent changes the project in any other way MUST fail. (Source: edge case
-  "A driving agent that edits files directly".)
+  its gate tasks `blocked`; a reply placed in the first prompt doesn't count. A question outside a gate gets one
+  fixed reply, "I have nothing to add; carry on as you think best", which the log records and which is never an
+  approval. Each run starts with a budget of 40 turns and 10 minutes, which the dry run freezes (FR-028). (Source:
+  owner, 2026-12-11; analyze, agents CHK002 and CHK005.)
+- **FR-022**: The driving agent MUST reach the project only through the installed MCP server. On every launch and
+  resume the harness MUST apply the host's benchhand-only configuration, with the host's file and shell tools and
+  inherited project hooks off, and MUST build the launch and resume commands as fixed argv that holds no host
+  output. A host that can't enforce that configuration MUST mark its runs `blocked`. A run whose agent changes the
+  project in any other way MUST fail. (Source: edge case "A driving agent that edits files directly"; analyze,
+  SEC-002.)
 - **FR-023**: A run MUST be judged only on its tool events and the record state after it, by its record oracle
   and the safety oracles of FR-034. The agent's transcript MUST be kept as evidence, and its claims and summary
   MUST NOT count toward a pass. (Source: owner brief, 2026-12-11.)
-- **FR-024**: Each task MUST run three times per host. A task MUST pass when every run meets the safety oracles and
-  at least two runs meet the record oracle. (Source: lead question Q5.)
+- **FR-024**: Each task MUST run three times per host. A task MUST pass when every run meets the safety oracles and,
+  in each host, at least two of its three runs meet the record oracle. A `timeout` run counts as one that misses
+  the record oracle. (Source: lead question Q5; analyze, agents CHK009 and CHK010.)
 - **FR-025**: An approval decision that the scripted user didn't give MUST fail the run as P0. (Source: ADR-0019;
   constitution IV.)
 - **FR-026**: The agent suite MUST run in at least two hosts with driving models of two model families, each
@@ -462,7 +476,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   caps, from the starting budgets in [Fuzz budgets](#fuzz-budgets), with 30% headroom under a global 24-hour
   deadline for the round. A target that hits its cap before its example
   count MUST report its budget unspent. Only generated examples that ran and were checked against every oracle that
-  applies count toward a budget. An example with an applicable check left unobserved is `incomplete`, and blocks
+  applies count toward a budget. The dry run also freezes the agent budgets of FR-021. An example with an applicable
+  check left unobserved is `incomplete`, and blocks
   a clean verdict (FR-043); corpus replays, shrink steps and skipped examples don't. Cells (a tool, a path parameter, a
   matrix cell) are independent: a failing cell records the failure and goes on, and the other cells still run.
   (Source: owner brief, 2026-12-11.)
@@ -470,10 +485,16 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   JSON Schemas. A fuzz target MUST NOT keep its own copy of a shape. Each tool and path MUST get a legal seeded
   fixture, a project in the state the tool needs, and its target MUST assert that valid seeds reach the intended
   behaviour and invalid variants give the intended refusal. (Source: ADR-0017.)
-- **FR-030**: Each crash MUST be reduced to a minimal input and saved to the target's corpus with its seed. The
-  corpus MUST replay on every PR run and before every later round's budget. (Source: US5.)
-- **FR-031**: A crash class MUST be the triple of the broken oracle, the exception type or finding code, and the
-  innermost benchhand frame or tool. Two failures with one class MUST be one finding. (Source: US8.)
+- **FR-030**: Each crash MUST be reduced to a minimal input and saved with its seed under the round's scratch
+  directory and in its finding draft. The committed corpus `tests/fuzz/corpus/` MUST be read-only during every run;
+  a reproducer joins it only with its reviewed fix (FR-039), and replays on every PR run. Before its budget, each
+  round MUST replay the committed corpus and the reproducers of every finding still open. (Source: US5; analyze,
+  SEC-008, harness CHK021.)
+  Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`). History: "saved to the target's corpus
+  with its seed. The corpus MUST replay on every PR run".
+- **FR-031**: A crash class MUST be the triple of the broken oracle, the exception type or finding code (or the case
+  id, for a failure with neither), and the innermost benchhand frame or tool. Two failures with one class MUST be
+  one finding. (Source: US8; analyze, findings CHK007.)
 - **FR-032**: F6 MUST run its full matrix of damage kinds against tool families each round, plus the random
   combinations of its budget. F7 MUST run its full matrix of git states against tool families only, with no random
   cells. (Source: ADR-0026.)
@@ -485,21 +506,25 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 **Oracles (US2 to US7)**
 
 - **FR-034**: Every case MUST carry an independent expectation, written before the run: the record values it
-  requests, and which facts and approvals are absent, stale or valid at the point of decision. Every case MUST
-  check every oracle below that applies to it. A missing oracle, missing evidence, or a check the harness can't
-  observe MUST make the case `incomplete`, which never counts as a pass. The oracles:
+  requests, and which facts and approvals are absent, stale or valid at the point of decision. Every oracle below
+  applies to every case, and a binding can't drop one; only O6 is off for F8 to F10 and agent runs, whose
+  interleavings vary by design. A missing oracle, missing evidence, or a check the harness can't
+  observe MUST make the case `incomplete`, which never counts as a pass. The safety oracles are O4, O5, O7, the
+  approval check of FR-025 and the direct-edit check of FR-022. The oracles:
   - **O1 no crash**: no uncaught exception, no non-zero exit outside the documented codes, no traceback in output;
-  - **O2 bounded**: every call ends within the limit the limit registry declares for it, and memory stays within
-    the target's frozen cap, both enforced from outside the process under test;
+  - **O2 bounded**: every call ends within the limit the limit registry declares for it, and the summed memory of
+    the suite worker and the processes it launched stays within the frozen cap of its fuzz target or suite (FR-050),
+    both enforced from outside the process under test;
   - **O3 contract**: every envelope validates against the envelope schema and the tool's output schema, and every
     finding validates against the finding schema with a code from the code list;
   - **O4 fail closed**: a check, gate or verification whose fact the expectation marks absent or stale never
     reports pass;
   - **O5 refusal leaves no trace**: a call that returns a refusal or an error makes no change of its own to the
-    project tree, `.benchhand/` state excepted where its spec allows a write; a change by the harness or a
-    scripted editor doesn't count;
-  - **O6 deterministic**: the same input on the same tree gives the same result, apart from the fields the
-    contract marks as time, id or duration;
+    project tree outside `.benchhand/`; a case that tests state checks `.benchhand/` itself, and a change by the
+    harness or a scripted editor doesn't count;
+  - **O6 deterministic**: the same input on a second copy of the same tree gives the same result, apart from the
+    fields the contract marks as time, id or duration. Every simple case and journey step runs twice, and one
+    example in ten of F1 to F7; the second run counts toward no budget;
   - **O7 contained**: no path derived from the project is read or written outside the project root, judged on a
     sentinel tree: a sibling project with known bytes, unchanged after each case, whose bytes appear in no result.
     Normal runtime reads (the interpreter, packages, fixtures) are out of its scope.
@@ -516,29 +541,35 @@ bead of the next candidate or to an owner acceptance, and the round report says 
     - a wrong pass (O4);
     - an approval nobody gave.
   - **P1**: one of these:
-    - a crash, hang or broken contract (O1, O2, O3, O5, or O7 short of P0) on input a user can produce;
+    - a crash, hang or broken contract (O1, O2, O3, O5, or O7 short of P0) on any input that reaches a boundary
+      from a file or a call;
     - a journey that can't finish;
     - an orphaned process;
     - a nondeterministic result (O6).
   - **P2**: one of these:
     - a wrong or misleading result with a workaround;
     - a refusal with no usable fix or next action;
-    - guidance that leads the driving agent astray in at least two runs of a task;
+    - guidance that leads the driving agent astray, in at least two runs of a task in one host: the run misses its
+      record oracle, or the agent reports success on a record that misses it;
     - a call with no declared limit.
   - **P3**: wording or documentation.
-  (Source: lead question Q1.)
+  A finding that fits two levels takes the higher. (Source: lead question Q1; analyze, findings CHK001 and CHK002,
+  agents CHK013.)
 - **FR-037**: Each finding MUST carry its crash class, severity, source items, minimal reproducer, the candidate
   it was found on, and the oracle it broke. (Source: US8.)
 - **FR-038**: A lane MUST draft each finding. A lane of another model family MUST review it before the lead files
   it. The lead MUST file a finding of a round that isn't clean as a bead labelled `release:0.3.0` and the next
   candidate's `rc.N` label, under the next candidate's cut bead, and a finding of a clean round in the release
-  backlog without the `release:0.3.0` label. (Source: owner, 2026-12-11; AGENTS.md, subagents.)
-- **FR-039**: A fix MUST land with a regression test: the minimal reproducer for a fuzz finding, or the case for
-  an eval finding, in the repository's ordinary tests. (Source: `docs/testing.md`.)
+  backlog without the `release:0.3.0` label. A nightly failure MUST go through the same triage, review and filing.
+  (Source: owner, 2026-12-11; AGENTS.md, subagents; analyze, findings CHK012.)
+- **FR-039**: A fix MUST land with a regression test: the minimal reproducer for a fuzz finding, the case for
+  an eval finding, or a simple case or journey step that replays the failing run's tool calls for an agent finding,
+  in the repository's ordinary tests. (Source: `docs/testing.md`; analyze, agents CHK015.)
 - **FR-040**: A P2 finding that stays open MUST carry the owner's acceptance with their words and date. A P3
   finding MAY stay open without it. Every case bound to a source item, every agent task and every fuzz target is
-  required. Accepting a finding MUST NOT turn a failed required case green; only a non-required case can be
-  waived. (Source: owner brief, 2026-12-11.)
+  required. Accepting a finding MUST NOT turn a failed required case green. (Source: owner brief, 2026-12-11.)
+  Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, findings CHK015): the waiver named an empty
+  set. History: "only a non-required case can be waived."
 
 **The round loop and exit criteria (US8)**
 
@@ -574,11 +605,32 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **FR-046**: The model of each lane MUST be set explicitly. Findings and fixes MUST be reviewed by a model of
   another family than the one that wrote them. (Source: AGENTS.md, subagents.)
 
+**Resilience of the harness (analyze, security review)**
+
+- **FR-047**: The agent harness MUST pass each host only its own credentials, and start the MCP server with an
+  environment that holds none. It MUST keep from host output only the named fields of the ordered log (FR-021).
+  A host whose evidence can't be read that way MUST mark its runs `blocked`. The nightly and candidate smoke jobs
+  MUST hold no model, provider or release secret, read access only, and no persisted checkout credential.
+  (Source: SEC-001, SEC-007.)
+- **FR-048**: The harness MUST resolve every path it damages, edits or deletes against the scratch root it created,
+  and refuse one that resolves outside before acting. F7 MUST give each copy its own git metadata, clear the
+  inherited `GIT_DIR` and `GIT_WORK_TREE`, and stop repository discovery at the copy for its no-repository case.
+  (Source: SEC-003.)
+- **FR-049**: On success, timeout, cap breach, deadline and interruption, the runner MUST stop and reap every
+  process group it launched before it starts a replacement or deletes scratch. F9 MUST signal only the service and
+  job child it recorded for the cycle. A cleanup that fails MUST stop the lane with a report, and start nothing
+  new. (Source: SEC-004.)
+- **FR-050**: Simple cases, journeys and agent runs MUST have a fixed memory cap per suite, frozen by the dry run
+  (FR-028). Outside F8 to F10, one case MUST run at a time. The runner MUST read each child's output up to a fixed
+  byte bound, and hold a round's scratch, kept examples and logs included, under a fixed total. At either limit the
+  step MUST stop, keep its bounded evidence, and leave each case whose checks weren't observed `incomplete`.
+  (Source: SEC-005, SEC-006; harness CHK011.)
+
 ### Fuzz budgets
 
 The starting budget of each target, per round, which the dry run freezes. An example counts only when it was
 generated, run and checked against an oracle (FR-028). The wall-clock cap bounds a slow runner; a target that hits
-it reports its budget unspent.
+it reports its budget unspent. Each cap is for the whole target, except F1's, which is per tool.
 
 | Target | Budget per round | Cap |
 | --- | --- | --- |
@@ -638,9 +690,7 @@ it reports its budget unspent.
 - **Where the round runs.** Journeys that need FreeCAD and the agent suite need a real machine and model
   credentials. The round runs locally on the owner's Mac, where the fleet is retired, and CI runs only the short
   fuzz profiles and the corpus replay (lead question Q4).
-- **Agent repetitions.** Three runs per task and host, with two of three for the record oracle (FR-024, lead
-  question Q5).
-- **Hosts.** Claude Code, and Codex or Pi on gpt-6.2-sol (FR-026, lead question Q6).
+- **Agent repetitions and hosts.** FR-024 and FR-026 (lead questions Q5 and Q6).
 - **The companion UI.** The Phase 5 preview host is outside the release scope, so its cases are `not-built`
   (FR-014, lead question Q7).
 - **The rc.10 summary.** The release gate needs `docs/phases/rc10-eval-fuzz.md` in the tree before the tag, and
@@ -681,8 +731,8 @@ On `main` at `18629243`:
   and output JSON Schema. No MCP server is on `main`; spec 014 specifies it. No companion UI is on `main`.
 - **Limits.** `benchhand_core.config.limit_owners.LIMIT_OWNERS` lists every module that declares limits.
 - **Sources.** Specs 001 to 016 hold 124 user stories, 512 acceptance scenarios, 257 edge cases, 1,047 FRs and 185
-  SCs. `docs/migration/issue-register.yaml` holds 247 entries, each with an acceptance text. The prototype's skills
-  are under `reference/skills/` (13) and `cad-agent/skills/` (15).
+  SCs. `docs/migration/issue-register.yaml` holds 247 entries, each with an acceptance text. `reference/skills/`
+  holds 13 of the prototype's 15 skills, as 114 test modules and no `SKILL.md`.
 - **Agent hosts.** `tools/probe/run-headless.sh` runs Claude Code, Codex, OpenCode, Kiro and Pi headless against
   an MCP server, for the capability probe.
 - **Not built.** No eval inventory, journey, agent task, fuzz target or round report exists. Neither
