@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts.models.record.decision_schema import DesignDecision, GateDecision
+from benchhand_contracts.models.record.decision_schema import CarryForward, DesignDecision, GateDecision
 from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
 from benchhand_core.flow.decision_index import INDEX_PATH
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
@@ -200,6 +200,29 @@ def test_a_number_above_999_is_refused(empty: Path) -> None:
 BAD_FRONT: dict[str, Callable[[Decision], Decision]] = {
     "blank title": lambda d: Decision(d.slug, d.front.model_copy(update={"title": "  "}), d.body),
     "date not a date": lambda d: Decision(d.slug, d.front.model_copy(update={"date": "soon"}), d.body),
+    "empty chosen options": lambda d: Decision(
+        d.slug, d.front.model_copy(update={"chosen_options": []}), d.body
+    ),
+    "a chosen option twice": lambda d: Decision(
+        d.slug, d.front.model_copy(update={"chosen_options": ["Screw clamp", "Screw clamp"]}), d.body
+    ),
+    "a blank chosen option": lambda d: Decision(
+        d.slug, d.front.model_copy(update={"chosen_options": ["Screw clamp", " "]}), d.body
+    ),
+    "carry-forward with no evidence": lambda d: Decision(
+        d.slug,
+        d.front.model_copy(update={"carry_forward": CarryForward.model_construct(version="v4", evidence=[])}),
+        d.body,
+    ),
+    "carry-forward evidence twice": lambda d: Decision(
+        d.slug,
+        d.front.model_copy(
+            update={
+                "carry_forward": CarryForward.model_construct(version="v4", evidence=["EV-002", "EV-002"])
+            }
+        ),
+        d.body,
+    ),
     "slug with upper case": lambda d: Decision("Upper", d.front, d.body),
     "empty slug": lambda d: Decision("", d.front, d.body),
     "slug ending in a dash": lambda d: Decision("x-", d.front, d.body),
@@ -252,6 +275,73 @@ def test_a_written_record_reads_back_equal_to_its_input(empty: Path) -> None:
         read = store.read_decision(empty, f"{outcome.decision_id}-{decision.slug}.md")
         wanted = as_json(decision.front) | {"id": outcome.decision_id}
         assert (read.slug, as_json(read.front), read.body) == (decision.slug, wanted, decision.body)
+
+
+def test_a_design_decision_records_two_chosen_options_and_a_carry_forward_disposition(lamp_arm: Path) -> None:
+    """IR-084, FR-018 and FR-019: both fields survive a write and a read, in the order they were given."""
+    chosen = design(
+        "Clamp the pivot",
+        chosen_options=["Spring clamp", "Screw clamp"],
+        carry_forward={"version": "v4", "evidence": ["EV-004", "EV-002"]},
+    )
+
+    outcome = write(lamp_arm, chosen)
+
+    assert outcome.written and outcome.decision_id == "DR-011"
+    read = store.read_decision(lamp_arm, "DR-011-clamp-the-pivot.md")
+    front = as_json(read.front)
+    assert front["chosen_options"] == ["Spring clamp", "Screw clamp"]
+    assert front["carry_forward"] == {"version": "v4", "evidence": ["EV-004", "EV-002"]}
+    assert isinstance(read.front, DesignDecision) and read.front.carry_forward is not None
+    assert read.front.carry_forward.version == "v4"
+    record = store.read_record(lamp_arm)
+    assert record.errors == []
+    assert as_json(record.decisions["DR-011"].front) == front
+
+
+def test_each_decision_reads_back_its_own_options_and_carry_forward(empty: Path) -> None:
+    write(
+        empty,
+        design(
+            "Clamp the pivot",
+            chosen_options=["Screw clamp", "Spring clamp"],
+            carry_forward={"version": "v4", "evidence": ["EV-002", "EV-004"]},
+        ),
+    )
+    write(empty, design("Press the pins", chosen_options=["Press fit"]))
+    write(empty, design("Glue the cap", carry_forward={"version": "v5", "evidence": ["EV-007"]}))
+    write(empty, design("Plain decision"))
+
+    read = {
+        decision_id: as_json(store.read_decision(empty, name).front)
+        for decision_id, name in zip(("DR-001", "DR-002", "DR-003", "DR-004"), names(empty), strict=True)
+    }
+
+    assert read["DR-001"]["chosen_options"] == ["Screw clamp", "Spring clamp"]
+    assert read["DR-001"]["carry_forward"] == {"version": "v4", "evidence": ["EV-002", "EV-004"]}
+    assert read["DR-002"]["chosen_options"] == ["Press fit"] and "carry_forward" not in read["DR-002"]
+    assert "chosen_options" not in read["DR-003"]
+    assert read["DR-003"]["carry_forward"] == {"version": "v5", "evidence": ["EV-007"]}
+    assert "chosen_options" not in read["DR-004"] and "carry_forward" not in read["DR-004"]
+
+
+def test_a_retitle_keeps_the_chosen_options_and_the_carry_forward(empty: Path) -> None:
+    write(
+        empty,
+        design(
+            "Clamp the pivot",
+            chosen_options=["Screw clamp", "Spring clamp"],
+            carry_forward={"version": "v4", "evidence": ["EV-002", "EV-004"]},
+        ),
+    )
+
+    outcome = update_decision(boundary(empty), DecisionUpdate("DR-001", title="Clamp the pivot pin"))
+
+    assert outcome.findings == () and outcome.decision is not None
+    front = as_json(store.read_decision(empty, "DR-001-clamp-the-pivot-pin.md").front)
+    assert front["title"] == "Clamp the pivot pin"
+    assert front["chosen_options"] == ["Screw clamp", "Spring clamp"]
+    assert front["carry_forward"] == {"version": "v4", "evidence": ["EV-002", "EV-004"]}
 
 
 def test_the_index_is_not_read_as_a_record(lamp_arm: Path) -> None:
