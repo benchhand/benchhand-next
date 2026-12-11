@@ -27,7 +27,13 @@ import pytest
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
-from benchhand_core.record.impact.compare import Impact, SelectionComparison, UnreadInput, payload
+from benchhand_core.record.impact.compare import (
+    ChangeImpact,
+    Impact,
+    SelectionComparison,
+    UnreadInput,
+    payload,
+)
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
 from benchhand_core.record.impact.reopen import (
     AFFECTED_PARTS_UNRESOLVED,
@@ -387,14 +393,19 @@ def test_the_threshold_and_the_affected_parts_come_from_the_whole_change_set_whe
 # --- an incomplete comparison (FR-070, FR-076) ----------------------------------------------------------------
 
 
-def assert_selection_window(found: Reopened, selection: str) -> None:
-    """The window of an unread selection side: layout, the stage whose gate reads the selection, and one
-    `recheck.comparison_incomplete` finding on the selection input."""
-    assert Stage.layout in found.recheck_stages
-    assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, selection)]
+def assert_emitted_window(shown: ChangeImpact, stages: tuple[Stage, ...], selection: str) -> None:
+    """The emitted `recheck` of an unread selection side: incomplete, with exactly `stages` as its window, which
+    holds layout, the stage whose gate reads the selection, and one `recheck.comparison_incomplete` finding, on
+    the selection input."""
+    assert shown.recheck.status.value == "incomplete"
+    assert [stage.value for stage in shown.recheck.stages] == [stage.value for stage in stages]
+    assert Stage.layout in stages
+    assert [item.path for item in shown.findings if item.code == COMPARISON_INCOMPLETE] == [selection]
 
 
 def test_an_unreadable_earlier_selection_side_puts_the_selection_stages_in_the_window(lamp_arm: Path) -> None:
+    """With the earlier side unread the current digest still matches, so only the emitted window stops the
+    layout gate (FR-076). That side was not compared at all, so the window is every stage up to layout."""
     record_assessment(lamp_arm)
     build(lamp_arm)
     unreadable_snapshot_selection(lamp_arm)
@@ -402,10 +413,8 @@ def test_an_unreadable_earlier_selection_side_puts_the_selection_stages_in_the_w
     earlier, current = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
     impact = compared(lamp_arm, earlier, current)
     found = reopened(lamp_arm, impact, earlier, current)
-    assert found.recheck_stages == UP_TO_LAYOUT, "the earlier side was not compared at all"
     assert found.proposed_recheck_from is None, "no change is proved"
-    assert_selection_window(found, f"{SNAPSHOT}/{SELECTION}")
-    assert payload(impact, found).recheck.status.value == "incomplete"
+    assert_emitted_window(payload(impact, found), UP_TO_LAYOUT, f"{SNAPSHOT}/{SELECTION}")
 
 
 def test_an_unreadable_earlier_selection_with_a_purpose_change_keeps_intent_in_the_emitted_window(
@@ -420,13 +429,10 @@ def test_an_unreadable_earlier_selection_with_a_purpose_change_keeps_intent_in_t
     earlier, current = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
     assert isinstance(earlier, NoSide)
     impact = compared(lamp_arm, earlier, current)
-    shown = payload(impact, reopened(lamp_arm, impact, earlier, current))
-    assert shown.recheck.status.value == "incomplete"
-    assert [stage.value for stage in shown.recheck.stages] == [stage.value for stage in UP_TO_LAYOUT]
-    assert "intent" in [stage.value for stage in shown.recheck.stages]
-    assert [found.path for found in shown.findings if found.code == COMPARISON_INCOMPLETE] == [
-        f"{SNAPSHOT}/{SELECTION}"
-    ]
+    assert Stage.intent in UP_TO_LAYOUT
+    assert_emitted_window(
+        payload(impact, reopened(lamp_arm, impact, earlier, current)), UP_TO_LAYOUT, f"{SNAPSHOT}/{SELECTION}"
+    )
 
 
 def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_window(lamp_arm: Path) -> None:
@@ -441,10 +447,8 @@ def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_w
     earlier = sealed_v1(lamp_arm, current.record)
     impact = compared(lamp_arm, earlier, current)
     found = reopened(lamp_arm, impact, earlier, current)
-    assert found.recheck_stages == (Stage.layout,)
     assert found.proposed_recheck_from == Stage.layout
-    assert_selection_window(found, f"design/{SELECTION}")
-    assert payload(impact, found).recheck.status.value == "incomplete"
+    assert_emitted_window(payload(impact, found), (Stage.layout,), f"design/{SELECTION}")
 
 
 @pytest.mark.parametrize(
