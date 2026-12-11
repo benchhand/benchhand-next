@@ -252,6 +252,19 @@ def test_the_window_reads_a_one_shot_iterable_of_domains_once() -> None:
     assert recheck_window(iter(("geometry",)), Stage.layout, TEST_FLOW) == (Stage.layout,)
 
 
+def test_an_explicit_empty_unread_input_gets_its_finding_at_design(lamp_arm: Path) -> None:
+    """A directly built unread input with an empty path is still an input: its finding is filed at `design` and
+    quotes the empty path, never dropped as if no input were named."""
+    side = read_side(lamp_arm)
+    impact = in_process(status="incomplete", incomplete=(UnreadInput("", ()),))
+
+    found = reopen(impact, side, side, TEST_FLOW)  # payload refuses an empty input, as the contract requires
+
+    incomplete = [f for f in found.findings if f.code == "recheck.comparison_incomplete"]
+    assert [f.path for f in incomplete] == ["design"]
+    assert "'' could not be read" in incomplete[0].message
+
+
 def test_an_unread_input_a_finding_cannot_hold_widens_and_is_reported_at_design(lamp_arm: Path) -> None:
     """A directly built unread input whose path a finding refuses (a `..` component) never makes `reopen` raise:
     the window widens to every stage up to `flow.stage` and its one finding is filed at `design`."""
@@ -646,7 +659,8 @@ def test_a_refused_guideline_with_a_part_that_does_not_read_says_its_subjects_ar
     lamp_arm: Path,
 ) -> None:
     """A part.yaml of the current record that doesn't read leaves its part number unknown, so the subjects of
-    each unread input other than the selection are unknown, never a short list."""
+    each unread input other than the selection are unknown, never a short list. The parts that did read are kept
+    among them, so a readable part is still named."""
     built_with_ledger(lamp_arm)
     record = load_record(lamp_arm)
     add_unlinked_part(lamp_arm)
@@ -659,6 +673,9 @@ def test_a_refused_guideline_with_a_part_that_does_not_read_says_its_subjects_ar
     shown = payload(impact, reopened(lamp_arm, impact, earlier, current))
     findings = [found for found in shown.findings if found.code == COMPARISON_INCOMPLETE]
     assert findings and len(findings) == len(impact.incomplete)
-    assert all("may affect unknown subjects," in found.message for found in findings)
-    assert current.parts is None
+    assert all("may affect unknown subjects, at least " in found.message for found in findings)
+    assert not current.parts_complete
+    assert "LMP-0001" in current.parts and UNLINKED not in current.parts
     assert all(unread.subjects_unknown for unread in impact.incomplete)
+    assert all(any("LMP-0001" in subject for subject in unread.subjects) for unread in impact.incomplete)
+    assert all("LMP-0001" in found.message for found in findings)

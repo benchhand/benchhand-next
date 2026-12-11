@@ -240,8 +240,8 @@ def _unread_inputs(
 ) -> tuple[UnreadInput, ...]:
     """Each input the findings of an unread side or document name, with the subjects it might affect on the sides
     that were read: the decision-bearing parts for the selection document, and for any other input every subject,
-    with each part a side that was not formed read (`NoSide.parts`), whose subjects are unknown when it did not
-    read them all (FR-070)."""
+    with each part a side that was not formed read (`NoSide.parts`), and the subjects marked unknown when it did
+    not read them all (FR-070)."""
     paths = dict.fromkeys(found.path for found in unread if found.path)
     if not paths:
         return ()
@@ -250,7 +250,7 @@ def _unread_inputs(
     if not all(path.endswith(_SELECTION_INPUT) for path in paths):
         parts = {fp.subject_key({"PN": pn}) for side in unformed for pn in side.parts or ()}
         every = sorted(set(decided).union(parts, *(side.fingerprints() for side in read)))
-    unknown = any(side.parts is None for side in unformed)
+    unknown = any(not side.parts_complete for side in unformed)
     return tuple(
         UnreadInput(path, tuple(decided))
         if path.endswith(_SELECTION_INPUT)

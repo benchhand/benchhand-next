@@ -107,13 +107,14 @@ class NoSide:
     version (`impact.version_unknown`), which refuses the whole call (FR-064). Otherwise the comparison reports
     the findings (FR-031, FR-070). `since` names the sealed version when its manifest read and its snapshot did
     not, so the comparison still names the version and its carry-forward candidates. `parts` holds the part
-    numbers the current record read before its side failed to form, which an unread input may affect (FR-070),
-    and is None when a part folder did not read, so the parts it may affect are unknown."""
+    numbers the current record read before its side failed to form, which an unread input may affect (FR-070);
+    `parts_complete` is False when a part folder did not read, so those are not all the parts it may affect."""
 
     findings: tuple[Finding, ...]
     refused: bool = False
     since: Since | None = None
-    parts: tuple[str, ...] | None = ()
+    parts: tuple[str, ...] = ()
+    parts_complete: bool = True
 
 
 def _inventory_problems(record: Record, placed: Inventory, findings: list[Finding]) -> tuple[Finding, ...]:
@@ -192,14 +193,13 @@ def current_side(root: Path, record: Record) -> Side | NoSide:
     return replace(found, files={path: file_state(root, path) for path in cited})
 
 
-def _read_parts(read: RecordRead, findings: Iterable[Finding]) -> tuple[str, ...] | None:
-    """The part numbers `read` holds, or None when the parts folder or a part folder did not read, which would
-    leave the list short."""
-    if read.refused_parts or any(
+def _read_parts(read: RecordRead, findings: Iterable[Finding]) -> dict[str, Any]:
+    """The part numbers `read` holds, as `NoSide` fields, with `parts_complete` False when the parts folder or a
+    part folder did not read, which leaves the list short: the parts that did read are kept all the same."""
+    short = bool(read.refused_parts) or any(
         found.path == _PARTS or (found.path or "").startswith(f"{_PARTS}/") for found in findings
-    ):
-        return None
-    return tuple(sorted(read.parts))
+    )
+    return {"parts": tuple(sorted(read.parts)), "parts_complete": not short}
 
 
 def current_read_side(root: Path, read: RecordRead) -> Side | NoSide:
@@ -209,11 +209,11 @@ def current_read_side(root: Path, read: RecordRead) -> Side | NoSide:
     fails to form still names the selection among its findings. No side keeps the part numbers that read."""
     findings = tuple(found for failure in read.errors for found in failure.findings())
     if any(found.path != _SELECTION for found in findings):
-        return NoSide(findings, parts=_read_parts(read, findings))
+        return NoSide(findings, **_read_parts(read, findings))
     found = current_side(root, replace(read, errors=[]).record())
     if isinstance(found, Side):
         return replace(found, unread=findings)
-    return replace(found, findings=(*findings, *found.findings), parts=_read_parts(read, findings))
+    return replace(found, findings=(*findings, *found.findings), **_read_parts(read, findings))
 
 
 def is_version_label(version: str) -> bool:

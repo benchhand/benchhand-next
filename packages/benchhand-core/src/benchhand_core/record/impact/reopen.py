@@ -44,7 +44,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.view import items, mapping
 from benchhand_core.record.finding import Finding, error, pointer
-from benchhand_core.record.impact.compare import Impact
+from benchhand_core.record.impact.compare import Impact, UnreadInput
 from benchhand_core.record.impact.sides import NoSide, Side, is_version_label
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import ASSEMBLY, Occurrence
@@ -198,17 +198,18 @@ def _selection_window(flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]
 
 def _unread_window(
     impact: Impact, before: Side | NoSide, after: Side | NoSide, flow_stage: Stage, table: StageTable
-) -> dict[str, tuple[Stage, ...]]:
+) -> dict[str | None, tuple[Stage, ...]]:
     """Each unread input with the stages it opens (FR-070, FR-076). When the selection document alone is unread
     and the rest of both sides was compared, it opens every stage whose gate reads the selection. Any other
     incomplete comparison, a whole side unread among them, proved nothing about the rest of the record, so each
-    unread input opens every stage at or before `flow_stage` (fail closed)."""
+    unread input opens every stage at or before `flow_stage` (fail closed). An incomplete comparison that names
+    no input opens the same window under the key None, which gets no finding of its own."""
     if impact.status != "incomplete":
         return {}
     stages = _up_to(flow_stage)
     if _selection_only(impact, before, after):
         stages = _selection_window(flow_stage, table)
-    return {unread.input: stages for unread in impact.incomplete} or {"": stages}
+    return {unread.input: stages for unread in impact.incomplete} or {None: stages}
 
 
 def _named(subjects: Sequence[str]) -> str:
@@ -228,20 +229,27 @@ def _finding_path(path: str) -> str:
     return path
 
 
-def _incomplete_findings(impact: Impact, window: Mapping[str, Sequence[Stage]]) -> tuple[Finding, ...]:
-    """One `recheck.comparison_incomplete` finding on each unread input, naming the subjects it may affect, or
-    saying they are unknown, and the stages it opens (FR-070)."""
+def _subjects(unread: UnreadInput) -> str:
+    """The subjects an unread input may affect: named, or unknown, with the ones known to be among them."""
+    if not unread.subjects_unknown:
+        return _named(unread.subjects)
+    return "unknown subjects" + (f", at least {_named(unread.subjects)}" if unread.subjects else "")
+
+
+def _incomplete_findings(impact: Impact, window: Mapping[str | None, Sequence[Stage]]) -> tuple[Finding, ...]:
+    """One `recheck.comparison_incomplete` finding on each unread input, an empty path among them, naming the
+    subjects it may affect, or saying they are unknown, and the stages it opens (FR-070)."""
     unread = {item.input: item for item in impact.incomplete}
     return tuple(
         error(
             COMPARISON_INCOMPLETE,
             _finding_path(path),
             f"the comparison is incomplete: {path!r} could not be read, so it may affect "
-            f"{'unknown subjects' if unread[path].subjects_unknown else _named(unread[path].subjects)}, "
+            f"{_subjects(unread[path])}, "
             f"and stage(s) {', '.join(stages) or 'none'} need a recheck",
         )
         for path, stages in window.items()
-        if path
+        if path is not None
     )
 
 
