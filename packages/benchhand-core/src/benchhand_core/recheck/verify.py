@@ -84,6 +84,7 @@ MALFORMED = "recheck.malformed"
 
 _SUBJECT = "recheck"
 _ORDER = {stage: position for position, stage in enumerate(Stage)}
+_LAST_STAGE = list(Stage)[-1]
 _STAGE_NAMES = frozenset(stage.value for stage in Stage)
 _RERUN = "Run the recheck again, then stamp it with recheck.stamp"
 
@@ -168,15 +169,18 @@ def _read(git: RecheckGit, file: TrackedFile) -> bytes:
 
 def _flow_of(data: bytes) -> _Flow | None:
     """The flow of the judged product record's bytes, None when the record is unreadable. This is the one boundary
-    of that read (fail closed): the bytes must parse to a mapping with a known ``flow.stage``. A ``recheck_from``
-    that is missing or names no stage is None in the flow, FR-063's ``recheck.threshold_missing``, which fails the
-    verdict anyway. Otherwise the whole record is checked against its contract, ``record/product``."""
+    of that read (fail closed): the bytes must parse to a mapping whose ``flow`` is a mapping. The threshold is
+    checked first: a ``recheck_from`` that is missing or names no stage is None in the flow, FR-063's
+    ``recheck.threshold_missing``, whatever ``flow.stage`` holds; an unknown stage then counts as the last stage,
+    so the recheck stays required. Otherwise the whole record is checked against its contract,
+    ``record/product``."""
     try:
         text = data.decode()
         flow = parse_yaml(text)["flow"]
-        stage = Stage(flow["stage"])
-        if flow.get("recheck_from") not in _STAGE_NAMES:
-            return _Flow(stage, None)
+        threshold, stage = flow.get("recheck_from"), flow.get("stage")
+        if not (isinstance(threshold, str) and threshold in _STAGE_NAMES):
+            known = isinstance(stage, str) and stage in _STAGE_NAMES
+            return _Flow(Stage(stage) if known else _LAST_STAGE, None)
         product = document_from_text(documents.PRODUCT, text)
         return _Flow(product.flow.stage, product.flow.recheck_from)
     except Exception:  # noqa: BLE001 - any failure to read the product record refuses (fail closed)

@@ -265,6 +265,31 @@ def test_a_missing_threshold_fails_with_threshold_missing(project: Path) -> None
 
 
 @pytest.mark.parametrize(
+    "flow",
+    [
+        pytest.param("flow:\n  stage: nowhere\n", id="no threshold"),
+        pytest.param("flow:\n  stage: nowhere\n  recheck_from: [ground]\n", id="a list threshold"),
+        pytest.param("flow:\n  stage: [layout]\n  recheck_from: nowhere\n", id="an unknown threshold"),
+    ],
+)
+def test_a_missing_threshold_wins_over_an_unknown_stage_in_each_mode(project: Path, flow: str) -> None:
+    """Ruling 3 of #364: the threshold is checked before the stage, so a product with both faults gets
+    ``recheck.threshold_missing``, and the verdict fails."""
+    product = _product(project)
+    product.write_text(re.sub(r"^flow:\n(?:  .*\n)*", flow, product.read_text(), flags=re.M))
+    git(project, "add", documents.PRODUCT.path)
+
+    staged = _verdict(project)
+    _commit(project)
+    committed = _verdict(project, COMMITTED)
+
+    for verdict in (staged, committed):
+        assert verdict.required is True
+        assert _codes(verdict)[0] == THRESHOLD_MISSING
+        assert verdict.status.value == "fail"
+
+
+@pytest.mark.parametrize(
     "text",
     [
         pytest.param("flow: [\n", id="unparsable"),
