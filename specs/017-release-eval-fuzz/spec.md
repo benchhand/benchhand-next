@@ -328,7 +328,7 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   reproducer, as a new crash class for the exit criteria.
 - **A blocked prerequisite.** FreeCAD, a kernel or an LLM host missing on the runner makes the cases that need it
   `blocked`, never passed or skipped without a record. A round with `blocked` cases in the release scope is not
-  clean. The missing prerequisite is a harness bead, not a product finding.
+  clean. The missing prerequisite becomes a harness bead.
 - **A spec that is wrong.** A case whose expected outcome contradicts another spec, or the built behaviour the
   owner wants, is a finding against the spec. It takes the level of the oracle it broke and is filed as any
   finding (FR-036, FR-038); the lead routes it to the owner, and the case stays failing until the spec or the code
