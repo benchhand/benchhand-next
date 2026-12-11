@@ -82,8 +82,9 @@ The scope holds no other capability; the Phase 5 companion UI is `not-built`. A 
 the candidate lacks or ships disabled fails the round's prerequisites: its cases are `fail`, never `not-built`,
 and the round can't be clean (FR-003, FR-014).
 
-The frozen list lives in `docs/phases/rc10-eval-fuzz.md` under `## Scope`, which the lead writes at the cut; the
-harness reads the capability ids from there.
+The frozen list lives in `docs/phases/rc10-eval-fuzz.md` under `## Scope`, which the lead writes at the cut. A
+round classifies its cases from that section alone. Before the freeze, `just eval-inventory --check` reads only the
+bindings under `tools/eval/`, and accepts a `not-built` binding.
 
 A capability that 0.3.0 ships behind a flag that is off by default, such as `jobs-start` for `job-service`, is in
 scope and isn't disabled. The round runs its cases with the flag on, and reports each such flag. The lead may
@@ -519,8 +520,7 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   | F1 to F7 | O1 to O5 and O7, with O6 on one example in ten |
   | F8 to F10 | O1 to O5 and O7 |
 
-  Superseded by analyze round 1 (bead `bhn-vower.speckit.analyze`, FR-034 P0). History: "Every oracle below
-  applies to every case". The oracles:
+  The oracles:
   - **O1 no crash**: no uncaught exception, no non-zero exit outside the documented codes, no traceback in output;
   - **O2 bounded**: every call ends within the limit the limit registry declares for it, and the summed memory of
     the suite worker and the processes it launched stays within the frozen cap of its fuzz target or suite (FR-050),
