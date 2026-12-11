@@ -12,12 +12,14 @@ a finding; the contract's list is closed at five and carries the families in the
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.record.selection_assessment_schema import (
     Outcome,
     RouteFamily,
+    SelectionDecision,
     Status13,
 )
 from benchhand_core.record.selection.rules.families import (
@@ -63,6 +65,22 @@ def scored(fixture: Fixture, scores: dict[str, float]) -> Fixture:
     fixture.preferences = [COST]
     for found in fixture.candidates:
         found["preference_scores"] = [{"preference": "PRF-001", "score": scores[found["id"]]}]
+    return fixture
+
+
+def weighted(fixture: Fixture, scores: Mapping[str, tuple[float, float]]) -> Fixture:
+    """`fixture` with the oracle's two preferences (cost, weight 2; convenience, weight 1) and each candidate's
+    scores on them, so a candidate's rank is `2 * cost + convenience`."""
+    fixture.preferences = [
+        {"id": "PRF-001", "text": "Lower cost", "source": source(), "weight": 2},
+        {"id": "PRF-002", "text": "Convenient to make and assemble", "source": source(), "weight": 1},
+    ]
+    for found in fixture.candidates:
+        cost, convenience = scores[found["id"]]
+        found["preference_scores"] = [
+            {"preference": "PRF-001", "score": cost},
+            {"preference": "PRF-002", "score": convenience},
+        ]
     return fixture
 
 
@@ -203,8 +221,8 @@ def test_a_sheet_candidate_is_one_family(lamp_arm: Path) -> None:
 
 
 def shaft_options() -> Fixture:
-    """The prototype's `wear_shaft_options` in small: a machined shaft in a printed hub, and a purchased pin in
-    that hub."""
+    """The prototype's `wear_shaft_options` in small: a machined shaft in a printed hub, a purchased shaft in
+    that hub, and a purchased pin in it."""
     return Fixture(
         requirements=[requirement("REQ-001", subjects=[{"PN": FIRST_PART}], acceptance=[WEAR])],
         materials=[
@@ -221,6 +239,14 @@ def shaft_options() -> Fixture:
                 "machined_shaft",
                 [
                     cpart(FIRST_PART, "tst_alloy_o", step("cnc", "tst_mill", "outsourced")),
+                    cpart(SECOND_PART, "tst_polymer_m", step("fdm", "tst_printer", "local")),
+                ],
+                evaluations=[evaluation("REQ-001", "pass", WEAR)],
+            ),
+            candidate(
+                "purchased_shaft",
+                [
+                    cpart(FIRST_PART, "tst_steel_n", step("purchased")),
                     cpart(SECOND_PART, "tst_polymer_m", step("fdm", "tst_printer", "local")),
                 ],
                 evaluations=[evaluation("REQ-001", "pass", WEAR)],
@@ -245,25 +271,49 @@ def shaft_options() -> Fixture:
     )
 
 
-def test_machined_and_hybrid_alternatives_replace_a_printed_shaft(lamp_arm: Path) -> None:
-    """The printed shaft is the cheapest but cannot meet the wear requirement, so it is eliminated and does not
-    win; the hybrid pin is cheaper than the machined shaft."""
-    fixture = scored(shaft_options(), {"printed_shaft": 100, "hybrid_pin": 80, "machined_shaft": 40})
-    fixture.candidates[2]["evaluations"] = [evaluation("REQ-001", "fail", WEAR)]
-    write_record(lamp_arm, fixture)
+# The oracle's scores (cost, convenience): purchased 7 and 8 (22), hybrid 8 and 5 (21), machined 2 and 3 (7),
+# printed 10 and 10. The cheapest is the printed shaft, which fails the wear requirement.
+SHAFT_SCORES = {
+    "printed_shaft": (10, 10),
+    "machined_shaft": (2, 3),
+    "purchased_shaft": (7, 8),
+    "hybrid_pin": (8, 5),
+}
 
-    found = judgement(lamp_arm)
 
-    assert {c.id: c.status for c in decision(found, FIRST_PART).candidates} == {
+def shaft_decision(root: Path, scores: Mapping[str, tuple[float, float]]) -> SelectionDecision:
+    fixture = weighted(shaft_options(), scores)
+    printed = next(c for c in fixture.candidates if c["id"] == "printed_shaft")
+    printed["evaluations"] = [evaluation("REQ-001", "fail", WEAR)]
+    write_record(root, fixture)
+    return decision(judgement(root), FIRST_PART)
+
+
+def test_a_purchased_shaft_wins_over_the_hybrid_pin_and_the_machined_shaft(lamp_arm: Path) -> None:
+    """The printed shaft scores highest but cannot meet the wear requirement, so it is eliminated. The purchased
+    shaft (22) beats the hybrid pin (21) and the machined shaft (7), though by id the hybrid pin comes first."""
+    found = shaft_decision(lamp_arm, SHAFT_SCORES)
+
+    assert {c.id: c.status for c in found.candidates} == {
         "hybrid_pin": Status13.final,
         "machined_shaft": Status13.final,
         "printed_shaft": Status13.eliminated,
+        "purchased_shaft": Status13.final,
     }
-    assert [e.outcome for e in results(entry(found, FIRST_PART, "printed_shaft"), "REQ-001")] == [
-        Outcome.fail
-    ]
-    recommendation = decision(found, FIRST_PART).recommendation
-    assert (recommendation.primary, recommendation.conditional) == ("hybrid_pin", False)
+    assert (found.recommendation.primary, found.recommendation.conditional) == ("purchased_shaft", False)
+
+
+@pytest.mark.parametrize(
+    "purchased, expected",
+    [((7, 8), "purchased_shaft"), ((7, 3), "hybrid_pin"), ((2, 3), "hybrid_pin")],
+)
+def test_the_scores_decide_between_a_purchased_shaft_and_a_hybrid_pin(
+    lamp_arm: Path, purchased: tuple[float, float], expected: str
+) -> None:
+    """Purchased 7 and 3 (17) loses to the hybrid pin (21); at 22 it wins."""
+    found = shaft_decision(lamp_arm, SHAFT_SCORES | {"purchased_shaft": purchased})
+
+    assert found.recommendation.primary == expected
 
 
 def test_a_candidate_whose_parts_differ_is_also_hybrid(lamp_arm: Path) -> None:
@@ -273,6 +323,7 @@ def test_a_candidate_whose_parts_differ_is_also_hybrid(lamp_arm: Path) -> None:
         "machined_shaft": {"additive", "hybrid", "machined"},
         "hybrid_pin": {"additive", "hybrid", "purchased"},
         "printed_shaft": {"additive"},
+        "purchased_shaft": {"additive", "hybrid", "purchased"},
     }
 
 
