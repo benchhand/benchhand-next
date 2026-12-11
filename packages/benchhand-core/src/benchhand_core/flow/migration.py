@@ -20,6 +20,9 @@ The migration backfills no consent:
   migrated_gate trace, of the edge it approved: an accepted one migrates as the approval on the gate the target
   profile puts on that edge, on the version the facts say it decided on, since the trace names none. The trace
   is provenance only: it never gives a brief, and its commitment is unconfirmed like any other.
+- A brief's or an approach's commitment stores its gate decision's approval scope: the named subset of it, each
+  item with the scope's fingerprint (spec 012, FR-060). Only an unscoped legacy approval, such as a traced one,
+  takes its basis from the record its version was built from, and its commitment stays unconfirmed.
 - A migrated commitment names its legacy approval as its `decision` and its `migrated_from`, so it is
   unconfirmed, and it blocks freeze and issue until the owner confirms it (FR-069). The migration writes no
   decision that commits, confirms or accepts.
@@ -76,7 +79,7 @@ from typing import Any, Protocol
 import pydantic
 from benchhand_contracts import Finding
 from benchhand_contracts.models.flow.activation_schema import CommitmentFacts
-from benchhand_contracts.models.flow.flow_schema import FlowPhase
+from benchhand_contracts.models.flow.flow_schema import ApprovalScope, FlowPhase
 from benchhand_contracts.models.record.decision_schema import (
     CommitmentKind,
     DesignDecision,
@@ -86,7 +89,7 @@ from benchhand_contracts.models.record.decision_schema import (
 )
 from benchhand_contracts.models.record.product_schema import BasisItem, Commitment, FlowDefinition
 
-from benchhand_core.flow.basis import approach_items, brief_items
+from benchhand_core.flow.basis import approach_items, basis_from_scope, brief_items
 from benchhand_core.flow.boundary import (
     CONFLICT,
     JournalRefusedError,
@@ -221,8 +224,8 @@ class KeptGate:
 class _LegacyGate:
     """A legacy gate decision as the migration judges it: a kind: gate decision, or a design decision with record
     migrate's migrated_gate trace (`traced`), whose gate is the one the target profile puts on the trace's edge
-    and whose version the trace doesn't name. `approved` is an approved gate or an accepted traced decision, and
-    `withdraws` what a void supersedes."""
+    and whose version the trace doesn't name. `approved` is an approved gate or an accepted traced decision,
+    `withdraws` what a void supersedes, and `scope` the gate decision's approval scope, None when unscoped."""
 
     id: str
     gate: str
@@ -230,6 +233,7 @@ class _LegacyGate:
     version: str | None
     withdraws: tuple[str, ...]
     traced: bool = False
+    scope: ApprovalScope | None = None
 
 
 class MigrationFacts(Protocol):
@@ -355,7 +359,9 @@ def _gate_decisions(decisions: Mapping[str, Decision], flow: Flow) -> list[_Lega
         if isinstance(front, GateDecision):
             approved = front.status is Status.approved
             withdraws = tuple(front.supersedes or ()) if front.status is Status.void else ()
-            found.append(_LegacyGate(front.id, front.gate, approved, front.version, withdraws))
+            found.append(
+                _LegacyGate(front.id, front.gate, approved, front.version, withdraws, scope=front.scope)
+            )
         elif front.migrated_gate is not None:
             gate = edges.get((front.migrated_gate.from_, front.migrated_gate.to))
             if gate is not None:
@@ -431,18 +437,34 @@ def _sort_gates(
     return migrating, kept
 
 
-def _basis(kind: CommitmentKind, version: str, facts: MigrationFacts) -> tuple[BasisItem, ...] | None:
+def _named_basis(
+    kind: CommitmentKind, version: str, scope: ApprovalScope | None, facts: MigrationFacts
+) -> tuple[BasisItem, ...] | None:
+    """A brief's or an approach's basis: the named subset of `scope`, with its fingerprints, or for an unscoped
+    approval the items of the record `version` was built from. A scope item whose id no basis item takes, such as
+    a scores id that isn't a candidate id, gives no basis."""
+    if scope is not None:
+        try:
+            return basis_from_scope(kind, scope)
+        except pydantic.ValidationError:
+            return None
+    record = facts.version_record(version)
+    if record is None:
+        return None
+    return brief_items(record) if kind is CommitmentKind.brief else approach_items(record)
+
+
+def _basis(
+    kind: CommitmentKind, version: str, scope: ApprovalScope | None, facts: MigrationFacts
+) -> tuple[BasisItem, ...] | None:
     """The basis of a `kind` commitment on `version`, each item once, or None when it can't be supplied."""
     if kind in (CommitmentKind.brief, CommitmentKind.approach):
-        record = facts.version_record(version)
-        if record is None:
-            return None
-        items = brief_items(record) if kind is CommitmentKind.brief else approach_items(record)
+        items = _named_basis(kind, version, scope, facts)
     else:
         sealed = facts.sealed_basis(kind, version)
-        if sealed is None:
-            return None
-        items = tuple(item.model_copy(deep=True) for item in sealed)
+        items = None if sealed is None else tuple(item.model_copy(deep=True) for item in sealed)
+    if items is None:
+        return None
     names = [item.item for item in items]
     return items if names and len(set(names)) == len(names) else None
 
@@ -455,7 +477,7 @@ def _migrated(
     commitments = []
     for front in approvals:
         version = facts.migrated_gate_version(front.id) if front.traced else front.version
-        basis = None if version is None else _basis(kinds[front.gate], str(version), facts)
+        basis = None if version is None else _basis(kinds[front.gate], str(version), front.scope, facts)
         if basis is None:
             return NOT_AVAILABLE
         commitments.append(
