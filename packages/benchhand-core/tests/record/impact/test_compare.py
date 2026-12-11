@@ -1542,6 +1542,13 @@ def fifty_parts(root: Path) -> None:
     )
 
 
+# The plan's budget for one comparison against a sealed 50-part record (plan.md, performance goals), on a
+# development machine. A shared CI runner measured about three times slower on the same run (1.05 s locally, 3.1 s
+# in CI), so CI checks the budget scaled by that factor: it still catches a regression of the comparison's order.
+COMPARE_BUDGET_SECONDS = 2.0
+CI_RUNNER_FACTOR = 3
+
+
 def test_one_comparison_against_a_sealed_50_part_record_runs_under_2_s(
     lamp_arm: Path, record_property: Any
 ) -> None:
@@ -1571,4 +1578,4 @@ def test_one_comparison_against_a_sealed_50_part_record_runs_under_2_s(
     print(f"one comparison against a sealed 50-part record: best of 3 {cpu:.3f} s CPU, {wall:.3f} s wall")
     assert len(load_record(lamp_arm).parts) == 50
     assert runs[0][2].changed["LMP-0050"] == ("material",)
-    assert cpu < 2.0
+    assert cpu < COMPARE_BUDGET_SECONDS * (CI_RUNNER_FACTOR if os.environ.get("CI") else 1)
