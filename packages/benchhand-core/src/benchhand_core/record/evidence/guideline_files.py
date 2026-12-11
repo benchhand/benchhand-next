@@ -33,11 +33,8 @@ from benchhand_core.record.evidence.guidelines import (
 from benchhand_core.record.evidence.source import FileSource
 from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
 from benchhand_core.storage.inside import PathOutsideRootError, read_regular
-from benchhand_core.storage.legacy import LegacyPathRefusedError
 
 LINKED = "is a symbolic link"
-NOT_A_FILE = "is not a regular file"
-UNREADABLE = "does not read"
 
 
 @dataclass(frozen=True)
@@ -133,19 +130,16 @@ def _source_names(tree: FileSource, folder: str) -> list[str]:
 
 
 def _source_files(tree: FileSource, folder: str) -> list[_File]:
-    """The *.yaml files of the folder `folder` of `tree`, each read through it; a link or anything but a regular
-    file among them is refused."""
-    files = []
-    for name in _source_names(tree, folder):
-        rel = f"{folder}/{name}"
-        try:
-            refused = LINKED if tree.is_link(rel) else (None if tree.kind(rel) == "file" else NOT_A_FILE)
-        except LegacyPathRefusedError:
-            refused = LINKED
-        except OSError:
-            refused = UNREADABLE
-        files.append(_File(name, refused, partial(tree.read, rel, MAX_TEXT_BYTES)))
-    return files
+    """The *.yaml files of the folder `folder` of `tree`, each read through it; a link among them is refused, and
+    anything but a regular file does not read, as a file of the project folder does (`_path_files`)."""
+    return [
+        _File(
+            name,
+            LINKED if tree.is_link(f"{folder}/{name}") else None,
+            partial(tree.read, f"{folder}/{name}", MAX_TEXT_BYTES),
+        )
+        for name in _source_names(tree, folder)
+    ]
 
 
 def _files(layer: Layer) -> list[_File]:

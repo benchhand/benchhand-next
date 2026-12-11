@@ -47,6 +47,8 @@ EVIDENCE_SHA256 = "3e963fea0435a915338efcfc2dccac43cbd8f0d46435f824017eec9169c66
 EXPECTED_SHA256 = "8266cfbe60bde1f0ade1df93a299799df533bd44b596a7af5226d5cf1682c42b"
 ASSESSMENT_SHA256 = "6e329704fdcd66fc9394b469dcb41405fa3e0a3b49a5468ca64f0b141b1ec301"
 MODEL_SHA256 = "3a835e20d2d8b05e11bdd6a43f05253d38f257f3f86b158d61b4e47c821e4cca"
+# The assessment with a folder named extra.yaml among the project's guideline sets, computed on main (c543c4309).
+GUIDELINE_FOLDER_ASSESSMENT_SHA256 = "6c22deb2e1b8624ca22a93487f863cb913186daaa42b2bf937dd8da0e424da39"
 
 
 @pytest.fixture
@@ -473,6 +475,34 @@ def test_a_version_the_source_does_not_hold_is_not_built(project: Path) -> None:
 
     with pytest.raises(BuiltVersionError, match="v1 is not a built version"):
         read_built_version_from(FixedFiles(held), load_record(project), "v1", shipped_guidelines=None)
+
+
+# --- guideline sets ---------------------------------------------------------------------------------------------
+
+GUIDELINES = "design/manufacturing/guidelines"
+
+
+def guideline_findings(assessment: dict[str, Any]) -> list[dict[str, Any]]:
+    return [f for f in assessment["findings"] if f["code"] == "intent.guideline"]
+
+
+def test_a_guideline_entry_that_is_no_regular_file_is_refused_in_main_s_words(project: Path) -> None:
+    record = load_record(project)  # before the folder: the record store refuses a guideline entry itself
+    (project / GUIDELINES / "extra.yaml").mkdir(parents=True)
+
+    built = read_built_version(project, record, "v1", shipped_guidelines=None, legacy_record=True)
+    result = assess(record, built, TODAY).model_dump(mode="json", exclude_none=True)
+
+    assert guideline_findings(result) == [
+        {
+            "code": "intent.guideline",
+            "severity": "error",
+            "path": f"{GUIDELINES}/extra.yaml",
+            "message": f"{GUIDELINES}/extra.yaml is refused: cannot read the file: it is not a regular file "
+            "within the size cap",
+        }
+    ]
+    assert sha256_of(result) == GUIDELINE_FOLDER_ASSESSMENT_SHA256
 
 
 # --- the sources themselves -------------------------------------------------------------------------------------
