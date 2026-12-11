@@ -3271,7 +3271,7 @@ capabilities:
     note: 'Finding codes. record.unit_incomparable and
       record.unit_overflow are in code
       (packages/benchhand-core/src/benchhand_core/record/units.py:35,
-      :36; specs/005-record-model-extensions/data-model.md:64, :69).
+      :36; specs/005-record-model-extensions/data-model.md:64, :70).
       record.unit_unknown (specs/005-record-model-extensions/spec.md:623;
       specs/005-record-model-extensions/data-model.md:26) and
       record.unit_dimension_mismatch
