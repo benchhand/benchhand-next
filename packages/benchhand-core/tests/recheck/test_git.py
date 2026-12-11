@@ -298,6 +298,38 @@ def test_a_first_commit_has_a_tree_and_no_baseline_in_committed_mode(tmp_path: P
     assert (second.commit, second.baseline_commit) == (_git(root, "rev-parse", "HEAD"), first)
 
 
+def test_a_merge_commit_s_baseline_is_its_first_parent(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    main = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    _git(root, "checkout", "-q", "-b", "side")
+    _write(root, "design/side.md", "side\n")
+    _commit(root, "side")
+    _git(root, "checkout", "-q", main)
+    _write(root, "design/main.md", "main\n")
+    _commit(root, "main")
+    first_parent = _git(root, "rev-parse", "HEAD")
+    _git(root, "merge", "-q", "--no-ff", "-m", "merge", "side")
+
+    merged = _snapshot(RecheckGit(root).capture_committed("design"))
+
+    assert merged.baseline_commit == first_parent
+
+
+def test_a_long_commit_message_still_gives_the_baseline(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    first = _git(root, "rev-parse", "HEAD")
+    _write(root, "design/notes.md", "second\n")
+    _commit(root, "squash\n\n" + "a long squash message line\n" * 4000)
+
+    snapshot = _snapshot(RecheckGit(root).capture_committed("design"))
+
+    assert snapshot.baseline_commit == first
+
+
+def test_git_reads_never_fetch_a_missing_object_from_a_promisor_remote(tmp_path: Path) -> None:
+    assert RecheckGit(_project(tmp_path))._environment["GIT_NO_LAZY_FETCH"] == "1"
+
+
 def test_a_ref_that_exists_and_doesnt_resolve_gives_snapshot_unavailable(tmp_path: Path) -> None:
     root = _project(tmp_path)
     (root / ".git/refs/heads/main").write_text("1" * 40 + "\n")

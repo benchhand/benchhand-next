@@ -76,8 +76,9 @@ _SHORT_OUTPUT_BYTES = 4096
 """A commit id, a tree id or a ref name: one line of at most a path's length."""
 _MAX_ENTRY_BYTES = 4096 + 128
 """A listing entry: a path of at most 4096 bytes (PATH_MAX) and Git's mode, type, id and size fields."""
-_COMMIT_HEADER_BYTES = 64 * 1024
-"""The most of a commit's raw text that is read: its header, which ends at the first blank line, is far shorter."""
+_COMMIT_BYTES = 1024 * 1024
+"""The most of a commit's raw text that is read. ``cat-file commit`` writes the message too, so the cap holds a
+long squash message; only the header, up to the first blank line, is parsed. A larger commit is refused."""
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _NO_REF = 1
 """``git rev-parse --verify -q`` ends with 1, and no output, for a name that isn't there."""
@@ -133,7 +134,9 @@ class RecheckGit:
 
     def __init__(self, root: Path, *, environ: Mapping[str, str] = os.environ) -> None:
         self._root = root
-        self._environment = probe_environment(environ)
+        # GIT_NO_LAZY_FETCH: in a partial clone a missing object stays missing, never fetched from the promisor
+        # remote, so a presence check is local. Older Git ignores the variable.
+        self._environment = {**probe_environment(environ), "GIT_NO_LAZY_FETCH": "1"}
         self._git = resolve_program("git", environ)
         self._deadline = time.monotonic() + limits.RECHECK_DEADLINE_S
 
@@ -198,7 +201,7 @@ class RecheckGit:
     def _baseline(self, head: str) -> str | None:
         """HEAD's first parent, None for a root commit. The parent is read from the commit's raw header, and must
         be an object in this clone: at a shallow boundary the header names a parent Git doesn't have."""
-        raw = self._run(["cat-file", "commit", head], _COMMIT_HEADER_BYTES, "")
+        raw = self._run(["cat-file", "commit", head], _COMMIT_BYTES, "")
         if raw.returncode != 0:
             raise _unresolved()
         header = raw.output.split(b"\n\n", 1)[0]
