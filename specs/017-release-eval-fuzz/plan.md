@@ -324,10 +324,11 @@ STORY = re.compile(r"^### User Story (\d+) ")
 SCENARIO = re.compile(r"^(\d+)\. \*\*Given\*\*")
 REQ = re.compile(r"^- \*\*((?:FR|SC)-\d{3})\*\*:")
 
+
 def spec_items(path: Path) -> Iterator[SourceItem]:
     spec = path.parent.name[:3]
     story = None
-    for line_no, block in blocks(path):          # a bullet or numbered item with its continuation lines
+    for line_no, block in blocks(path):  # a bullet or numbered item with its continuation lines
         if m := STORY.match(block):
             story = int(m[1])
             yield item(spec, f"US{story}", "user-story", path, line_no, block)
