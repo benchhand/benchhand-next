@@ -124,9 +124,9 @@ def _same_step(operation: part_schema.Operation, step: Step) -> bool:
 
 def recorded_stock(view: PartView, index: int) -> part_schema.Stock | None:
     """The stock the record's operation at route position `index` cuts, when the candidate is the recorded route
-    and the step is that operation: the same capability, the same provider and the same stock material. A
-    candidate on another route, or a step of another shop, states no stock: another operation's stock never
-    stands in for it."""
+    and the step is that operation: the same capability, the same provider and a stock that names the same
+    material profile. A stock that names no profile has an unknown scope, so it states no stock; neither does a
+    candidate on another route or a step of another shop: another operation's stock never stands in for it."""
     if not recorded_route(view) or view.part is None or view.part.intent is None:
         return None
     route = view.part.intent.route
@@ -134,9 +134,9 @@ def recorded_stock(view: PartView, index: int) -> part_schema.Stock | None:
         return None
     setup = route.root[index].setup
     stock = setup.stock if setup is not None else None
-    if stock is not None and isinstance(stock.material_profile, str):
-        return stock if stock.material_profile == view.cpart.material_profile else None
-    return stock
+    if stock is None or not isinstance(stock.material_profile, str):
+        return None
+    return stock if stock.material_profile == view.cpart.material_profile else None
 
 
 def stock_coating(stock: part_schema.Stock | None) -> str | None:

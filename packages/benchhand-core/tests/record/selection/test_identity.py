@@ -162,10 +162,19 @@ def recorded_operation(kind: str, capability_id: str, provider: str | None) -> d
 
 
 def recorded_step(
-    lamp_arm: Path, operation: dict[str, object], thickness_mm: float, material_id: str = "tst_sheet"
+    lamp_arm: Path,
+    operation: dict[str, object],
+    thickness_mm: float,
+    material_id: str = "tst_sheet",
+    *,
+    stock_profile: str | bool = True,
 ) -> None:
-    """The record's own route for the first part is the one operation, on stock of the given thickness."""
-    operation = operation | {"setup": {"stock": {"thickness": known(quantity(thickness_mm))}}}
+    """The record's own route for the first part is the one operation, on stock of the given thickness. The stock
+    names the part's material profile (True), no profile (False) or the profile given."""
+    stock: dict[str, object] = {"thickness": known(quantity(thickness_mm))}
+    if stock_profile:
+        stock["material_profile"] = material_id if stock_profile is True else stock_profile
+    operation = operation | {"setup": {"stock": stock}}
 
     def change(data: dict[str, object]) -> None:
         data["intent"]["material_profile"] = material_id  # type: ignore[index]
@@ -308,6 +317,21 @@ def test_a_result_under_the_requirements_service_conditions_meets_it(lamp_arm: P
     assert requirement_result(lamp_arm)[0] is Outcome.pass_
 
 
+def test_conditions_the_criterion_and_the_requirement_disagree_on_leave_the_result_unknown(
+    lamp_arm: Path,
+) -> None:
+    """The criterion says dry and the requirement says wet: the dry authored pass is not credited."""
+    dry = criterion("wear_depth", "<=", 0.1, "mm", conditions="dry, 20 deg_C")
+    write_record(lamp_arm, requirement_fixture(dry, dry, conditions="wet, 60 deg_C"))
+
+    outcome, reason = requirement_result(lamp_arm)
+
+    assert outcome is Outcome.unknown
+    assert reason is not None
+    assert "which governs is unknown" in reason
+    assert entry(judgement(lamp_arm), FIRST_PART, "printed").status is Status13.conditional
+
+
 ASSEMBLED = criterion("clearance", ">=", 0.2, "mm", state="assembled")
 AS_MANUFACTURED = criterion("clearance", ">=", 0.2, "mm", state="as_manufactured")
 
@@ -340,6 +364,41 @@ def test_a_failure_of_another_criterion_leaves_the_required_one_unknown(lamp_arm
     assert "the authored fail states clearance >= 0.2 mm, which is another criterion" in unknown.reason
     assert printed.status is Status13.conditional
     assert "REQ-001" not in {e.subject.id for e in printed.evaluations if e.outcome is Outcome.fail}
+
+
+def test_a_blanket_not_applicable_does_not_stand_in_for_an_unevaluated_criterion(lamp_arm: Path) -> None:
+    """The only result that names a criterion is a failure in another state; a not_applicable that names none
+    does not say the required criterion is out of scope, so the candidate is not final."""
+    fixture = requirement_fixture(ASSEMBLED, AS_MANUFACTURED)
+    fixture.candidates[0]["evaluations"] = [
+        evaluation("REQ-001", "fail", AS_MANUFACTURED),
+        evaluation("REQ-001", "not_applicable"),
+    ]
+    write_record(lamp_arm, fixture)
+
+    printed = entry(judgement(lamp_arm), FIRST_PART, "printed")
+
+    assert [e.outcome for e in results(printed, "REQ-001")] == [Outcome.unknown]
+    assert printed.status is Status13.conditional
+
+
+def test_a_not_applicable_that_names_the_criterion_is_credited(lamp_arm: Path) -> None:
+    fixture = requirement_fixture(ASSEMBLED, ASSEMBLED)
+    fixture.candidates[0]["evaluations"] = [evaluation("REQ-001", "not_applicable", ASSEMBLED)]
+    write_record(lamp_arm, fixture)
+
+    assert requirement_result(lamp_arm)[0] is Outcome.not_applicable
+
+
+def test_a_blanket_not_applicable_counts_for_a_requirement_with_no_structured_criterion(
+    lamp_arm: Path,
+) -> None:
+    fixture = requirement_fixture(ASSEMBLED, ASSEMBLED)
+    fixture.requirements[0].pop("acceptance")
+    fixture.candidates[0]["evaluations"] = [evaluation("REQ-001", "not_applicable")]
+    write_record(lamp_arm, fixture)
+
+    assert requirement_result(lamp_arm)[0] is Outcome.not_applicable
 
 
 FORMING_RANGE = known({"lower": 1, "upper": 3, "units": "mm"})
@@ -392,6 +451,23 @@ def test_stock_within_the_thickness_an_approval_states_is_credited_on_any_step(l
     recorded_step(lamp_arm, recorded_operation("sheet_forming", "tst_press", "local"), 2)
 
     assert pressed_result(lamp_arm)[0] is Outcome.pass_
+
+
+@pytest.mark.parametrize("stock_profile", [False, "tst_other_sheet"])
+def test_a_stock_thickness_without_the_approved_material_is_not_credited(
+    lamp_arm: Path, stock_profile: str | bool
+) -> None:
+    """A stock that names no material profile, or another one, has an unknown scope: its 2 mm, inside the approved
+    range, is not credited to the approval of tst_sheet."""
+    write_record(lamp_arm, forming_fixture())
+    operation = recorded_operation("sheet_forming", "tst_press", "local")
+    recorded_step(lamp_arm, operation, 2, stock_profile=stock_profile)
+
+    outcome, reason = pressed_result(lamp_arm)
+
+    assert outcome is Outcome.unknown
+    assert reason is not None
+    assert "the step states no stock thickness" in reason
 
 
 @pytest.mark.parametrize(
@@ -481,3 +557,11 @@ def test_a_prohibition_scoped_to_thickness_applies_only_to_stock_within_it(
     recorded_step(lamp_arm, recorded_operation("cnc", "tst_shop_a", "outsourced"), thickness_mm, "tst_alloy")
 
     assert machining_result(lamp_arm) == expected
+
+
+def test_a_prohibition_scoped_to_thickness_is_unknown_for_stock_that_names_no_profile(lamp_arm: Path) -> None:
+    write_record(lamp_arm, engraving_prohibition(**forbidden_range()))
+    operation = recorded_operation("cnc", "tst_shop_a", "outsourced")
+    recorded_step(lamp_arm, operation, 2, "tst_alloy", stock_profile=False)
+
+    assert machining_result(lamp_arm) == (Status13.conditional, [Outcome.unknown])

@@ -17,7 +17,7 @@ from benchhand_core.record.selection.rules.results import PURCHASE, Judged, Outc
 
 def _gaps(view: PartView, step: Step) -> list[str]:
     """What the purchase criteria leave out: the identity or designation that names the item, its specification
-    and ratings, and the optical grade when the proposed item is see-through."""
+    and ratings, and a known optical grade when the proposed item is see-through."""
     purchase = step.purchase
     if purchase is None:
         return ["the purchase states no criteria, so the item it buys is not identified"]
@@ -34,9 +34,12 @@ def _gaps(view: PartView, step: Step) -> list[str]:
         None,
         part_schema.Transparency.opaque,
     )
-    stated = common_schema.TextFact2 | common_schema.FactNotApplicable
-    if see_through and not isinstance(purchase.optical, stated):
-        gaps.append("the purchase states no optical grade for a see-through item")
+    if see_through and not isinstance(purchase.optical, common_schema.TextFact2):
+        gaps.append(
+            "the purchase states no optical grade for a see-through item: not applicable is not a grade"
+            if isinstance(purchase.optical, common_schema.FactNotApplicable)
+            else "the purchase states no optical grade for a see-through item"
+        )
     return gaps
 
 

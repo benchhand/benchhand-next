@@ -73,27 +73,33 @@ def _unstated(
     return _judged(requirement, Outcome.unknown, reason, criterion)
 
 
-def _blanket(authored: list[Authored]) -> list[Authored]:
-    return [e for e in authored if e.outcome is common_schema.Outcome.not_applicable and e.criterion is None]
-
-
 def _effective(
     requirement: requirements_schema.Requirement, criterion: common_schema.Criterion
 ) -> common_schema.Criterion:
-    """The criterion as the requirement holds it: under the conditions it states itself, else under the
-    service conditions of the requirement."""
+    """The criterion as the requirement holds it: under the conditions either of them states. When both state
+    conditions the caller has already refused a difference."""
     conditions = criterion.conditions or requirement.conditions
     return criterion.model_copy(update={"conditions": conditions})
+
+
+def _conflicting_conditions(
+    requirement: requirements_schema.Requirement, criterion: common_schema.Criterion
+) -> Judged:
+    reason = (
+        f"{requirement.id} states the service conditions {requirement.conditions!r} but its criterion "
+        f"{criterion_text(criterion)} states {criterion.conditions!r}: which governs is unknown"
+    )
+    return _judged(requirement, Outcome.unknown, reason, criterion)
 
 
 def _for_criterion(
     requirement: requirements_schema.Requirement, criterion: common_schema.Criterion, authored: list[Authored]
 ) -> list[Judged]:
+    """Only an evaluation that states the criterion counts, a `not_applicable` one included: a blanket
+    `not_applicable` that names no criterion says nothing about this one."""
     stated = [e for e in authored if e.criterion is not None and same_criterion(criterion, e.criterion)]
     if stated:
         return [_authored(requirement, e) for e in stated]
-    if _blanket(authored):
-        return [_authored(requirement, _blanket(authored)[0])]
     return [_unstated(requirement, criterion, authored)]
 
 
@@ -104,9 +110,13 @@ def _for_requirement(requirement: requirements_schema.Requirement, authored: lis
             return [_authored(requirement, e) for e in authored]
         reason = f"{requirement.id} has no structured acceptance criteria and the candidate records no evaluation of it"
         return [_judged(requirement, Outcome.unknown, reason, None)]
-    return [
-        item for c in criteria for item in _for_criterion(requirement, _effective(requirement, c), authored)
-    ]
+    found: list[Judged] = []
+    for criterion in criteria:
+        if criterion.conditions and requirement.conditions and criterion.conditions != requirement.conditions:
+            found.append(_conflicting_conditions(requirement, criterion))
+        else:
+            found.extend(_for_criterion(requirement, _effective(requirement, criterion), authored))
+    return found
 
 
 def requirement_results(ctx: Context, view: PartView) -> list[Judged]:

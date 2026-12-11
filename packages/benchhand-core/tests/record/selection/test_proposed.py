@@ -207,7 +207,12 @@ def test_a_designation_identifies_a_catalogue_proposal_without_an_identity(lamp_
 
 
 @pytest.mark.parametrize(
-    "optical, expected", [(None, Status13.conditional), (known("TST clear"), Status13.final)]
+    "optical, expected",
+    [
+        (None, Status13.conditional),
+        (NOT_APPLICABLE, Status13.conditional),
+        (known("TST clear"), Status13.final),
+    ],
 )
 def test_a_see_through_catalogue_proposal_needs_its_optical_grade(
     lamp_arm: Path, optical: dict[str, Any] | None, expected: Status13

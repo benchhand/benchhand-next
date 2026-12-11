@@ -43,6 +43,7 @@ from .support import (
     write_record,
 )
 
+RING = "LMP-0011"
 WEAR = criterion("wear_depth", "<=", 0.1, "mm")
 
 
@@ -535,3 +536,40 @@ def test_a_requirement_of_an_interface_the_candidate_does_not_declare_is_not_on_
 
     assert results(printed, "REQ-001") == []
     assert printed.status is Status13.final
+
+
+def ring_cover(requirement_row: dict[str, object]) -> Fixture:
+    """A printed candidate for the ring, LMP-0011, which the record places three times, and one requirement."""
+    return printed_cover(
+        requirements=[requirement_row],
+        candidates=[
+            candidate("printed_ring", [cpart(RING, "tst_polymer_c", step("fdm", "tst_printer", "local"))])
+        ],
+    )
+
+
+def ring_outcomes(lamp_arm: Path) -> tuple[list[Outcome], Status13]:
+    printed = entry(judgement(lamp_arm), RING, "printed_ring")
+    return [e.outcome for e in results(printed, "REQ-001")], printed.status
+
+
+def test_a_requirement_of_an_interface_end_that_names_an_occurrence_is_on_that_occurrences_part(
+    lamp_arm: Path,
+) -> None:
+    """IF-001 ends at @ring-elbow, an occurrence of the ring: the ring candidate meets the interface's
+    requirement, though it names neither the interface nor the requirement."""
+    write_record(lamp_arm, ring_cover(requirement("REQ-001", acceptance=[WEAR])))
+    link_interface(lamp_arm, ("@ring-elbow", "LMP-0003"), ["REQ-001"])
+
+    assert ring_outcomes(lamp_arm) == ([Outcome.unknown], Status13.conditional)
+
+
+def test_an_interface_end_that_names_no_part_does_not_take_its_requirement_off_the_product(
+    lamp_arm: Path,
+) -> None:
+    """IF-001 ends at an occurrence nothing resolves, so its requirement is on no part by that link. The
+    ring candidate, which doesn't declare the interface, still has to evaluate it."""
+    write_record(lamp_arm, ring_cover(requirement("REQ-001", acceptance=[WEAR])))
+    link_interface(lamp_arm, ("@ring-gone", "LMP-0003"), ["REQ-001"])
+
+    assert ring_outcomes(lamp_arm) == ([Outcome.unknown], Status13.conditional)

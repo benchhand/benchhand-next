@@ -38,11 +38,10 @@ def load_links(
     return {load.id: _ids(load.requirements) for load in loads.root}
 
 
-def interface_ends(interface: interfaces_schema.Interface) -> set[str]:
-    """The parts an interface joins: its two ends and, for a clearance pair, each part number it names. An end
-    that isn't a part number, such as an occurrence reference, matches no candidate part."""
-    pair = {ref.root for ref in interface.pair or []}
-    return {interface.from_, interface.to, *pair}
+def interface_ends(interface: interfaces_schema.Interface) -> list[str]:
+    """What an interface joins, as the record writes it: its two ends and, for a clearance pair, each entry. An
+    entry is a part number or an `@occurrence` reference, which the caller resolves to a part."""
+    return [interface.from_, interface.to, *(ref.root for ref in interface.pair or [])]
 
 
 def interface_links(interface: interfaces_schema.Interface) -> set[str]:

@@ -21,8 +21,17 @@ from benchhand_contracts.models.record import (
 )
 from benchhand_contracts.models.record import part_schema, product_schema
 
+from benchhand_core.record import documents
+from benchhand_core.record.finding import pointer
 from benchhand_core.record.model import Record
-from benchhand_core.record.selection.occurrences import RequirementParts, placement, requirement_parts
+from benchhand_core.record.rules.assembly import Occurrence
+from benchhand_core.record.selection.occurrences import (
+    Placement,
+    RequirementParts,
+    occurrence_of,
+    placement,
+    requirement_parts,
+)
 from benchhand_core.record.selection.rules.links import (
     interface_ends,
     interface_links,
@@ -61,8 +70,8 @@ class Context:
     when it states no list (unknown or not applicable). `requirement_parts` carries the occurrence resolver's
     findings. `part_requirements` is the requirement ids each record part's intent names, or an interface that
     ends at it, and `interface_requirements` those each interface's functional contract names. `linked` is
-    every requirement id any of them names; a candidate's own proposed parts are not in it, as they belong to
-    that candidate alone."""
+    every requirement id a part or an interface with every end resolved names; a candidate's own proposed parts
+    are not in it, as they belong to that candidate alone."""
 
     record: Record
     materials: dict[str, MaterialProfile]
@@ -98,21 +107,39 @@ def _interface_requirements(record: Record) -> dict[str, frozenset[str]]:
     return {i.id: frozenset(interface_links(i)) for i in record.interfaces.interfaces}
 
 
-def _part_requirements(record: Record) -> dict[str, frozenset[str]]:
+def _end_part(placed: Placement, ref: str) -> str | None:
+    """The part an interface end names: a part number as written, an `@occurrence` through the placement. None
+    when an occurrence resolves to no part."""
+    if not ref.startswith("@"):
+        return ref
+    found = occurrence_of(placed, ref, pointer("interfaces"), path=documents.INTERFACES.path)
+    return found.pn if isinstance(found, Occurrence) else None
+
+
+def _part_requirements(record: Record, placed: Placement) -> tuple[dict[str, frozenset[str]], frozenset[str]]:
+    """The requirement ids each part is named by, and every id something links to a part. An interface's
+    requirements are on the parts its ends resolve to; they count as linked only when every end resolves, so
+    that an end that names no part never takes a requirement off the product."""
     loads = load_links(record.product.use_case.loads)
     found = {pn: part_links(part, loads) for pn, part in record.parts.items()}
+    linked: set[str] = set().union(*found.values())
     for interface in record.interfaces.interfaces:
-        for end in interface_ends(interface):
-            found.setdefault(end, set()).update(interface_links(interface))
-    return {pn: frozenset(ids) for pn, ids in found.items()}
+        ends = [_end_part(placed, ref) for ref in interface_ends(interface)]
+        links = interface_links(interface)
+        for pn in ends:
+            if pn is not None:
+                found.setdefault(pn, set()).update(links)
+        if None not in ends:
+            linked |= links
+    return {pn: frozenset(ids) for pn, ids in found.items()}, frozenset(linked)
 
 
 def context(record: Record) -> Context:
     """The rules' view of `record`."""
-    parts = requirement_parts(record.requirements, record.interfaces, placement(record))
-    by_part = _part_requirements(record)
+    placed = placement(record)
+    parts = requirement_parts(record.requirements, record.interfaces, placed)
+    by_part, linked = _part_requirements(record, placed)
     by_interface = _interface_requirements(record)
-    linked = frozenset().union(*by_part.values(), *by_interface.values())
     return Context(
         record,
         _materials(record),
