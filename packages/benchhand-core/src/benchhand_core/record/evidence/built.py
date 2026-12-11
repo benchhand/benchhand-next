@@ -74,6 +74,9 @@ class BuiltVersion:
     # before packet_problems refuses any)
     bound_bundles: tuple[str, ...] = ()
     current_geometry: Mapping[str, str | None] = field(default_factory=dict)
+    # a finding for each input beside the inventory that exists and does not read (a model source): the
+    # assessment reports them, and no acceptance digest is formed beside them
+    unread_inputs: tuple[Finding, ...] = ()
     files: Mapping[str, FileState] = field(default_factory=dict)
     path_verdicts: Mapping[PathQuery, Verdict] = field(default_factory=dict)
     # the current guideline catalog (the project's sets over the shipped ones) the `source` fingerprints

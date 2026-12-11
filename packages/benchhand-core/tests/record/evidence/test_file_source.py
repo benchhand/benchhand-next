@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
@@ -321,6 +322,52 @@ class Unreadable:
 
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         return self.inner.verdicts(queries)
+
+
+def unreadable_model_findings(assessment: dict[str, Any]) -> list[dict[str, Any]]:
+    return [f for f in assessment["findings"] if f["code"] == "record.unreadable"]
+
+
+def test_a_model_source_in_a_link_loop_is_reported_and_refuses_the_acceptance(project: Path) -> None:
+    """The ELOOP of a model.py that links to itself never escapes: it is a model that does not read."""
+    (project / MODEL).unlink()
+    (project / MODEL).symlink_to("model.py")
+
+    result = assessment_of(project)
+
+    assert [f["path"] for f in unreadable_model_findings(result)] == [MODEL]
+    assert result["acceptance"]["status"] == "refused"
+    assert "LMP-0001" not in current_geometry(project)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_a_model_source_that_does_not_read_is_reported_and_refuses_the_acceptance(project: Path) -> None:
+    (project / MODEL).chmod(0)
+    try:
+        result = assessment_of(project)
+    finally:
+        (project / MODEL).chmod(0o644)
+
+    assert unreadable_model_findings(result) == [
+        {"code": "record.unreadable", "severity": "error", "path": MODEL, "message": f"{MODEL} does not read"}
+    ]
+    assert result["acceptance"]["status"] == "refused"
+    assert f"{MODEL}: {MODEL} does not read" in result["acceptance"]["reason"]
+
+
+def test_a_model_source_a_fixed_source_does_not_read_refuses_the_acceptance(project: Path) -> None:
+    result = assessment_of(project, Unreadable(FixedFiles(files_of(project)), MODEL))
+
+    assert [f["path"] for f in unreadable_model_findings(result)] == [MODEL]
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_an_absent_model_source_is_no_finding(project: Path) -> None:
+    held = {path: data for path, data in files_of(project).items() if path != MODEL}
+
+    result = assessment_of(project, FixedFiles(held))
+
+    assert unreadable_model_findings(result) == []
 
 
 def test_a_cited_file_that_does_not_read_refuses_the_digest(project: Path) -> None:

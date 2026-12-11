@@ -417,32 +417,53 @@ def read_snapshot(tree: FileReader, snapshot: str, current: Record) -> Record:
     )
 
 
+_PARTS = f"{documents.DESIGN}/parts"
+# The finding code of a model source that exists and does not read, as the impact side gives it (impact/sides.py).
+UNREADABLE_MODEL = "record.unreadable"
+
+
 def _current_models(source: FileSource) -> dict[str, FileState]:
-    """Project path -> state of each current design/parts/<PN>/model.py, the ones that do not read included."""
-    parts = f"{documents.DESIGN}/parts"
+    """Project path -> state of each design/parts/<PN>/model.py that exists, by `_file_state`: an absent model is
+    left out, one that does not read keeps why. OSError (or PathOutsideRootError) when the parts folder exists
+    and does not list."""
     try:
-        names = source.names(parts)
-    except (OSError, PathOutsideRootError):  # no parts folder, or one that does not list, holds no model
+        names = source.names(_PARTS)
+    except FileNotFoundError:
         return {}
-    found = {}
-    for name in names:
-        rel = f"{parts}/{name}/model.py"
-        if source.kind(rel) is not None:
-            found[rel] = _file_state(source, rel)
-    return found
+    states = {f"{_PARTS}/{name}/model.py": _file_state(source, f"{_PARTS}/{name}/model.py") for name in names}
+    return {rel: state for rel, state in states.items() if state.problem != MISSING}
 
 
-def _geometry(source: FileSource) -> dict[str, str | None]:
-    return {
+def _unreadable_model(path: str, message: str) -> Finding:
+    # a name a finding's path cannot hold (a backslash in a POSIX name) is reported at the parts folder
+    shown = path if "\\" not in path and posixpath.normpath(path) == path else _PARTS
+    return Finding.model_validate(
+        {"code": UNREADABLE_MODEL, "severity": "error", "path": shown, "message": message}
+    )
+
+
+def _geometry(source: FileSource) -> tuple[dict[str, str | None], tuple[Finding, ...]]:
+    """PN -> sha256 of each current model source that reads (impact.py:698), and a finding for each one that
+    exists and does not read, or for a parts folder that does not list: an unreadable model is never taken as
+    absent."""
+    try:
+        models = _current_models(source)
+    except (OSError, PathOutsideRootError):
+        return {}, (_unreadable_model(_PARTS, "the part folders cannot be listed"),)
+    unread = tuple(
+        _unreadable_model(rel, f"{rel} {state.problem}") for rel, state in models.items() if state.problem
+    )
+    found: dict[str, str | None] = {
         PurePosixPath(rel).parent.name: state.sha256
-        for rel, state in _current_models(source).items()
+        for rel, state in models.items()
         if state.sha256 is not None
     }
+    return found, unread
 
 
 def current_geometry(root: Path) -> dict[str, str | None]:
     """PN -> sha256 of each current design/parts/<PN>/model.py that reads as a regular file (impact.py:698)."""
-    return _geometry(WorkingTree(root))
+    return _geometry(WorkingTree(root))[0]
 
 
 def version_geometry(manifest: dict[str, Any]) -> dict[str, str | None]:
@@ -698,7 +719,7 @@ def _built_version(
     source: FileSource, record: Record, version: str, shipped_guidelines: Path | None
 ) -> BuiltVersion:
     manifest = sealed_manifest(source, version)
-    geometry = _geometry(source)
+    geometry, unread_models = _geometry(source)
     collected = _collect(source, version, manifest.sha256)
     files = _acceptance_files(source, view(record), collected)
     verdicts = source.verdicts(ledger_queries(view(record)))
@@ -726,6 +747,7 @@ def _built_version(
         unread_packets=tuple(collected.unread),
         bound_bundles=tuple(collected.bound),
         current_geometry=geometry,
+        unread_inputs=unread_models,
         files=files,
         path_verdicts=verdicts,
         guidelines=guidelines,
