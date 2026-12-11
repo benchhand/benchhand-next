@@ -76,6 +76,56 @@ def material(ident: str, form: str = "printed") -> dict[str, Any]:
     }
 
 
+def datasheet() -> dict[str, Any]:
+    """A synthetic datasheet source: a datasheet, supplier or test source states a url or an artifact."""
+    return {
+        "kind": "datasheet",
+        "reference": "TST datasheet",
+        "url": "https://example.test/tst-datasheet",
+        "accessed": "2026-12-11",
+    }
+
+
+def grade_material(
+    ident: str, form: str = "printed", properties: list[dict[str, Any]] | None = None, **extra: Any
+) -> dict[str, Any]:
+    """A grade profile, as a datasheet names it: the only level whose values can pass a requirement."""
+    data = material(ident, form) | {"level": "grade", "grade": known(f"TST grade of {ident}")}
+    data["properties"] = properties or []
+    return data | extra
+
+
+def prop(
+    name: str,
+    value: dict[str, Any],
+    *,
+    basis: str = "supplier_typical",
+    temperature: tuple[float, float] | None = (0, 60),
+    orientation: str | None = None,
+) -> dict[str, Any]:
+    """One property value of a profile (a `quantity` or an interval with its units), tested over `temperature`
+    (None: a temperature property, which has none)."""
+    fact: dict[str, Any] = {
+        "status": "known",
+        "value": value,
+        "basis": basis,
+        "sources": [datasheet()],
+    }
+    if basis == "allowable":
+        fact |= {"conditions": "TST conditions", "derivation": "TST derivation"}
+    tested: dict[str, Any] = {"status": "not_applicable", "reason": "not a test-temperature property"}
+    if temperature is not None:
+        tested = known({"lower": temperature[0], "upper": temperature[1], "units": "deg_C"})
+    conditions: dict[str, Any] = {
+        "test_standard": {"status": "not_applicable", "reason": "a TST fixture"},
+        "temperature": tested,
+        "conditioning": "dry",
+    }
+    if orientation is not None:
+        conditions["orientation"] = known(orientation)
+    return {"name": name, "value": fact, "conditions": conditions}
+
+
 def approval(material_id: str, **extra: Any) -> dict[str, Any]:
     return {"material": material_id, "status": "approved", "source": source()} | extra
 
@@ -174,6 +224,23 @@ def write_record(root: Path, fixture: Fixture) -> None:
     edit_yaml(
         design / "manufacturing/selection.yaml", lambda data: _replace(data, document | fixture.selection)
     )
+
+
+def set_use_case(
+    root: Path, *, service_class: str | None = None, temperature: tuple[float, float] | None = None
+) -> None:
+    """State the use case's service class and operating temperature, as a user's edit of `product.yaml` would."""
+
+    def change(data: dict[str, Any]) -> None:
+        use_case = data["use_case"]
+        if service_class is not None:
+            use_case["service_class"] = known(service_class)
+        if temperature is not None:
+            use_case["environment"]["temperature"] = known(
+                {"lower": temperature[0], "upper": temperature[1], "units": "deg_C"}
+            )
+
+    edit_yaml(root / DESIGN / "product.yaml", change)
 
 
 def set_part(root: Path, pn: str, change: Callable[[dict[str, Any]], None]) -> None:

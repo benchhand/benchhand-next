@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The see-through constraint (spec 013 FR-012; IR-067; contract `record/part`, transparency). A part declared
+transparent must pass light: only a purchased transparent part or identified transparent stock meets it, so an
+additive route, which is opaque, is ruled out. A translucent part (a diffuser) is not see-through and no route is
+ruled out for it. A part that names an optical function and states no transparency may or may not be see-through:
+that is unknown, never a pass or a fail."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from benchhand_contracts.models.record import common_schema, part_schema
+
+from benchhand_core.record.evidence.obligations import ADDITIVE_KINDS
+from benchhand_core.record.selection.rules.constraints import shaping_kind
+from benchhand_core.record.selection.rules.context import Context, PartView
+from benchhand_core.record.selection.rules.results import SEE_THROUGH, Judged, Outcome, constraint_result
+
+OPTICAL = "optical"
+SOURCE_KINDS = frozenset({"datasheet", "supplier", "test"})
+Purchase = part_schema.Purchase1 | part_schema.Purchase2
+
+
+def _function_names(*lists: object) -> set[str]:
+    names: set[str] = set()
+    for functions in lists:
+        entries = functions.root if isinstance(functions, part_schema.Functions) else functions
+        if isinstance(entries, list):
+            names |= {entry.function.value for entry in entries}
+    return names
+
+
+def _declared(view: PartView) -> tuple[part_schema.Transparency | None, set[str]]:
+    """The transparency and the function names the part declares: its record's, or its proposal's."""
+    part, proposed = view.part, view.cpart.proposed
+    if part is not None:
+        intent = part.intent
+        components = [c.functions for c in (intent.components or [])] if intent is not None else []
+        return part.transparency, _function_names(intent.functions if intent else None, *components)
+    if proposed is not None:
+        return proposed.transparency, _function_names(proposed.functions)
+    return None, set()
+
+
+def _additive(view: PartView) -> list[str]:
+    return sorted({step.kind.root for step in view.cpart.route} & ADDITIVE_KINDS)
+
+
+def _purchase(view: PartView) -> Purchase | None:
+    """The purchase criteria of the bought item: the candidate step's own for a proposed part, else the part
+    record's."""
+    if view.cpart.proposed is not None:
+        return next((s.purchase for s in view.cpart.route if s.purchase is not None), None)
+    intent = view.part.intent if view.part is not None else None
+    if intent is None or not isinstance(intent.route, part_schema.Route):
+        return None
+    return next(
+        (op.purchase for op in intent.route.root if op.kind.root == "purchased" and op.purchase), None
+    )
+
+
+def _purchase_gaps(purchase: Purchase | None, *, proposed: bool) -> list[str]:
+    """What the purchase criteria leave out. A proposal's identity is judged by its `purchase` constraint, so only
+    its optical grade is asked for here; a part record's item also needs its identity, grade and supplier evidence."""
+    if purchase is None:
+        return ["the part record holds no purchase criteria for this route"]
+    gaps = []
+    if not isinstance(purchase.optical, common_schema.TextFact2):
+        gaps.append("the optical grade is not known")
+    if proposed:
+        return gaps
+    if not isinstance(purchase.identity, common_schema.TextFact2) or not isinstance(
+        purchase.specification, common_schema.TextFact2
+    ):
+        gaps.append("the material identity and grade are not both known")
+    if not purchase.supplier_evidence:
+        gaps.append("no supplier evidence is recorded")
+    return gaps
+
+
+def _evidence_kinds(sources: Iterable[common_schema.Source]) -> set[str]:
+    return {source.kind.value for source in sources}
+
+
+def _stock_gaps(ctx: Context, view: PartView) -> list[str]:
+    """What the stock's material profile leaves out: a grade that identifies it, and a sourced optical grade."""
+    material = view.cpart.material_profile
+    profile = ctx.materials.get(material) if isinstance(material, str) else None
+    if profile is None:
+        return ["the stock names no declared material profile"]
+    gaps = []
+    if profile.level.value != "grade" or not isinstance(profile.grade, common_schema.TextFact2):
+        gaps.append("the stock's grade profile is not identified")
+    sourced = any(
+        isinstance(prop.value, common_schema.QuantityFact2)
+        and prop.name in ("light_transmission", "haze")
+        and _evidence_kinds(prop.value.sources) & SOURCE_KINDS
+        for prop in profile.properties
+    )
+    if not sourced:
+        gaps.append("no datasheet, supplier or test source backs a light transmission or haze of the stock")
+    return gaps
+
+
+def _need(view: PartView) -> tuple[Outcome | None, str]:
+    """None when the part is not see-through, else unknown when it may be, else pass (it must be)."""
+    transparency, functions = _declared(view)
+    if transparency is part_schema.Transparency.transparent:
+        return Outcome.pass_, "is declared transparent"
+    if transparency is None and OPTICAL in functions:
+        return (
+            Outcome.unknown,
+            "names an optical function but states no transparency, so whether it must be see-through is unknown",
+        )
+    return None, ""
+
+
+def see_through(ctx: Context, view: PartView) -> list[Judged]:
+    """The `see_through` constraint of the candidate part: nothing for a part that is not see-through, a fail for
+    an additive route, and otherwise the traceable criteria of the purchased item or the identified stock."""
+    need, why = _need(view)
+    pn = view.cpart.pn
+    if need is None:
+        return []
+    if need is Outcome.unknown:
+        return [constraint_result(SEE_THROUGH, Outcome.unknown, f"{pn} {why}")]
+    kinds = _additive(view)
+    if kinds:
+        reason = f"{pn} {why}; {', '.join(kinds)} is an opaque process and cannot make it"
+        return [constraint_result(SEE_THROUGH, Outcome.fail, reason)]
+    bought = shaping_kind(view) == "purchased"
+    gaps = (
+        _purchase_gaps(_purchase(view), proposed=view.cpart.proposed is not None)
+        if bought
+        else _stock_gaps(ctx, view)
+    )
+    route = "purchased transparent part" if bought else "identified transparent stock"
+    if gaps:
+        return [constraint_result(SEE_THROUGH, Outcome.unknown, f"{route}: {'; '.join(gaps)}")]
+    return [constraint_result(SEE_THROUGH, Outcome.pass_, f"{pn} is {route} with its criteria recorded")]

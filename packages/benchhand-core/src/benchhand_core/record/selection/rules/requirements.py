@@ -5,7 +5,9 @@
 """Each candidate part's result per requirement (spec 013 FR-007, FR-010; RULE-34). A requirement's structured
 acceptance criterion is met by an authored evaluation that states that same criterion, and by nothing else: an
 authored pass against another criterion, state or conditions is never credited, and a criterion no evaluation
-states is unknown. Results computed from material properties belong to the value-quality and bounds rules."""
+states is unknown. A criterion on a material property is also computed from the candidate's material profile
+(`quality`, `bounds`), and the computed result stands beside the authored one: an authored pass never overrides a
+computed failure or a computed unknown (FR-015), as results combine fail, unknown, pass."""
 
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from benchhand_contracts.models.record import (
 
 from benchhand_core.record.selection.rules.context import Context, PartView
 from benchhand_core.record.selection.rules.identity import criterion_text, same_criterion
+from benchhand_core.record.selection.rules.quality import Computed, computed
 from benchhand_core.record.selection.rules.results import Judged, Outcome, requirement_subject
 from benchhand_core.record.selection.rules.scope import applies
 
@@ -58,6 +61,16 @@ def _authored(requirement: requirements_schema.Requirement, evaluation: Authored
     return Judged(result, judged.mandatory)
 
 
+def _computed(
+    requirement: requirements_schema.Requirement, criterion: common_schema.Criterion, result: Computed
+) -> Judged:
+    """A result computed from the candidate's material profile, with the value, uncertainty and source it rests on."""
+    judged = _judged(requirement, result.outcome, result.reason, criterion)
+    value = common_schema.Quantity(result.value) if result.value is not None else None
+    update = {"value": value, "uncertainty": result.uncertainty, "source": result.source}
+    return Judged(judged.result.model_copy(update=update), judged.mandatory)
+
+
 def _unstated(
     requirement: requirements_schema.Requirement, criterion: common_schema.Criterion, authored: list[Authored]
 ) -> Judged:
@@ -93,17 +106,24 @@ def _conflicting_conditions(
 
 
 def _for_criterion(
-    requirement: requirements_schema.Requirement, criterion: common_schema.Criterion, authored: list[Authored]
+    ctx: Context,
+    view: PartView,
+    requirement: requirements_schema.Requirement,
+    criterion: common_schema.Criterion,
+    authored: list[Authored],
 ) -> list[Judged]:
-    """Only an evaluation that states the criterion counts, a `not_applicable` one included: a blanket
-    `not_applicable` that names no criterion says nothing about this one."""
+    """The computed result and every evaluation that states the criterion, a `not_applicable` one included: a
+    blanket `not_applicable` that names no criterion says nothing about this one. With neither, it is unknown."""
     stated = [e for e in authored if e.criterion is not None and same_criterion(criterion, e.criterion)]
-    if stated:
-        return [_authored(requirement, e) for e in stated]
-    return [_unstated(requirement, criterion, authored)]
+    result = computed(ctx, view, criterion)
+    found = [_computed(requirement, criterion, result)] if result is not None else []
+    found += [_authored(requirement, e) for e in stated]
+    return found or [_unstated(requirement, criterion, authored)]
 
 
-def _for_requirement(requirement: requirements_schema.Requirement, authored: list[Authored]) -> list[Judged]:
+def _for_requirement(
+    ctx: Context, view: PartView, requirement: requirements_schema.Requirement, authored: list[Authored]
+) -> list[Judged]:
     criteria = requirement.acceptance or []
     if not criteria:
         if authored:
@@ -115,7 +135,7 @@ def _for_requirement(requirement: requirements_schema.Requirement, authored: lis
         if criterion.conditions and requirement.conditions and criterion.conditions != requirement.conditions:
             found.append(_conflicting_conditions(requirement, criterion))
         else:
-            found.extend(_for_criterion(requirement, _effective(requirement, criterion), authored))
+            found.extend(_for_criterion(ctx, view, requirement, _effective(requirement, criterion), authored))
     return found
 
 
@@ -125,5 +145,5 @@ def requirement_results(ctx: Context, view: PartView) -> list[Judged]:
     for requirement in ctx.record.requirements.requirements:
         if applies(ctx, requirement, view):
             authored = [e for e in view.candidate.evaluations if e.requirement == requirement.id]
-            found.extend(_for_requirement(requirement, authored))
+            found.extend(_for_requirement(ctx, view, requirement, authored))
     return found

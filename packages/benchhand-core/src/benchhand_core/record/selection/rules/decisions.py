@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The decisions of a selection (spec 013 FR-007, FR-009): one per part, holding each candidate that names the
-part, its result per hard constraint and requirement, and the recommendation among them. Candidates for different
+part, its result per hard constraint and requirement, and the recommendation among them. With no feasible
+candidate the recommendation names the route families not yet considered (FR-017). Candidates for different
 parts are separate decisions, each ranked on its own. Decisions are sorted by part, candidates by id and
 evaluations by subject id (FR-018)."""
 
@@ -20,11 +21,14 @@ from benchhand_core.record.selection.rules.constraints import route_results
 from benchhand_core.record.selection.rules.context import Context, PartView
 from benchhand_core.record.selection.rules.eligibility import (
     Assessed,
+    Status,
     candidate_status,
     choice_eliminated,
     ranked,
     recommend,
 )
+from benchhand_core.record.selection.rules.families import not_considered
+from benchhand_core.record.selection.rules.optics import see_through
 from benchhand_core.record.selection.rules.proposed import part_results
 from benchhand_core.record.selection.rules.requirements import requirement_results
 from benchhand_core.record.selection.rules.results import Judged
@@ -49,7 +53,12 @@ def _views(ctx: Context) -> dict[str, list[PartView]]:
 
 
 def _assess(ctx: Context, view: PartView) -> Assessed:
-    results = [*part_results(view), *route_results(ctx, view), *requirement_results(ctx, view)]
+    results = [
+        *part_results(view),
+        *route_results(ctx, view),
+        *see_through(ctx, view),
+        *requirement_results(ctx, view),
+    ]
     return Assessed(view.candidate, tuple(results), candidate_status(results))
 
 
@@ -71,10 +80,12 @@ def _decision(ctx: Context, pn: str, views: list[PartView], *, ready: bool) -> a
     assessed = [(view, _assess(ctx, view)) for view in sorted(views, key=lambda v: v.candidate.id)]
     preferences = ctx.record.requirements.preferences or []
     order = ranked([a for _, a in assessed], {p.id: p.weight for p in preferences})
+    feasible = any(a.status is Status.final for _, a in assessed)
+    families = [] if feasible else not_considered(view.candidate for view, _ in assessed)
     return assessment.SelectionDecision(
         part=pn,
         candidates=[_candidate(view, a) for view, a in assessed],
-        recommendation=recommend(order, ready=ready),
+        recommendation=recommend(order, ready=ready, families_not_considered=families),
     )
 
 

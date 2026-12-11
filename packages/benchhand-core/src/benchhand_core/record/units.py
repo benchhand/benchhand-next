@@ -27,6 +27,7 @@ __all__ = [
     "Ordering",
     "Unknown",
     "compare",
+    "equal",
     "to_canonical",
 ]
 
@@ -115,21 +116,22 @@ def _bounds(quantity: Quantity | Quantity4) -> tuple[float, float]:
     return quantity.value, quantity.value
 
 
-def _equal(a: float, b: float) -> bool:
+def equal(a: float, b: float) -> bool:
+    """Whether two canonical numbers are equal within the tolerance above."""
     return abs(a - b) <= ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * max(abs(a), abs(b))
 
 
 def _order(a: Quantity | Quantity4, b: Quantity | Quantity4) -> Ordering:
     if isinstance(a, Quantity) and isinstance(b, Quantity):
-        if _equal(a.value, b.value):
+        if equal(a.value, b.value):
             return Ordering.equal
         return Ordering.less if a.value < b.value else Ordering.greater
     (lower_a, upper_a), (lower_b, upper_b) = _bounds(a), _bounds(b)
     if (
         isinstance(a, Quantity4)
         and isinstance(b, Quantity4)
-        and _equal(lower_a, lower_b)
-        and _equal(upper_a, upper_b)
+        and equal(lower_a, lower_b)
+        and equal(upper_a, upper_b)
     ):
         return Ordering.equal
     if upper_a < lower_b:

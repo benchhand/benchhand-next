@@ -45,7 +45,7 @@ def text_key(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def _numbers(value: Any) -> list[float] | None:
+def numbers(value: Any) -> list[float] | None:
     items = value if isinstance(value, list) else [value]
     if all(isinstance(item, int | float) and not isinstance(item, bool) for item in items):
         return [float(item) for item in items]
@@ -55,7 +55,7 @@ def _numbers(value: Any) -> list[float] | None:
 def _converted_equal(required: common_schema.Criterion, stated: common_schema.Criterion) -> bool:
     if required.units is None or stated.units is None:
         return False
-    wanted, given = _numbers(required.value), _numbers(stated.value)
+    wanted, given = numbers(required.value), numbers(stated.value)
     if wanted is None or given is None or len(wanted) != len(given):
         return False
     return all(
@@ -146,14 +146,14 @@ def stock_coating(stock: part_schema.Stock | None) -> str | None:
     return None
 
 
-def _show(quantity: Quantity) -> str:
+def show(quantity: Quantity) -> str:
     unit = quantity.units.value
     if isinstance(quantity, quantity_schema.Quantity4):
         return f"{quantity.lower:g}..{quantity.upper:g} {unit}"
     return f"{quantity.value:g} {unit}"
 
 
-def _span(quantity: Quantity) -> tuple[float, float] | None:
+def span(quantity: Quantity) -> tuple[float, float] | None:
     canonical = units.to_canonical(quantity)
     if isinstance(canonical, units.Unknown):
         return None
@@ -162,11 +162,11 @@ def _span(quantity: Quantity) -> tuple[float, float] | None:
     return canonical.value, canonical.value
 
 
-def _covers(approved: Quantity, stock: Quantity) -> bool:
+def covers(approved: Quantity, stock: Quantity) -> bool:
     """Whether every stock thickness lies within the approved one: a value or an interval, in any length unit."""
     if isinstance(units.compare(approved, stock), units.Unknown):
         return False
-    inside, outside = _span(stock), _span(approved)
+    inside, outside = span(stock), span(approved)
     if inside is None or outside is None:
         return False
     slack = units.ABSOLUTE_TOLERANCE + units.RELATIVE_TOLERANCE * max(abs(outside[0]), abs(outside[1]))
@@ -209,9 +209,9 @@ def _thickness_gap(
         return None
     stated = stock.thickness if stock is not None else None
     if not isinstance(stated, common_schema.QuantityFact2):
-        return f"the step states no stock thickness, so {label} at {_show(approved.value)} can't be checked"
-    if not _covers(approved.value, stated.value):
-        return f"the stock thickness {_show(stated.value)} lies outside {label} at {_show(approved.value)}"
+        return f"the step states no stock thickness, so {label} at {show(approved.value)} can't be checked"
+    if not covers(approved.value, stated.value):
+        return f"the stock thickness {show(stated.value)} lies outside {label} at {show(approved.value)}"
     return None
 
 
@@ -277,13 +277,13 @@ def _operation_reach(label: str, kind: str, entry: capabilities_schema.MaterialA
 
 
 def _overlap(forbidden: Quantity, stock: Quantity) -> Reach:
-    inside, outside = _span(stock), _span(forbidden)
+    inside, outside = span(stock), span(forbidden)
     if inside is None or outside is None or isinstance(units.compare(forbidden, stock), units.Unknown):
         return Reach.unknown
     slack = units.ABSOLUTE_TOLERANCE + units.RELATIVE_TOLERANCE * max(abs(outside[0]), abs(outside[1]))
     if inside[1] < outside[0] - slack or inside[0] > outside[1] + slack:
         return Reach.outside
-    return Reach.applies if _covers(forbidden, stock) else Reach.unknown
+    return Reach.applies if covers(forbidden, stock) else Reach.unknown
 
 
 def _thickness_reach(
@@ -301,18 +301,18 @@ def _thickness_reach(
     if not isinstance(stated, common_schema.QuantityFact2):
         return (
             Reach.unknown,
-            f"the step states no stock thickness, so {label} at {_show(forbidden.value)} can't be checked",
+            f"the step states no stock thickness, so {label} at {show(forbidden.value)} can't be checked",
         )
     reach = _overlap(forbidden.value, stated.value)
     if reach is Reach.outside:
         return (
             reach,
-            f"the stock thickness {_show(stated.value)} lies outside {label} at {_show(forbidden.value)}",
+            f"the stock thickness {show(stated.value)} lies outside {label} at {show(forbidden.value)}",
         )
     if reach is Reach.unknown:
         return (
             reach,
-            f"the stock thickness {_show(stated.value)} only partly lies within {label} at {_show(forbidden.value)}",
+            f"the stock thickness {show(stated.value)} only partly lies within {label} at {show(forbidden.value)}",
         )
     return reach, ""
 
