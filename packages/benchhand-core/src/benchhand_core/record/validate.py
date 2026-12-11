@@ -14,6 +14,8 @@ under design/, each naming the file under hw/ where it lies. With the flag off s
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_core.record import documents
@@ -114,8 +116,20 @@ def _at_legacy(finding: Finding) -> Finding:
     return finding.model_copy(update={"path": documents.legacy(finding.path)})
 
 
+@dataclass(frozen=True)
+class _FlowInputs:
+    """What the record rules read from the loaded flow: each document's stage and each gate's `asks_user`."""
+
+    stage_outputs: StageOutputs | None
+    asks_user: Mapping[str, bool] | None
+
+
 def validate(
-    root: Path, *, stage_outputs: StageOutputs | None = None, legacy_record: bool = False
+    root: Path,
+    *,
+    stage_outputs: StageOutputs | None = None,
+    asks_user: Mapping[str, bool] | None = None,
+    legacy_record: bool = False,
 ) -> list[Finding]:
     """Every finding on the record of the project at `root`; an error blocks, a warning or info never does.
 
@@ -124,22 +138,27 @@ def validate(
     skipped. With no map, every missing document is a finding at every stage, and part records are needed from the
     layout stage on.
 
+    `asks_user` maps each gate to whether the loaded flow's human step asks the user (`flow.policy.asks_user_by_gate`):
+    an approval through channel auto passes only where the gate's resolved approval requirement says none (FR-009).
+    A gate the map doesn't name asks.
+
     `legacy_record` is the record-migration flag, decided at the edge: with it on, the sealed history under hw/ is
     read, and a project with no design/ has its prototype record under hw/ read where it lies."""
+    flow = _FlowInputs(stage_outputs, asks_user)
     if (root / documents.DESIGN).is_dir():
-        return _validated(root, read_record(root), stage_outputs, legacy_record)
+        return _validated(root, read_record(root), flow, legacy_record)
     legacy = ProjectLayout(root, legacy_record=legacy_record).legacy_root
     if legacy is None or not legacy.is_dir():
         return RecordMissingError(documents.DESIGN, "the project has no design/ directory").findings()
     read = read_record(root, from_legacy=True)
-    validated = _validated(root, read, stage_outputs, legacy_record, from_legacy=True)
+    validated = _validated(root, read, flow, legacy_record, from_legacy=True)
     return [_at_legacy(finding) for finding in validated]
 
 
 def _validated(
     root: Path,
     read: RecordRead,
-    stage_outputs: StageOutputs | None,
+    flow: _FlowInputs,
     legacy_record: bool,
     *,
     from_legacy: bool = False,
@@ -147,8 +166,8 @@ def _validated(
     unsettled = [found for found in read.errors if isinstance(found, RecordTransactionError)]
     if unsettled:  # an open, interrupted or changing transaction: the record is not judged, and never valid
         return [finding for found in unsettled for finding in found.findings()]
-    findings = stage_documents.check(read, stage_outputs)
-    findings.extend(decisions.check(read))
+    findings = stage_documents.check(read, flow.stage_outputs)
+    findings.extend(decisions.check(read, flow.asks_user))
     findings.extend(_part_rules(read))
     if read.matrix is not None:
         findings.extend(_verification(root, read.matrix, read.requirements, legacy_record))

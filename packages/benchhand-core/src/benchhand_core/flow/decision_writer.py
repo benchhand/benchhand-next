@@ -34,9 +34,11 @@ decision has, and a field it lacks only while its gate, stage and version stay a
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.record.decision_schema import GateDecision
 
 from benchhand_core.flow.findings import KIND_CHANGED
@@ -64,11 +66,13 @@ _UPDATE_ACTION = "Keep the field the decision file has, or set it; nothing was w
 
 class GateDecisionError(RecordError):
     """A decision the writer refuses, with its one finding: a code, the decision file's path, the field's JSON
-    pointer and the action that fixes it."""
+    pointer and the action that fixes it. A refusal of a request (`decision_request`) also carries the calls that
+    fix it, `next_actions`, each one a call of `flow.transition`."""
 
-    def __init__(self, finding: Finding) -> None:
+    def __init__(self, finding: Finding, next_actions: Sequence[EnvelopeNextAction] = ()) -> None:
         super().__init__(finding.path or "", finding.message, code=finding.code)
         self.finding = finding
+        self.next_actions = tuple(next_actions)
 
     def findings(self) -> list[Finding]:
         return [self.finding]

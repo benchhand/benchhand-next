@@ -80,6 +80,7 @@ NOT_CODES: dict[str, str] = {
     "flow.yaml": "the name of the flow file",
     "flow.guide": "the name of a tool",
     "flow.impact": "the name of a tool",
+    "flow.transition": "the name of a tool",
     "flow.migrate": "the name of a tool",
     **{
         name: "a limit's name in the limit registry, its key in benchhand.toml's flow table (flow/limits.py)"
@@ -107,6 +108,10 @@ _LIST = "a message helper of this module, whose every return this test checks at
 _KIND = "a commitment kind of COMMITMENT_GATES or COMMITMENT_BINDINGS, or a rule-list kind"
 _RULE_LIST_KIND = "a RuleListKind member"
 SITE_ALLOWED: dict[str, dict[str, str]] = {
+    "flow/decision_request.py:_declared": {
+        "step.gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
+        "edge": "the `from` and `to` Stage members of the recorded transition",
+    },
     "flow/limits.py:_depth_issue": {"MAX_YAML_DEPTH": "a count, the fixed YAML depth"},
     "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
     "flow/limits.py:over_byte_bound": {"MAX_TEXT_BYTES": "a count, the fixed text-read cap"},
@@ -172,6 +177,24 @@ SITE_CODES: dict[str, dict[str, str]] = {
     },
     "flow/decision_writer.py:_check_gate_fields": {
         "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_approval_missing": {
+        "'decision.approval_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_request_channel": {
+        "'decision.request_channel'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_request_blank": {
+        "'decision.request_blank'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_void_unmatched": {
+        "'decision.void_unmatched'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_undeclared": {
+        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_ambiguous": {
+        "'decision.target_ambiguous'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
     },
     "flow/decisions.py:_fixed_findings": {
         "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"
