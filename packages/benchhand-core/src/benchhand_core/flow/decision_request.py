@@ -305,10 +305,11 @@ def _human(request: TransitionRequest) -> Approval | None:
     if given is None:
         return None
     channel = getattr(given.channel, "value", given.channel)
-    if channel not in _HUMAN_CHANNELS:
+    if not isinstance(channel, str) or channel not in _HUMAN_CHANNELS:
         raise _request_channel()
     for field in ("by", "quote"):
-        if not getattr(given, field).strip():
+        text = getattr(given, field, None)
+        if not isinstance(text, str) or not text.strip():
             raise _request_blank(field)
     return Approval(channel=Channel(channel), by=given.by, quote=given.quote)
 
@@ -339,13 +340,13 @@ def _approved(context: RequestContext, request: TransitionRequest, step: _Step) 
         "version": request.version,
         "transition": step.transition,
     }
+    supplied = _human(request)  # a supplied approval is checked even on a step that needs none (fail closed)
     if not _needs_approval(context, gate):
         approval, relaxation, cited = _auto(context, gate)
         return _front(context, **common, approval=approval, relaxation=relaxation, body=cited)
-    approval = _human(request)
-    if approval is None:
+    if supplied is None:
         raise _approval_missing(request, step, _APPROVAL_MISSING)
-    return _front(context, **common, approval=approval, body="Approved by the user.")
+    return _front(context, **common, approval=supplied, body="Approved by the user.")
 
 
 def _release(context: RequestContext, request: TransitionRequest) -> Decision:

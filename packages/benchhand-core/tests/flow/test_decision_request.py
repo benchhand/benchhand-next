@@ -338,8 +338,14 @@ def _bypassing(approval: Any, **fields: Any) -> TransitionRequest:
     return TransitionRequest.model_construct(approval=approval, **fields)
 
 
-NOT_HUMAN = [{"channel": "auto"}, {"channel": "form"}, {"channel": "voice"}, {"channel": None}]
-BLANK = [{"by": ""}, {"by": "  \t\n"}, {"quote": ""}, {"quote": " \u00a0 "}]
+NOT_HUMAN = [
+    {"channel": "auto"},
+    {"channel": "form"},
+    {"channel": "voice"},
+    {"channel": None},
+    {"channel": []},
+]
+BLANK = [{"by": ""}, {"by": "  \t\n"}, {"quote": ""}, {"quote": " \u00a0 "}, {"quote": None}, {"by": 7}]
 
 
 def _every_approval_path(
@@ -388,6 +394,26 @@ def test_an_approval_with_a_blank_by_or_quote_is_refused_before_anything_is_writ
         lamp_arm, hybrid, fields, "decision.request_blank", f"/approval/{next(iter(fields))}"
     )
 
+    assert _tree(lamp_arm) == before
+
+
+@pytest.mark.parametrize(
+    ("fields", "code", "pointer"),
+    [
+        ({"channel": "form"}, "decision.request_channel", "/approval/channel"),
+        ({"quote": "   "}, "decision.request_blank", "/approval/quote"),
+    ],
+)
+def test_a_supplied_approval_that_is_no_persons_is_refused_even_on_a_step_that_needs_none(
+    lamp_arm: Path, hybrid: Flow, fields: dict[str, Any], code: str, pointer: str
+) -> None:
+    _write_policy(lamp_arm, DEFAULT_POLICY)
+    context = _context(lamp_arm, hybrid, Stage.detail)
+    before = _tree(lamp_arm)
+
+    refusal = _refused(lamp_arm, context, _bypassing(_unvalidated(**fields), to=Stage.bom, version="v3"))
+
+    assert refusal.finding.code == code and refusal.finding.pointer == pointer
     assert _tree(lamp_arm) == before
 
 
