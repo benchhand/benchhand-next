@@ -214,12 +214,18 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   and every tool family of the registry's descriptors.
 - **R9 Git states.** Decision: F7 builds each state with real `git` in the copy: mid-merge with a conflict,
   mid-rebase, detached `HEAD`, a stale `index.lock`, a shallow clone, an untracked `design/`, and no repository.
-- **R10 Concurrent edits.** Decision: F8 runs a write tool in a thread and rewrites its target file from another
-  at a random delay within the call, and opens two stdio sessions on one project for the two-session runs. The
-  oracle accepts either version whole on disk, and a conflict finding or a clean result (US6 scenario 2).
+- **R10 Concurrent edits.** Decision: F8 first runs three scripted orderings per write tool, with the editor's
+  save completed before the tool reads, between its read and its write, and after its write. Each records which
+  writes happened and asserts its expected result: the tool builds on the save (before); a conflict finding, or
+  a result built on the save (during); the save on disk whole (after). Random delays within the call come next,
+  then two stdio sessions on one project. In every run a completed save lost with no conflict finding is a
+  failure, and so is a mixed file (US6 scenario 2).
 - **R11 Job kills and load.** Decision: F9 starts the job service through the installed CLI in its own process
-  group, sends SIGKILL to the service or to the job's child at a random point, and restarts the service. It then
-  checks the reported state, the process table by the kept process identity, and `PRAGMA integrity_check` on
+  group, sends SIGKILL to the service or to the job's child at an observed checkpoint, and restarts the service.
+  The expected state per checkpoint follows spec 004's edge cases: before the start commit, no job; after it and
+  before the spawn, `interrupted`; while the child runs, `interrupted` once its group has exited, with no
+  replacement started; after the result is written, its final state. F9 then checks the reported state, the
+  process table by the kept process identity before it kills the group, and `PRAGMA integrity_check` on
   `.benchhand/state.sqlite`. F10 starts jobs at four times the concurrency limit that the limit registry declares.
   The `jobs-start` flag is off in the shipped flags. A candidate that still ships it off has `job-service` disabled,
   which fails the round's prerequisites (spec FR-003). F9 and F10 still turn it on per run, and record that, so the
@@ -234,10 +240,19 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   numbered `**Given**` lines under Acceptance Scenarios, bullets under Edge Cases, `**FR-NNN**`, `**SC-NNN**`). A
   "Superseded by" item keeps its current text, and its "History:" part is cut before the digest. Register items
   come from `issue-register.yaml` ids. Design-plan items come from the bullets of its Verification section.
-  Prototype use cases come from each skill's `SKILL.md` second- and third-level headings.
+  Prototype use cases come from each skill's `SKILL.md` second- and third-level headings, and a heading counts as a
+  case only when it names a distinct use case; the binding marks a restating heading `duplicate_of` the case it
+  repeats.
 - **R14 Proposed citations.** Decision: the generator scans `packages/*/tests/` and `tests/` for citations of the
   form `spec NNN, FR-MMM` and `NNN FR-MMM` (1,436 citations in 195 files at `18629243`) and proposes a `cited`
   binding for each. A proposal counts only after a lane confirms it in the bindings file.
+- **R15 Bounds and containment.** Decision: every call under test runs in a child process of the harness: the
+  stdio server, or a worker that hosts the in-process debug entry. The harness starts each child with `ulimit -v`
+  at the target's memory cap, or samples its RSS where the platform doesn't enforce that limit (macOS), kills it
+  when a call passes its deadline, records an O2 failure with the input, and starts a fresh child. Beside each
+  project copy sits a sentinel project with known bytes; the harness hashes it after each case and looks for its
+  bytes in each result (O7). Rationale: a hang or a runaway allocation can't be judged from inside the process it
+  stops, and syscall tracing would need special permissions.
 
 ## The case inventory format
 
@@ -272,14 +287,13 @@ capability: selection-assessment # from the spec's capability map, where one is 
   kind: cited
   test: packages/benchhand-core/tests/record/selection/test_bounds.py::test_a_strict_bound_fails_at_the_limit
 - id: S014-US3-AS2
-  kind: cited
-  exclude: the scenario restates S014-FR-019, which the cited test covers
+  duplicate_of: S014-FR-019      # excluded; covered only when S014-FR-019 passed
 ```
 
 The merge gives each case a status, written into the round's results: `pass`, `fail`, `blocked`, `incomplete`,
 `not-built`, `excluded` or `unrun` (FR-012). A case with no `expected`, or whose result lacks the evidence one of
-its oracles needs, is `incomplete`. A binding with an `exclude` reason is `excluded` once the review lane accepts the
-reason. A binding whose `bound_sha256` differs from the source's `text_sha256` runs as `unrun` until a lane
+its oracles needs, is `incomplete`. A binding with `duplicate_of` is `excluded`, and counts as covered only when the
+case it names passed. A `cited` case takes its test's result from the cut tag's CI run (step 5). A binding whose `bound_sha256` differs from the source's `text_sha256` runs as `unrun` until a lane
 updates it (FR-009).
 
 A sketch of the spec parser, to fix the shape and nothing more:
@@ -319,7 +333,9 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
 3. Create a Python 3.12 environment and install every workspace wheel by path, with the test dependencies at the
    versions `uv.lock` pins. Check `benchhand version` against the tag.
 4. Record the identity (FR-004): tag, commit, wheel sums, platform, and the FreeCAD, kernel and host versions.
-5. Regenerate the inventory on the tag's tree, and stop when it differs from the committed one.
+5. Regenerate the inventory on the tag's tree, and stop when it differs from the committed one. Download the JUnit
+   artifacts of the `ci` run that `release-candidate.yml` ran on the tag, and give each `cited` case its test's
+   result there. A test that is skipped, absent, or from another commit leaves its case `unrun` (FR-010).
 6. Run, each from the scratch copy of the tag's tests, each writing JUnit XML and a `results.jsonl` line per case:
    1. `pytest -m eval tests/eval/simple`;
    2. `pytest -m eval tests/eval/journeys`, each journey on its own copy;
@@ -455,8 +471,8 @@ write.
 - **Headless resume is untested** in both hosts (R12). Mitigation: the one-run-per-gate fallback.
 - **A loop that never ends.** Each round can find new P2 findings. Mitigation: owner acceptance of P2 (FR-040),
   and the lead reports to the owner after the third round without a clean verdict (lead question Q15).
-- **Orphaned processes on the runner** after F9. Mitigation: each cycle runs in its own process group, killed
-  whole at the cycle's end, and F9's own oracle checks the process table.
+- **Orphaned processes on the runner** after F9. Mitigation: F9 checks the process table before it kills the
+  cycle's process group, so an orphan is a finding before the cleanup hides it.
 - **Budgets that don't fit 24 hours.** The budgets are estimates. Mitigation: round 1 measures each target's rate,
   and the lead resizes the budgets before round 2 starts, never during a round (lead question Q9).
 

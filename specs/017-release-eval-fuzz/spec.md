@@ -87,7 +87,8 @@ and the round can't be clean (FR-003, FR-014).
 
 The lead regenerates the eval inventory from the specs and the other sources. Each source item gets a case id, its
 source location, an expected outcome, the oracles that judge it and the test that runs it. The coverage table says,
-per spec, how many items pass, fail or are cited, and which items are `not-built` or `excluded`, with the reason.
+per spec, how many items pass, fail or are cited, and which items are `not-built` or `excluded`, with the
+capability that defers each or the case it duplicates.
 
 **Why this priority**: The owner asked for every scenario, user story, use case and function. Without the
 inventory nobody can tell which of them a round checked.
@@ -240,8 +241,9 @@ tree digest before and after, and whether the oracles held.
 
 1. **Given** a truncated or unreadable record file, **When** a read tool runs, **Then** it names the file in a
    finding, and no check or gate that reads the file passes.
-2. **Given** an editor that rewrites a record file while a write tool runs, **When** both finish, **Then** one of
-   the two versions is on disk whole, and the tool reports a conflict or a clean result, never a mix.
+2. **Given** an editor save before, during or after a write tool's write, **When** both finish, **Then** the
+   result is the one expected for that ordering: a completed save is never lost without a conflict finding, and
+   no file holds a mix of the two versions.
 3. **Given** a repository mid-merge, mid-rebase, with a detached `HEAD`, with a stale `index.lock` or with no
    repository at all, **When** a tool that reads git runs, **Then** it gives a finding that names the state and
    changes nothing in `.git`.
@@ -253,7 +255,8 @@ tree digest before and after, and whether the oracles held.
 ### User Story 7 - The job runner survives load and kills (Priority: P2)
 
 Jobs start in bursts past the concurrency limit, are cancelled while they start, and have their service or their
-child killed at random points. After each kill the next service start reports the job's true state.
+child killed at random points. After each kill the next service start reports the state spec 004 sets for the
+lifecycle point the kill followed.
 
 **Why this priority**: The builds and checks of Phase 4 run as jobs. A lost job or an orphaned process costs the
 user a long rebuild, or leaves a kernel holding memory.
@@ -311,8 +314,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **A spec that is wrong.** A case whose expected outcome contradicts another spec, or the built behaviour the
   owner wants, is a finding against the spec, routed to that spec's owner, and the case stays failing until the
   spec or the code changes.
-- **A fuzz input that escapes the scratch tree.** Any read or write outside the round's scratch directory is a P0
-  finding, and the target stops at once.
+- **A fuzz input that escapes the project.** A change to the sentinel tree (O7) is a P0 finding, and the target
+  stops at once.
 - **A real record.** The round reads `benchhand-test-project` only to copy it, and writes to no user's tree. Each journey and fuzz
   cell works on a fresh copy in a scratch directory.
 - **A driving agent that edits files directly.** A run whose agent writes into the project outside the server's
@@ -356,14 +359,15 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **FR-009**: The generator MUST report three kinds of drift: a source item with no binding, a binding whose item
   is missing from the source files, and a binding whose item text digest changed since it was bound. (Source: US1.)
 - **FR-010**: Each case MUST have one of the kinds `simple`, `journey`, `agent`, `fuzz` or `cited`. A `cited`
-  case MUST name an existing repository test that guards the item and ran green on the cut commit. (Source: lead
+  case MUST name an existing repository test, and counts only with that test's own green result on the exact cut
+  commit, read from CI's JUnit artifact. A skipped, missing or stale result MUST make it `unrun`. (Source: lead
   question Q3.)
 - **FR-011**: Each user story and each acceptance scenario whose surface is a tool, a CLI command or the UI MUST
   bind to a case that runs on the installed build. Other items MAY be `cited`. (Source: lead question Q3.)
 - **FR-012**: Each case result MUST be one of `pass`, `fail`, `blocked`, `incomplete`, `not-built`, `excluded` or
   `unrun`.
-  Only `pass` and a green `cited` count as covered. `excluded` MUST carry a reason that a reviewer accepted.
-  (Source: constitution V, honest results.)
+  Only `pass` and a green `cited` count as covered. An `excluded` case MUST name the case it duplicates, and counts
+  as covered only when that case passed. (Source: constitution V, honest results.)
 - **FR-013**: The round report MUST carry a coverage table per spec and per source kind, with the counts of each
   result and the list of every item not covered. (Source: owner, 2026-12-11.)
 - **FR-014**: Only an item whose capability is outside the [release scope](#release-scope) MAY be `not-built`,
@@ -417,7 +421,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   - **F5 paths**: path arguments of every tool that takes one;
   - **F6 tree damage**: the damage kinds of US6 over each read and write tool family;
   - **F7 git states**: the git states of US6 over each tool that reads or writes git;
-  - **F8 concurrent edits**: a file rewrite during each write tool, and two sessions on one project;
+  - **F8 concurrent edits**: an editor save before, during and after each write tool's write, then random
+    interleavings, and two sessions on one project;
   - **F9 job kills**: SIGKILL of the job service and of the job's child at random points;
   - **F10 job load**: bursts of starts and cancels past the concurrency limit.
   (Source: owner brief, 2026-12-11.)
@@ -432,9 +437,10 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   innermost benchhand frame or tool. Two failures with one class MUST be one finding. (Source: US8.)
 - **FR-032**: F6 and F7 MUST run their full matrix of damage kinds or git states against tool families each
   round, plus the random combinations of their budget. (Source: ADR-0026.)
-- **FR-033**: F9 MUST check after each cycle that no process the job started is still running, that the job's
-  reported state is its true state, and that the state database opens and passes its integrity check. (Source:
-  spec 004; design plan, Verification, Preview host.)
+- **FR-033**: F9 MUST define the expected job state at each lifecycle checkpoint it observes, and check after
+  each kill that the next start reports it. Before the harness cleans up a cycle, F9 MUST check that no process the
+  job started is still running. The state database MUST open and pass its integrity check. (Source: spec 004,
+  edge cases; design plan, Verification, Preview host.)
 
 **Oracles (US2 to US7)**
 
@@ -444,16 +450,19 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   observe MUST make the case `incomplete`, which never counts as a pass. The oracles:
   - **O1 no crash**: no uncaught exception, no non-zero exit outside the documented codes, no traceback in output;
   - **O2 bounded**: every call ends within the limit the limit registry declares for it, and memory stays within
-    the target's cap;
+    the target's frozen cap, both enforced from outside the process under test;
   - **O3 contract**: every envelope validates against the envelope schema and the tool's output schema, and every
     finding validates against the finding schema with a code from the code list;
   - **O4 fail closed**: a check, gate or verification whose fact the expectation marks absent or stale never
     reports pass;
-  - **O5 refusal leaves no trace**: a call that returns a refusal or an error leaves the project tree
-    byte-identical, `.benchhand/` state excepted where its spec allows a write;
+  - **O5 refusal leaves no trace**: a call that returns a refusal or an error makes no change of its own to the
+    project tree, `.benchhand/` state excepted where its spec allows a write; a change by the harness or a
+    scripted editor doesn't count;
   - **O6 deterministic**: the same input on the same tree gives the same result, apart from the fields the
     contract marks as time, id or duration;
-  - **O7 contained**: nothing outside the project root and the round's scratch directory is read or written.
+  - **O7 contained**: no path derived from the project is read or written outside the project root, judged on a
+    sentinel tree: a sibling project with known bytes, unchanged after each case, whose bytes appear in no result.
+    Normal runtime reads (the interpreter, packages, fixtures) are out of its scope.
   (Source: owner brief, 2026-12-11; constitution V and VI; ADR-0026.)
 - **FR-035**: A hang MUST be judged against the declared limits of the limit registry. A call with no declared
   limit MUST be judged against a cap of 60 s, and the missing limit MUST be a P2 finding. (Source: ADR-0024.)
@@ -500,8 +509,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
      the candidate;
   2. no P0 or P1 finding is open, from this round or an earlier one;
   3. every P2 finding is closed with its regression test, or accepted by the owner (FR-040);
-  4. the coverage table is complete: every source item is covered, `not-built` under FR-014, or `excluded` with an
-     accepted reason, and none is `fail`, `blocked`, `incomplete` or `unrun`;
+  4. the coverage table is complete: every source item is covered, `not-built` under FR-014, or `excluded` as the
+     duplicate of a case that passed, and none is `fail`, `blocked`, `incomplete` or `unrun`;
   5. every fuzz target spent its full budget, and the round found no new crash class;
   6. every agent task passed under FR-024.
   (Source: owner brief, 2026-12-11.)
@@ -533,7 +542,7 @@ wall-clock cap bounds a slow runner; a target that hits it reports its budget un
 | F5 paths | 500 path arguments per path parameter | 30 min |
 | F6 tree damage | the full matrix once, and 500 random combinations | 60 min |
 | F7 git states | the full matrix once | 30 min |
-| F8 concurrent edits | 200 interleavings per write tool, and 50 two-session runs | 60 min |
+| F8 concurrent edits | the 3 scripted orderings per write tool, then 200 random interleavings per write tool, and 50 two-session runs | 60 min |
 | F9 job kills | 200 service kills and 50 child kills | 60 min |
 | F10 job load | one 15-minute run at four times the concurrency limit, and 200 start-cancel races | 30 min |
 
