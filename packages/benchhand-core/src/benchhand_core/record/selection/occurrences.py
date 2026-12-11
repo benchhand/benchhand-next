@@ -38,10 +38,13 @@ Subject = common_schema.Subject1 | common_schema.Subject2 | common_schema.Subjec
 class RequirementParts:
     """The parts each requirement and preference is on, by its id, in part-number order, and one finding on each
     reference that names no occurrence. A refused inventory maps nothing: every id has no part and the findings
-    are the inventory's own."""
+    are the inventory's own. `unresolved` is the requirement ids whose parts are not all known: a subject, a
+    visibility binding or a named interface's pair names no occurrence, two rows hold the id, or the inventory
+    is refused."""
 
     parts: dict[str, tuple[str, ...]]
     findings: tuple[Finding, ...]
+    unresolved: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -210,6 +213,11 @@ def _repeated_ids(requirements: Requirements) -> dict[str, Finding]:
     return repeated
 
 
+def _interface_unresolved(context: _Context, subjects: Sequence[Subject] | None) -> bool:
+    """Whether an interface a subject names has an endpoint that names no occurrence, or an id two rows hold."""
+    return any(context.interfaces.get(subject.interface or "", (set(), []))[1] for subject in subjects or [])
+
+
 def requirement_parts(
     requirements: Requirements, interfaces: Interfaces, placed: Placement
 ) -> RequirementParts:
@@ -221,11 +229,13 @@ def requirement_parts(
     ids = [preference.id for preference in requirements.preferences or []]
     ids += [requirement.id for requirement in requirements.requirements]
     if placed.inventory.refused:
-        return RequirementParts({identifier: () for identifier in ids}, placed.findings)
+        every = {requirement.id for requirement in requirements.requirements}
+        return RequirementParts({identifier: () for identifier in ids}, placed.findings, frozenset(every))
     repeated = _repeated_ids(requirements)
     context = _Context(placed.inventory, _interface_parts(placed.inventory, interfaces))
     parts: dict[str, tuple[str, ...]] = {identifier: () for identifier in repeated}
     findings: list[Finding] = []
+    unresolved = {requirement.id for requirement in requirements.requirements if requirement.id in repeated}
     for number, preference in enumerate(requirements.preferences or []):
         on, problems = _subjects_parts(context, preference.subjects, ("preferences", number))
         if preference.id not in repeated:
@@ -237,7 +247,9 @@ def requirement_parts(
         seen, more = _visibility_parts(context.placed, requirement, where)
         if requirement.id not in repeated:
             parts[requirement.id] = tuple(sorted(on | seen))
+        if problems or more or _interface_unresolved(context, requirement.subjects):
+            unresolved.add(requirement.id)
         findings.extend(problems + more)
     for named in sorted(context.named):
         findings.extend(context.interfaces[named][1])
-    return RequirementParts(parts, (*findings, *repeated.values()))
+    return RequirementParts(parts, (*findings, *repeated.values()), frozenset(unresolved))

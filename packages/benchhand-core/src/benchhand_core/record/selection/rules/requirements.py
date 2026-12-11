@@ -24,7 +24,7 @@ from benchhand_core.record.selection.rules.context import Context, PartView
 from benchhand_core.record.selection.rules.identity import criterion_text, same_criterion
 from benchhand_core.record.selection.rules.quality import Computed, computed
 from benchhand_core.record.selection.rules.results import Judged, Outcome, requirement_subject
-from benchhand_core.record.selection.rules.scope import applies
+from benchhand_core.record.selection.rules.scope import applies, scope_unknown
 
 Authored = manufacturing_selection_schema.Evaluation
 _OUTCOMES = {
@@ -140,10 +140,15 @@ def _for_requirement(
 
 
 def requirement_results(ctx: Context, view: PartView) -> list[Judged]:
-    """The results of every requirement that is on the candidate part, from the candidate's own evaluations."""
+    """The results of every requirement that is on the candidate part, from the candidate's own evaluations. A
+    requirement whose scope can't be resolved is on it too, and has an unknown result besides, whatever the
+    candidate records, so it never lets the candidate be final."""
     found: list[Judged] = []
     for requirement in ctx.record.requirements.requirements:
         if applies(ctx, requirement, view):
             authored = [e for e in view.candidate.evaluations if e.requirement == requirement.id]
             found.extend(_for_requirement(ctx, view, requirement, authored))
+        if scope_unknown(ctx, requirement, view):
+            reason = f"whether {requirement.id} is on {view.cpart.pn} is unknown: a part it names can't be resolved"
+            found.append(_judged(requirement, Outcome.unknown, reason, None))
     return found

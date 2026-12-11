@@ -9,8 +9,9 @@ failure or a computed unknown.
 
 Ported from the prototype's `test_selection.py`: `a_qualified_polymer_is_the_final_primary`,
 `a_room_temperature_value_does_not_pass_at_the_operating_temperature`, `family_guidance_never_passes_a_requirement`,
-`a_sourced_heat_criterion_eliminates_the_printable_route`, `typical_values_cannot_pass_production_service` and
-`authored_passes_do_not_override_computed_failures_or_weaker_criteria`. The prototype's findings
+`a_sourced_heat_criterion_eliminates_the_printable_route`, `typical_values_cannot_pass_production_service`,
+`authored_passes_do_not_override_computed_failures_or_weaker_criteria`, `a_ratio_below_the_limit_fails_the_candidate`
+and `a_ratio_tested_at_another_temperature_does_not_pass_at_the_operating_temperature`. The prototype's findings
 (`selection.evaluation_conflict`, `selection.evaluation_mismatch`) are not in the contract: the outcomes carry it."""
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ from .support import (
     material,
     prop,
     quantity,
+    read_only_judgement,
     requirement,
     results,
     set_use_case,
@@ -87,7 +89,7 @@ def assessed(
     )
     write_record(lamp_arm, fixture)
     set_use_case(lamp_arm, service_class=service, temperature=temperature)
-    return entry(judgement(lamp_arm), FIRST_PART, "printed")
+    return entry(read_only_judgement(lamp_arm), FIRST_PART, "printed")
 
 
 def outcome_of(found: SelectionCandidate, ident: str = "REQ-001") -> tuple[Outcome, str]:
@@ -184,6 +186,63 @@ def test_a_room_temperature_value_does_not_pass_at_the_operating_temperature(
     if expected is Outcome.unknown:
         assert "15..35 deg_C requested" in reason
         assert found.status is Status13.conditional
+
+
+RATIO = criterion("fu_fy_ratio", ">=", 1.1, "dimensionless")
+
+
+@pytest.mark.parametrize(
+    "value, units, tested",
+    [(110, "percent", (0, 60)), (1.15, "dimensionless", (0, 150))],
+)
+def test_a_ratio_passes_as_a_number_or_as_percent(
+    lamp_arm: Path, value: float, units: str, tested: tuple[float, float]
+) -> None:
+    """`test_selection.py` `a_ratio_passes_as_a_number_or_as_percent`: 110 percent and 1.15, each tested over
+    a range that covers the operating 15..35 deg_C, meet fu/fy >= 1.1 dimensionless."""
+    profile = grade_material(
+        "tst_polymer_c",
+        properties=[
+            prop("fu_fy_ratio", quantity(value, units), temperature=tested, orientation=o)
+            for o in ("XY", "Z")
+        ],
+    )
+
+    found = assessed(lamp_arm, profile, [RATIO], temperature=(15, 35))
+
+    assert (found.status, outcome_of(found)[0]) == (Status13.final, Outcome.pass_)
+
+
+def test_a_ratio_below_the_limit_fails_the_candidate(lamp_arm: Path) -> None:
+    """`test_selection.py` `a_ratio_below_the_limit_fails_the_candidate`: 105 percent is below fu/fy >= 1.1."""
+    profile = grade_material(
+        "tst_polymer_c",
+        properties=[prop("fu_fy_ratio", quantity(105, "percent"), orientation=o) for o in ("XY", "Z")],
+    )
+
+    found = assessed(lamp_arm, profile, [RATIO])
+
+    assert (found.status, outcome_of(found)[0]) == (Status13.eliminated, Outcome.fail)
+
+
+def test_a_ratio_tested_at_another_temperature_does_not_pass_at_the_operating_temperature(
+    lamp_arm: Path,
+) -> None:
+    """`test_selection.py` of the same name: a ratio, like elongation, is tested at a temperature, so 1.2 at
+    23 deg_C doesn't pass at the operating 15..35 deg_C."""
+    profile = grade_material(
+        "tst_polymer_c",
+        properties=[
+            prop("fu_fy_ratio", quantity(1.2, "dimensionless"), temperature=(23, 23), orientation=o)
+            for o in ("XY", "Z")
+        ],
+    )
+
+    found = assessed(lamp_arm, profile, [RATIO], temperature=(15, 35))
+
+    outcome, reason = outcome_of(found)
+    assert (found.status, outcome) == (Status13.conditional, Outcome.unknown)
+    assert "15..35 deg_C requested" in reason
 
 
 @pytest.mark.parametrize("tested", [(23, 23), (0, 60)])

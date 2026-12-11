@@ -65,3 +65,11 @@ def applies(ctx: Context, requirement: requirements_schema.Requirement, view: Pa
     ):
         return True
     return _on_the_product(requirement, ctx.linked | _proposed_links(view.candidate))
+
+
+def scope_unknown(ctx: Context, requirement: requirements_schema.Requirement, view: PartView) -> bool:
+    """Whether a part `requirement` names can't be resolved: a reference that scopes it names no occurrence.
+    Such a requirement is never dropped, and its parts are not all known, so it has an unknown result on every
+    candidate part, whether or not another subject makes it apply there (fail closed)."""
+    del view  # the unresolved reference may name this part or another; either way the scope isn't known
+    return requirement.id in ctx.requirement_parts.unresolved
