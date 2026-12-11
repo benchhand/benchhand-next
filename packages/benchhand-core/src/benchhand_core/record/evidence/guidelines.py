@@ -59,6 +59,8 @@ class GuidelineCatalog:
     blocked: frozenset[str] = frozenset()
     has_shipped: bool = False
     refused: tuple[Refusal, ...] = ()
+    # the folders of the layers that exist and do not list: no set in them is read
+    unlisted: tuple[str, ...] = ()
 
 
 def _finite(value: object) -> bool:

@@ -200,6 +200,11 @@ def _guideline_refusals(state: _State) -> None:
         state.findings.append(_finding("intent.guideline", "error", refusal.path, message))
 
 
+def _unread_inputs(state: _State) -> None:
+    """An input beside the inventory that exists and does not read is reported; it refuses the acceptance."""
+    state.findings.extend(state.built.unread_inputs)
+
+
 def _ledger_sources(state: _State) -> None:
     """The accepted ledger (evidence.py:792-816)."""
     context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
@@ -416,6 +421,7 @@ def _acceptance(state: _State) -> dict[str, Any]:
     refusals = [f for f in state.findings if f.code in PATH_CODES or f.code == "evidence.refused_dependency"]
     unread = set(state.built.unread_packets)
     refusals += [f for f in state.built.packet_findings if f.path in unread]
+    refusals += state.built.unread_inputs
     if refusals:
         return {"status": "refused", "reason": "; ".join(f"{f.path}: {f.message}" for f in refusals)}
     # every collected sealed and bound packet, including one the assessment refuses (evidence.py:1326-1334)
@@ -449,6 +455,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     _record_sources(state)
     _packet_sources(state)
     _guideline_refusals(state)
+    _unread_inputs(state)
     _ledger_sources(state)
     _path_refusals(state)
     _dispositions(state)

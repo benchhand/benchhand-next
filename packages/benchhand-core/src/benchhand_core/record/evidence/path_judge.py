@@ -165,17 +165,23 @@ class PathJudge:
         return Verdict(rel, None, is_managed)
 
 
-def _cited_target(root: Path, query: PathQuery) -> Path:
-    """The path `query` names below `root`, resolved: the first of its spellings that exists, or the cited path
-    itself. RuntimeError or OSError when a spelling can't be resolved."""
+def cited_candidates(query: PathQuery) -> list[str]:
+    """The project paths `query` may name, in the order they are tried: the cited path itself, then for a path
+    token of prose the same path below design/ and, when it is a managed result, below the sealed root."""
     cited = query.cited
     candidates = [cited]
     if not query.structured and not cited.startswith(("/", "..", ".cad-work", *_RECORD_ROOTS)):
         candidates.append(f"{documents.DESIGN}/{cited}")
         if managed(f"{SEALED_ROOT}/{cited}"):
             candidates.append(f"{SEALED_ROOT}/{cited}")
-    resolved = [(root / c).resolve() for c in candidates]
-    return next((found for found in resolved if found.exists()), (root / cited).resolve())
+    return candidates
+
+
+def _cited_target(root: Path, query: PathQuery) -> Path:
+    """The path `query` names below `root`, resolved: the first of its spellings that exists, or the cited path
+    itself. RuntimeError or OSError when a spelling can't be resolved."""
+    resolved = [(root / c).resolve() for c in cited_candidates(query)]
+    return next((found for found in resolved if found.exists()), (root / query.cited).resolve())
 
 
 def judge_all(root: Path, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
