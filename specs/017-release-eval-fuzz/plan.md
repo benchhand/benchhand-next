@@ -304,7 +304,7 @@ Reordering edge cases then shows as drift, which is the wanted behaviour.
 
 ## How a round runs
 
-`just eval-round rc/v0.3.0-rc.N` on the round's runner (a fleet worker, or the owner's Mac for FreeCAD; lead
+`just eval-round rc/v0.3.0-rc.N` on the owner's Mac, which runs every round since the fleet is retired (lead
 question Q4). The agent suite needs model credentials, so it runs as its own step,
 `fnox exec -- just eval-agents rc/v0.3.0-rc.N`.
 

@@ -45,6 +45,20 @@ Actors:
 - **The driving agent** is an LLM in a real MCP host. It works through a CAD task on the installed server.
 - **The owner** accepts a P2 finding that stays open, and signs off each candidate.
 
+## Clarifications
+
+### Session 2026-12-11
+
+The lead answered the spec writer's questions (Q1–Q16). Every recommended answer stands, with these changes:
+
+- Q4. Where does a round run? Locally on the owner's Mac. The fleet workers are retired. CI runs the `ci` and
+  `nightly` profiles and the corpus replay.
+- Q6. Which agent hosts run the suite? Claude Code with claude-sonnet-5-5, and a second host on gpt-6.2-sol. That
+  host is Codex if it can reach the model, otherwise Pi.
+- Q14. Who signs off a candidate? The owner signs off each candidate on its round report. During an unattended run
+  the sign-off is parked for the owner. Fixes for the next candidate still merge to `main`, and only the next tag
+  waits for the sign-off.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Every promised behaviour has a traceable eval case (Priority: P1)
@@ -530,8 +544,8 @@ wall-clock cap bounds a slow runner; a target that hits it reports its budget un
   that ran green on the cut commit (FR-010, FR-011, lead question Q3). Rewriting the repository's 155 test files
   as installed-build cases would cost more than the faults it could find.
 - **Where the round runs.** Journeys that need FreeCAD and the agent suite need a real machine and model
-  credentials. The round runs on a fleet worker or the owner's Mac, and CI runs only the short fuzz profiles and
-  the corpus replay (lead question Q4).
+  credentials. The round runs locally on the owner's Mac, where the fleet is retired, and CI runs only the short
+  fuzz profiles and the corpus replay (lead question Q4).
 - **Agent repetitions.** Three runs per task and host, with two of three for the record oracle (FR-024, lead
   question Q5).
 - **Hosts.** Claude Code and Codex, with driving models from two families (FR-026, lead question Q6).
