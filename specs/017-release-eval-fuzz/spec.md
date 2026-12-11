@@ -382,8 +382,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **FR-007**: The inventory MUST also hold one source item for each bullet of the design plan's Verification
   section, each entry of `docs/migration/issue-register.yaml`, and each test module under
   `reference/skills/<skill>/tests/`, with the id `P-<skill>-<module>`. The prototype's skills `cad-review-dfm` and
-  `cad-review-mech` have no test in `reference/`; each is one gap item, never covered, listed in the coverage
-  table, and outside FR-043 item 4. (Source: owner, 2026-12-11; ADR-0015.)
+  `cad-review-mech` have no test in `reference/`; each is one gap item marked `report-only`: never covered, listed in
+  the coverage table, and exempt from binding drift (FR-009) and FR-043 item 4. (Source: owner, 2026-12-11; ADR-0015.)
   Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, lead ruling on T001): the inventory reads
   `reference/` only, which holds tests and no `SKILL.md`. History: "each use case of the prototype's skills under
   `reference/skills/` and `cad-agent/skills/`".
@@ -477,7 +477,7 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   caps, from the starting budgets in [Fuzz budgets](#fuzz-budgets), with 30% headroom under a global 24-hour
   deadline for the round. A target that hits its cap before its example
   count MUST report its budget unspent. Only generated examples that ran and were checked against every oracle that
-  applies count toward a budget. The dry run also freezes the agent budgets of FR-021. An example with an applicable
+  applies count toward a budget. An example with an applicable
   check left unobserved is `incomplete`, and blocks
   a clean verdict (FR-043); corpus replays, shrink steps and skipped examples don't. Cells (a tool, a path parameter, a
   matrix cell) are independent: a failing cell records the failure and goes on, and the other cells still run.

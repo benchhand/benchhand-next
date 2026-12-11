@@ -260,10 +260,8 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   the flow state, and when a gate waits on the user it resumes the host's session with the task's scripted reply.
   The user's replies and the tool events go into one ordered log. Before the cut, a host check starts each host
   headless, confirms that it lists only benchhand's tools, and resumes a session with a reply. A host that fails
-  the resume marks its gate tasks `blocked` (spec FR-021). Every launch and resume reapplies the benchhand-only
-  configuration with file and shell tools and project hooks off, from fixed argv (FR-022). Each host gets only its
-  own model credential, and the server an environment with none. Raw host streams go to a scratch file only, and the
-  log keeps named fields (FR-047).
+  the resume marks its gate tasks `blocked` (spec FR-021). Launches, resumes, credentials and host output follow
+  spec FR-022 and FR-047.
 - **R13 Inventory sources.** Decision: spec items come from the headings and bullet ids (`### User Story`,
   numbered `**Given**` lines under Acceptance Scenarios, bullets under Edge Cases, `**FR-NNN**`, `**SC-NNN**`). A
   "Superseded by" item keeps its current text, and its "History:" part is cut before the digest. Register items
@@ -301,6 +299,7 @@ source:
   text_sha256: 4f1c…             # of the text with any History part cut
   text: "Given a requirement covered only by a rejected alternative, …"
 capability: selection-assessment # from the spec's capability map, where one is known
+report_only: false               # true only for the two skill gap items: no binding, no drift (FR-007)
 ```
 
 `bindings/013.yaml` is written by the lanes. Each binding:
