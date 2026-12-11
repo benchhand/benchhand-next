@@ -164,6 +164,15 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
 
 # Codes at a site that are no catalogue constant, per `module:function`, each with why.
 SITE_CODES: dict[str, dict[str, str]] = {
+    "flow/decision_writer.py:_digest_missing": {
+        "'decision.evidence_digest_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_writer.py:_transition_missing": {
+        "'decision.transition_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_writer.py:_check_gate_fields": {
+        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
     "flow/decisions.py:_fixed_findings": {
         "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"
     },

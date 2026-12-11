@@ -48,6 +48,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.record.decision_schema import DesignDecision
 
 from benchhand_core.flow.decision_index import INDEX_PATH, DecisionIndex, decision_index
+from benchhand_core.flow.decision_writer import check_update
 from benchhand_core.flow.files import (
     FlowFileError,
     ProjectAnchor,
@@ -90,9 +91,9 @@ _MIGRATED_GATE_UPDATE = (
 )
 
 
-def _trace(decision: Decision) -> object:
+def _trace(decision: Decision | None) -> object:
     """The migrated_gate trace a decision carries; only a design decision has the field."""
-    return getattr(decision.front, "migrated_gate", None)
+    return getattr(decision.front, "migrated_gate", None) if decision is not None else None
 
 
 # a file the boundary may not read: one outside the project, one that isn't regular, or one past its work bound
@@ -255,7 +256,10 @@ class WriteSession:
         call read that changed by the time the decision is rendered gives `flow.write.conflict`, as `commit`
         does; a `decision` whose migrated_gate trace differs from the one in the file read at `old_path`, added,
         changed or removed, gives `flow.write.migrated_gate`; and so does a link at `old_path`, before the writes are staged and again before the commit, since a
-        removal there would remove the file it points to; then nothing is written. A commit whose sync failed
+        removal there would remove the file it points to; a `decision` of another kind than the file's gives
+        `flow.write.kind_changed`, and a gate decision that drops, or newly lacks, its `evidence_sha256` or its
+        `transition` gives `decision.evidence_digest_missing` or `decision.transition_missing` (`check_update`);
+        then nothing is written. A commit whose sync failed
         after every file was written is `WriteOutcome.committed`."""
         if not self._open:
             raise RuntimeError("a write session commits once, while its lock is held")
@@ -264,20 +268,18 @@ class WriteSession:
             raise ValueError("an update replaces a decision file the call read, and rewrites other files")
         if any(self.state.files.get(path) is None for path in rewrites):
             raise ValueError("every rewrite target is a file the call read")
-        if _trace(decision) != self._trace_on_disk(old_path):
+        on_disk = self._decision_on_disk(old_path)
+        if _trace(decision) != _trace(on_disk):
             return WriteOutcome(
                 None, (error(MIGRATED_GATE, old_path, _MIGRATED_GATE_UPDATE, pointer="/migrated_gate"),)
             )
-        return self._guarded(lambda: self._write_update(old_path, decision, rewrites))
+        return self._guarded(lambda: self._write_update(old_path, on_disk, decision, rewrites))
 
-    def _trace_on_disk(self, old_path: str) -> object:
-        """The migrated_gate trace of the decision file the call read at `old_path`; None for a file that
-        doesn't read as a decision."""
+    def _decision_on_disk(self, old_path: str) -> Decision | None:
+        """The decision file the call read at `old_path`; None for a file that doesn't read as a decision."""
         data = self.state.files[old_path]
         try:
-            return _trace(
-                decision_from_text(PurePosixPath(old_path).name, decoded_text(old_path, data or b""))
-            )
+            return decision_from_text(PurePosixPath(old_path).name, decoded_text(old_path, data or b""))
         except RecordError:
             return None
 
@@ -340,13 +342,17 @@ class WriteSession:
         if not stat.S_ISREG(mode):
             raise FlowFileError(NOT_REGULAR, INDEX_PATH)
 
-    def _write_update(self, old_path: str, decision: Decision, rewrites: Mapping[str, str]) -> str:
+    def _write_update(
+        self, old_path: str, on_disk: Decision | None, decision: Decision, rewrites: Mapping[str, str]
+    ) -> str:
         root = self._boundary.root
         at = root.path if isinstance(root, ProjectAnchor) else root
+        if on_disk is not None:
+            check_update(on_disk, decision, old_path)
         self._refuse_link(old_path)
         self._refuse_unplain_index()
         with RecordTransaction(at, lock=self.lock) as transaction:
-            path, text = self._boundary.writer.render(decision)
+            path, text = self._boundary.writer.render_update(decision)
             _check_decision_path(path, decision.id)
             if path == old_path:
                 transaction.write(path, text)
