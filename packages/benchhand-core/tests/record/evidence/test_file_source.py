@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.finding import Finding
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
 from benchhand_core.record.evidence.guideline_files import load_shipped
@@ -34,6 +35,8 @@ from benchhand_core.record.evidence.source import FileSource, FixedFiles, Workin
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError
+from benchhand_core.storage.legacy import LegacyPathRefusedError
+from benchhand_core.storage.paths import PathRefusal
 
 from .digest_case import write_case
 
@@ -489,6 +492,30 @@ def test_a_bundle_that_can_not_be_classified_refuses_the_acceptance_and_the_dige
     assert version_digest_from(source, load_record(project), "v1") == VersionDigest(
         refusal=DigestRefusal.UNSEALED
     )
+
+
+class ChecksAncestorRefused(FixedFiles):
+    """Fixed files whose checks folder the walk refuses at an ancestor, `hw/checks`."""
+
+    def names(self, path: str) -> Any:
+        if path == "hw/checks/v1":
+            finding = Finding.model_validate(
+                {
+                    "code": "storage.path_refused",
+                    "severity": "error",
+                    "path": "hw/checks",
+                    "message": "refused",
+                }
+            )
+            raise LegacyPathRefusedError(PathRefusal(finding, ()))
+        return super().names(path)
+
+
+def test_a_checks_folder_refused_at_an_ancestor_refuses_the_acceptance(project: Path) -> None:
+    result = assessment_of(project, ChecksAncestorRefused(files_of(project)))
+
+    assert [f["path"] for f in result["findings"] if f["code"] == "storage.path_refused"] == ["hw/checks"]
+    assert result["acceptance"]["status"] == "refused"
 
 
 def test_a_version_the_source_does_not_hold_is_not_built(project: Path) -> None:

@@ -297,7 +297,8 @@ def _collect(tree: FileReader, version: str, version_sha: str) -> _Collection:
         names, refused = _bundle_folders(tree, checks)
     except LegacyPathRefusedError as error:
         names, refused = [], None
-        found.refuse(_path_refusal(error, checks), DigestRefusal.UNSEALED, checks)
+        finding = _path_refusal(error, checks)
+        found.refuse(finding, DigestRefusal.UNSEALED, finding.path)  # the refused path, so acceptance sees it
     except OSError as error:
         names, refused = [], f"cannot be listed: {error}"
     if refused is not None:
