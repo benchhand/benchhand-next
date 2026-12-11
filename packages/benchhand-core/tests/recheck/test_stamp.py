@@ -14,17 +14,15 @@ no stamp was written."""
 
 from __future__ import annotations
 
-import copy
 import fcntl
 import hashlib
 import json
 import os
 import shutil
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +30,6 @@ import pytest
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
@@ -63,140 +60,54 @@ from benchhand_core.recheck.stamp import (
 )
 from benchhand_core.record import documents
 from benchhand_core.record import store as record_store
-from benchhand_core.record.model import Decision
 from benchhand_core.record.store import save_decision
 from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock
 from benchhand_core.tools import recheck_stamp as recheck_stamp_tool
 from benchhand_core.tools.recheck_stamp import TOOL, recheck_stamp_body
-from record_support import convert
+from recheck_support import (
+    APPROVED,
+    Assessor,
+)
+from recheck_support import (
+    APPROVING as _APPROVING,
+)
+from recheck_support import (
+    DAY as _DAY,
+)
+from recheck_support import (
+    FLAGS_FILE as _FLAGS_FILE,
+)
+from recheck_support import (
+    GIT_SECONDS as _GIT_SECONDS,
+)
+from recheck_support import (
+    decision as _decision,
+)
+from recheck_support import (
+    digest as _digest,
+)
+from recheck_support import (
+    fixture_assessment as _fixture_assessment,
+)
+from recheck_support import (
+    git as _git,
+)
+from recheck_support import (
+    init as _init,
+)
+from recheck_support import (
+    make_project as _project,
+)
+from recheck_support import (
+    returning as _returning,
+)
+from recheck_support import (
+    set_stage as _set_stage,
+)
 
-_REFERENCE = Path(__file__).resolve().parents[4] / "reference"
-_TEMPLATE_HW = _REFERENCE / "skills" / "cad-record" / "assets" / "project-template" / "hw"
-_FLAGS_FILE = Path(__file__).resolve().parents[3] / "benchhand" / "src" / "benchhand" / "flags.yaml"
-_IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
-_GIT_SECONDS = 60
-_DAY = date(2026, 12, 10)
 _NEXT_DAY = date(2026, 12, 11)
 _OBLIGATION = "cad.readback@TST-0001"
-
-Assessor = Callable[[PinnedRecord, date], EvidenceAssessment]
-
-
-@pytest.fixture(autouse=True)
-def _plain_git_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Git reads its repository from the environment first; a developer's own settings must not leak in."""
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
-        monkeypatch.delenv(name, raising=False)
-
-
-@pytest.fixture(scope="session")
-def template_design(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The project template converted to record_version 3 once per session; each test copies it."""
-    return convert(_TEMPLATE_HW, tmp_path_factory.mktemp("recheck-template"))
-
-
-def _git(root: Path, *args: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(root), *_IDENTITY, *args],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=_GIT_SECONDS,
-    )
-    return done.stdout.strip()
-
-
-def _init(root: Path, object_format: str | None = None) -> bool:
-    """A repository at ``root`` on branch main; False when the installed Git can't make ``object_format``."""
-    root.mkdir(parents=True, exist_ok=True)
-    chosen = [f"--object-format={object_format}"] if object_format else []
-    made = subprocess.run(
-        ["git", "-C", str(root), "init", "-q", "-b", "main", *chosen],
-        capture_output=True,
-        check=False,
-        timeout=_GIT_SECONDS,
-    )
-    return made.returncode == 0
-
-
-def _fixture_assessment(**changes: Any) -> EvidenceAssessment:
-    """The published example assessment of v1, one due obligation at stage layout passing, with ``changes``."""
-    schema = files("benchhand_contracts") / "schemas" / "record" / "evidence-assessment.schema.json"
-    wire = copy.deepcopy(json.loads(schema.read_text())["examples"][0])
-    status = changes.pop("status", {})
-    wire["statuses"][0].update(status)
-    wire["statuses"][0]["obligation"].update(changes.pop("obligation", {}))
-    wire.update(changes)
-    return EvidenceAssessment.model_validate(wire)
-
-
-APPROVED = _fixture_assessment()
-
-
-def _digest(assessment: EvidenceAssessment) -> str:
-    """The canonical digest a gate decision's ``evidence_sha256`` holds, computed here rather than by the code
-    under test."""
-    dumped = json.dumps(
-        assessment.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
-    return hashlib.sha256(dumped.encode()).hexdigest()
-
-
-def _returning(assessment: EvidenceAssessment) -> Assessor:
-    def assessor(_pinned: PinnedRecord, _today: date) -> EvidenceAssessment:
-        return assessment
-
-    return assessor
-
-
-_APPROVING = _returning(APPROVED)
-
-
-def _decision(decision_id: str = "DR-001", **front: Any) -> Decision:
-    """The approved parts gate decision of the advance parts -> detail, of v1 and the approved assessment."""
-    fields = {
-        "id": decision_id,
-        "kind": "gate",
-        "title": "The parts gate",
-        "date": "2026-12-10",
-        "status": "approved",
-        "gate": "parts",
-        "stage": "parts",
-        "version": "v1",
-        "transition": {"from": "parts", "to": "detail"},
-        "evidence_sha256": _digest(APPROVED),
-        **front,
-    }
-    present = {name: value for name, value in fields.items() if value is not None}
-    return Decision(slug="parts-gate", front=GateDecision.model_validate(present), body="Approved.\n")
-
-
-def _set_stage(root: Path, stage: str) -> None:
-    product = root / documents.PRODUCT.path
-    text = product.read_text()
-    current = next(line for line in text.splitlines() if line.startswith("  stage: "))
-    product.write_text(text.replace(f"{current}\n", f"  stage: {stage}\n", 1))
-
-
-def _project(tmp_path: Path, template_design: Path, object_format: str | None = None) -> Path:
-    """The verify project: the template record committed at stage ground, then the advance to detail and its
-    gate decision staged."""
-    root = tmp_path / "project"
-    if not _init(root, object_format):
-        pytest.skip(f"the installed git can't make a {object_format} repository")
-    shutil.copytree(template_design, root / documents.DESIGN)
-    _git(root, "add", documents.DESIGN)
-    _git(root, "commit", "-q", "-m", "the record at ground")
-    _set_stage(root, "detail")
-    save_decision(root, _decision())
-    _git(root, "add", documents.DESIGN)
-    return root
-
-
-@pytest.fixture
-def project(tmp_path: Path, template_design: Path) -> Path:
-    return _project(tmp_path, template_design)
 
 
 def _stamp(root: Path, assessor: Assessor = _APPROVING, today: date = _DAY) -> RecheckStamp | Finding:

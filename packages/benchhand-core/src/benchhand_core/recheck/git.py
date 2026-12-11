@@ -185,6 +185,15 @@ class RecheckGit:
             return GitRefusal(SNAPSHOT_UNAVAILABLE, "A record file's blob can't be read from Git.")
         return result.output
 
+    def file_at(self, commit: str, path: str) -> TrackedFile | None | GitRefusal:
+        """The blob of the file ``path`` in ``commit``'s tree, which is read with ``read``; None when that tree has
+        no such file. Verify reads the baseline commit's product record this way."""
+        try:
+            files = self._tracked_files(commit, path)
+        except _Refused as refused:
+            return refused.refusal
+        return next((file for file in files if file.path == path), None)
+
     def _head(self) -> str | None:
         """HEAD as one commit id, None on an unborn branch. A ref that exists and doesn't resolve to a commit,
         and a detached HEAD that doesn't, are refused."""

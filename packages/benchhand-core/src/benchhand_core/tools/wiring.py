@@ -22,6 +22,7 @@ from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.record.finding import Severity
 from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
+from benchhand_core.tools.recheck_verify import recheck_verify_body
 
 TOOL_NOT_BUILT = "tool.not_built"
 """The code of the finding a stub body gives (provisional, from PR 124, bhn-5z9q)."""
@@ -60,6 +61,11 @@ def _recheck_stamp(_inputs: RunInputs) -> ToolBody:
     return recheck_stamp_body()
 
 
+def _recheck_verify(_inputs: RunInputs) -> ToolBody:
+    """Spec 013's ``recheck.verify`` body. It reads the project root from each call."""
+    return recheck_verify_body()
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "config.get": _not_built("config.get"),  # STUB(bhn-4fhw)
@@ -76,7 +82,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "provider.cli": _not_built("provider.cli"),  # STUB(bhn-mol-psm3.3)
         "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
         "recheck.stamp": _recheck_stamp,
-        "recheck.verify": _not_built("recheck.verify"),  # STUB(bhn-ribeo)
+        "recheck.verify": _recheck_verify,
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
     }
