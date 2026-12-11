@@ -34,7 +34,8 @@ every list's messages, each once, in the order first given, and holds only when 
 `standard` no rigor list runs.
 
 `PolicyService.set` makes one change, writes one decision record for it through the write boundary and its
-`DecisionWriter`, with design/policy.yaml as the commit's effect (FR-030, FR-061). `benchhand policy set` is its only
+`DecisionWriter`, with design/policy.yaml as the commit's effect (FR-030, FR-061). The decision's `policy` scope holds
+the sha256 of the file before and after the change, which Validate checks (spec 012, FR-052). `benchhand policy set` is its only
 caller outside tests (spec 009). The change refuses what the load would refuse, and writes nothing then. It makes
 the change on the bytes its write session read, which the commit checks again (FR-061).
 
