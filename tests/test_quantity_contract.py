@@ -176,7 +176,7 @@ QUANTITY_PROPERTIES = {
     "record/interfaces.schema.json": 10,
     "record/manufacturing-guideline.schema.json": 4,
     "record/manufacturing-materials.schema.json": 2,
-    "record/manufacturing-selection.schema.json": 3,
+    "record/manufacturing-selection.schema.json": 4,
     "record/requirements.schema.json": 1,
     "record/selection-assessment.schema.json": 1,
 }

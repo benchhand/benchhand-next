@@ -9,9 +9,8 @@ stays unknown.
 Ported from the prototype's `test_selection.py`: `an_authored_pass_at_a_non_strict_bound_does_not_satisfy_a_strict_requirement`.
 IR-065's acceptance cases are new: two shops with the same operation and alloy, an engraving approval offered for
 cutting, a result of another dimension state offered for the required one, and stock outside the approved
-thickness. Coated stock offered against an approval for uncoated stock is not tested: the record has no stock
-coating field (STUB(bhn-h0b4.speckit.implement.2)), so a stock's coating is always unknown and the cutting
-approval is never credited, which `test_constraints` covers."""
+thickness, and coated stock offered against an approval for uncoated stock (bhn-h0b4.speckit.implement.2: the
+record's `setup.stock.coating` states the coating, and an absent one stays unknown)."""
 
 from __future__ import annotations
 
@@ -29,6 +28,7 @@ from .support import (
     capability,
     cpart,
     criterion,
+    edit_yaml,
     entry,
     evaluation,
     judgement,
@@ -116,8 +116,15 @@ def test_a_capability_of_another_provider_is_not_credited(lamp_arm: Path) -> Non
     assert "another provider's capability is never credited" in unknown.reason
 
 
-def sheet_fixture(*, operations: list[str], thickness: dict[str, object] | None) -> Fixture:
+def sheet_fixture(
+    *,
+    operations: list[str],
+    thickness: dict[str, object] | None,
+    coating: dict[str, object] | None = None,
+) -> Fixture:
     extra = {"thickness": thickness} if thickness is not None else {}
+    if coating is not None:
+        extra["coating"] = coating
     sheet = approval("tst_sheet", operations=operations, extraction=known("TST extraction"), **extra)
     return Fixture(
         requirements=[requirement("REQ-009", subjects=[{"PN": "LMP-0003"}], acceptance=[WEAR])],
@@ -217,6 +224,119 @@ def test_an_approval_that_states_no_thickness_leaves_the_stock_unknown(lamp_arm:
     write_record(lamp_arm, sheet_fixture(operations=["cut"], thickness=None))
 
     assert "states no thickness, so the stock it covers is unknown" in approval_reason(lamp_arm)
+
+
+def coating_result(
+    lamp_arm: Path, approved: str, stock_coating: dict[str, object] | None
+) -> tuple[Outcome, str | None]:
+    """The material approval of the laser cut, for an approval of `approved` coating, on recorded 3 mm stock that
+    states `stock_coating`."""
+    write_record(
+        lamp_arm, sheet_fixture(operations=["cut"], thickness=known(quantity(3)), coating=known(approved))
+    )
+    recorded_cut(lamp_arm, 3)
+    if stock_coating is not None:
+        set_part(
+            lamp_arm,
+            FIRST_PART,
+            lambda data: data["intent"]["route"][0]["setup"]["stock"].update(coating=stock_coating),
+        )
+    [found] = results(entry(judgement(lamp_arm), FIRST_PART, "laser_cut"), "material_approval")
+    return found.outcome, found.reason
+
+
+def test_coated_stock_is_not_credited_against_an_approval_for_uncoated_stock(lamp_arm: Path) -> None:
+    """IR-065: the approval is for uncoated stock (`none`); the stock carries a film."""
+    outcome, reason = coating_result(lamp_arm, "none", known("PE film"))
+
+    assert outcome is Outcome.unknown
+    assert reason is not None
+    assert "the stock's coating PE film is not the none that" in reason
+
+
+def test_uncoated_stock_is_credited_against_an_approval_for_uncoated_stock(lamp_arm: Path) -> None:
+    outcome, reason = coating_result(lamp_arm, "none", known("none"))
+
+    assert outcome is Outcome.pass_, reason
+
+
+def test_a_coating_name_is_matched_without_case_or_spacing_differences(lamp_arm: Path) -> None:
+    outcome, reason = coating_result(lamp_arm, "PE  film", known("pe film"))
+
+    assert outcome is Outcome.pass_, reason
+
+
+def test_stock_with_another_coating_is_not_credited_against_a_coated_approval(lamp_arm: Path) -> None:
+    outcome, reason = coating_result(lamp_arm, "PE film", known("none"))
+
+    assert outcome is Outcome.unknown
+    assert reason is not None
+    assert "the stock's coating none is not the PE film that" in reason
+
+
+def test_a_stock_with_no_coating_stays_unknown(lamp_arm: Path) -> None:
+    outcome, reason = coating_result(lamp_arm, "none", None)
+
+    assert outcome is Outcome.unknown
+    assert reason is not None
+    assert "the step states no stock coating" in reason
+
+
+def test_a_stock_coating_the_record_states_as_unknown_stays_unknown(lamp_arm: Path) -> None:
+    outcome, reason = coating_result(lamp_arm, "none", {"status": "unknown", "reason": "TST: not looked up"})
+
+    assert outcome is Outcome.unknown
+    assert reason is not None
+    assert "the step states no stock coating" in reason
+
+
+def declared_coating_result(lamp_arm: Path, declared: dict[str, object]) -> tuple[Outcome, str | None]:
+    """The material approval of the laser cut for an uncoated-stock approval, on recorded uncoated 3 mm stock,
+    where the candidate's step declares `declared` as the stock it cuts."""
+    write_record(
+        lamp_arm, sheet_fixture(operations=["cut"], thickness=known(quantity(3)), coating=known("none"))
+    )
+    recorded_cut(lamp_arm, 3)
+    set_part(
+        lamp_arm,
+        FIRST_PART,
+        lambda data: data["intent"]["route"][0]["setup"]["stock"].update(coating=known("none")),
+    )
+    edit_yaml(
+        lamp_arm / "design/manufacturing/selection.yaml",
+        lambda data: data["candidates"][0]["parts"][0]["route"][0].update(stock=declared),
+    )
+    [found] = results(entry(judgement(lamp_arm), FIRST_PART, "laser_cut"), "material_approval")
+    return found.outcome, found.reason
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        {"coating": known("PE film")},
+        {"coating": {"status": "unknown", "reason": "TST: not looked up"}},
+        {"thickness": known(quantity(5))},
+        {"thickness": {"status": "unknown", "reason": "TST: not measured"}},
+    ],
+    ids=["coated", "coating-unknown", "thicker", "thickness-unknown"],
+)
+def test_a_step_that_declares_other_stock_than_the_record_is_not_credited(
+    lamp_arm: Path, declared: dict[str, object]
+) -> None:
+    """IR-065: the record's uncoated 3 mm stock never stands in for stock the candidate's step declares otherwise."""
+    outcome, reason = declared_coating_result(lamp_arm, declared)
+
+    assert outcome is Outcome.unknown
+    assert reason is not None
+    assert "the step states no stock" in reason
+
+
+def test_a_step_that_declares_the_recorded_stock_is_credited(lamp_arm: Path) -> None:
+    outcome, reason = declared_coating_result(
+        lamp_arm, {"thickness": known(quantity(3)), "coating": known("None")}
+    )
+
+    assert outcome is Outcome.pass_, reason
 
 
 def requirement_fixture(
