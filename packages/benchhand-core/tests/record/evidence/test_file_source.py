@@ -440,6 +440,32 @@ def file_state_of(source: FileSource, path: str) -> Any:
     return _file_state(source, path)
 
 
+class BundleKindRefused(FixedFiles):
+    """Fixed files whose check bundle can't even be classified: `kind` of it raises."""
+
+    def kind(self, path: str) -> Any:
+        if path == BUNDLE:
+            raise PermissionError(13, "Permission denied")
+        return super().kind(path)
+
+
+BUNDLE = "hw/checks/v1/cad"
+
+
+def test_a_bundle_that_can_not_be_classified_refuses_the_acceptance_and_the_digest(project: Path) -> None:
+    source = BundleKindRefused(files_of(project))
+
+    result = assessment_of(project, source)
+
+    refused = [f for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert [f["path"] for f in refused] == [RESULT]
+    assert result["acceptance"]["status"] == "refused"
+    assert RESULT in result["acceptance"]["reason"]
+    assert version_digest_from(source, load_record(project), "v1") == VersionDigest(
+        refusal=DigestRefusal.UNSEALED
+    )
+
+
 def test_a_version_the_source_does_not_hold_is_not_built(project: Path) -> None:
     from benchhand_core.record.evidence.reader import BuiltVersionError
 

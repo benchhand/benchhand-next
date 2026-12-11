@@ -307,7 +307,8 @@ def _collect(tree: FileReader, version: str, version_sha: str) -> _Collection:
             finding = _path_refusal(error, bundle)
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
         except OSError as error:
-            found.refuse(_packet_invalid(bundle, f"cannot be read: {error}"), DigestRefusal.UNSEALED, bundle)
+            finding = _packet_invalid(bundle, f"cannot be read: {error}")
+            found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
     return found
 
 
