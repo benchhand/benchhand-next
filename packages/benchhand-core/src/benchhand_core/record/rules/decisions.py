@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Decision references: every cited DR-### has a readable record, a freeze, change or flow profile cites an
-approving decision, and an approved gate records its approval unless its resolved approval requirement says none
+approving decision, a gate decision's `relaxation` and `accepts_intervals` cite an approving decision, the latter
+on the gate decision's own version (FR-051), and an approved gate records its approval unless its resolved approval requirement says none
 (an agent-owned step, or design/policy.yaml setting its gate to auto).
 
 `unknown_decision` is the one rule for a verification.csv row's decision id, which validate and the evidence
@@ -24,6 +25,7 @@ from benchhand_core.record.model import Decision, Policy, Product, as_json
 from benchhand_core.record.store import RecordRead
 
 LIST_KEYS = ("decisions", "supersedes", "superseded_by")
+SINGLE_KEYS = ("decision", "relaxation", "accepts_intervals")  # the keys whose value is one decision id
 APPROVALS = {
     "frozen": "only an approving decision freezes a version",
     "change": "only an approving decision opens an engineering change",
@@ -38,8 +40,8 @@ Where = tuple[str | int, ...]
 
 
 def references(node: Any, *where: str | int) -> Iterator[tuple[Where, str]]:
-    """Every decision id `node` cites, with its path: a `decision` value, or an item of a `decisions`,
-    `supersedes` or `superseded_by` list."""
+    """Every decision id `node` cites, with its path: a `decision`, `relaxation` or `accepts_intervals` value, or an
+    item of a `decisions`, `supersedes` or `superseded_by` list."""
     if isinstance(node, list):
         for index, item in enumerate(node):
             yield from references(item, *where, index)
@@ -47,7 +49,7 @@ def references(node: Any, *where: str | int) -> Iterator[tuple[Where, str]]:
     if not isinstance(node, dict):
         return
     for key, value in node.items():
-        if key == "decision" and isinstance(value, str):
+        if key in SINGLE_KEYS and isinstance(value, str):
             yield (*where, key), value
         elif key in LIST_KEYS and isinstance(value, list):
             for index, item in enumerate(value):
@@ -120,6 +122,52 @@ def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Fin
             )
             at = pointer("flow", key, "decision")
             yield error("decision.not_approving", documents.PRODUCT.path, message, pointer=at, subject=ref)
+
+
+CITATIONS = ("relaxation", "accepts_intervals")  # the decision ids a gate decision cites by field (FR-051)
+
+
+def _version_of(decision: Decision) -> str | None:
+    """The version a decision is on: a gate decision's `version`, a design decision's `accepts.version`."""
+    front = decision.front
+    if isinstance(front, GateDecision):
+        return front.version
+    accepts = getattr(front, "accepts", None)
+    return None if accepts is None else accepts.version
+
+
+def _citation_findings(
+    decision: Decision, front: GateDecision, field: str, cited: Decision
+) -> Iterator[Finding]:
+    path = documents.decision_path(decision.file_name)
+    at = pointer(field)
+    if not cited.approves:
+        message = (
+            f"{decision.id} cites {cited.id} in {field}, a {cited.front.kind} decision with status "
+            f"{cited.front.status.value}; the cited decision must approve: a gate approved or a design decision accepted"
+        )
+        yield error("decision.not_approving", path, message, pointer=at, subject=cited.id)
+    if field == "accepts_intervals" and _version_of(cited) != front.version:
+        on = _version_of(cited) or "no version"
+        message = (
+            f"{decision.id} on {front.version or 'no version'} cites {cited.id} in accepts_intervals, "
+            f"which is on {on}; only a decision on the same version accepts its intervals"
+        )
+        yield error("decision.intervals_version", path, message, pointer=at, subject=cited.id)
+
+
+def _citations(decisions: dict[str, Decision]) -> Iterator[Finding]:
+    """The citations of a gate decision's `relaxation` and `accepts_intervals` that name a decision that exists: it
+    must approve, and an `accepts_intervals` must be on the decision's own version. A citation of no decision is
+    `decision.reference`, found with every other reference."""
+    for decision in decisions.values():
+        front = decision.front
+        if not isinstance(front, GateDecision):
+            continue
+        for field in CITATIONS:
+            ref = getattr(front, field)
+            if ref is not None and ref in decisions and ref != decision.id:
+                yield from _citation_findings(decision, front, field, decisions[ref])
 
 
 def _gate_approval(decision: Decision, front: GateDecision, mode: GateMode) -> Finding | None:
@@ -213,6 +261,7 @@ def check(read: RecordRead, asks_user: Mapping[str, bool] | None = None) -> list
     ]
     if read.product is not None:
         findings.extend(_approvals(read.product, read.decisions))
+    findings.extend(_citations(read.decisions))
     if documents.POLICY.path in read.refused_paths:
         message = f"{GATE_APPROVAL_CHECK} skipped: {documents.POLICY.path} is past a work bound, so no gate's mode is known"
         findings.append(info("record.check_skipped", documents.POLICY.path, message))

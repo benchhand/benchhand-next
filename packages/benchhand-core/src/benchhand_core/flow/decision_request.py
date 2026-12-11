@@ -15,17 +15,27 @@ The decision it gives is one of:
 
 - an approval of a gate's human step. The gate needs the user's approval unless the resolved requirement for the
   gate says none (`EffectivePolicy.needs_approval`: a policy that loaded, and the step is agent-owned or its mode
-  is `auto`). Then the
-  decision carries the request's approval, channel `chat` or `app`, `by` and the quote, and a request without one
-  is refused with `decision.approval_missing`. When none is needed the engine records channel `auto`, takes no
-  approval from the request and cites the profile or the mode in `approval.by`, and the relaxation decision in
-  `relaxation`. A gate the policy doesn't hold, no policy and a missing policy file need the approval (fail
-  closed);
+  is `auto`). Then the decision carries the request's approval, channel `chat` or `app`, `by` and the quote, and a
+  request without one is refused with `decision.approval_missing`. When none is needed the engine records channel
+  `auto`, takes no approval from the request and cites the profile or the mode in `approval.by`. A gate the policy
+  doesn't hold, no policy and a missing policy file need the approval (fail closed);
 - a VOID the user names. It always carries the request's approval and cites, in `supersedes`, the provisional
   decision it withdraws, found by gate and version. A VOID with no provisional left to withdraw is refused with
   `decision.void_unmatched`. `engine_void` is the engine's own VOID, which carries no approval;
 - the release step. A request with `to: release` at stage `release` is the edgeless release gate: it takes no edge
   selection and records no transition.
+
+An approval of a gate's human step also carries three fields the engine fills from the context, never from the
+request (FR-004, FR-051):
+
+- `relaxation`, the decision that set the gate's mode, when that mode is not `ask` and the gate's human step asks,
+  on either approval path. A mode that cites no decision leaves it absent; none is invented.
+- `evidence`, the result files the gate decided on (`RequestContext.evidence`), the full-check packet among them,
+  written unchanged.
+- `accepts_intervals`, when the full check left unproved between-sample intervals (`IntervalFacts.left`): the
+  highest-numbered decision of `IntervalFacts.acceptances` on the request's own version (FR-011). An acceptance on
+  an earlier version never qualifies. With none on the version the field stays absent, which fails closed: the
+  gate's rule then refuses the step.
 
 The target of an approval or a VOID resolves in this order (FR-062): a recorded step first, the provisional
 decisions of the request's `version` that no later decision of the gate settles (a VOID withdraws it, and an
@@ -92,10 +102,32 @@ _SOURCE_MODE = "the policy mode of the gate is auto"
 
 
 @dataclass(frozen=True)
+class IntervalAcceptance:
+    """A decision of the record that accepts the unproved between-sample intervals of its `version`'s full check."""
+
+    id: str
+    version: str
+
+
+@dataclass(frozen=True)
+class IntervalFacts:
+    """What the full check left of the between-sample intervals: whether any is unproved (`left`), and the record's
+    decisions that accept them, each on its version. The writer cites only one on the decided version (FR-011)."""
+
+    left: bool
+    acceptances: Sequence[IntervalAcceptance] = ()
+
+
+@dataclass(frozen=True)
 class RequestContext:
     """What the request rules read, from the engine and the record: the loaded flow, the effective policy (None when
     it didn't load), the current stage, the record's gate decisions, the evidence assessment's digest, and the
-    decision's date as `YYYY-MM-DD`."""
+    decision's date as `YYYY-MM-DD`. `evidence` holds the project paths of the result files the gate decided on,
+    the full-check packet among them, which an approval carries unchanged. `intervals` is None when the caller has
+    no interval facts, which cites no acceptance (fail closed).
+
+    STUB(bhn-bdbzh): the transition service fills `intervals` from the decision records' `accepts_unproved_intervals`
+    fact once a decision field says it, as `activation._decision_facts` does for the activation."""
 
     flow: Flow
     policy: EffectivePolicy | None
@@ -103,6 +135,8 @@ class RequestContext:
     decisions: Sequence[GateDecision]
     evidence_sha256: str
     date: str
+    evidence: Sequence[str] = ()
+    intervals: IntervalFacts | None = None
 
 
 @dataclass(frozen=True)
@@ -314,19 +348,35 @@ def _human(request: TransitionRequest) -> Approval | None:
     return Approval(channel=Channel(channel), by=given.by, quote=given.quote)
 
 
-def _auto(context: RequestContext, gate: str) -> tuple[Approval, str | None, str]:
-    """The approval of a step that needs none, the decision that relaxed its mode, and the sentence that cites the
-    profile or the mode."""
+def _auto(context: RequestContext, gate: str) -> tuple[Approval, str]:
+    """The approval of a step that needs none, and the sentence that cites the profile or the mode."""
     found = None if context.policy is None else context.policy.gates.get(gate)
     if found is None or not found.asks_user:
-        return (
-            Approval(channel=Channel.auto, by=_SOURCE_PROFILE),
-            None,
-            f"Recorded through channel auto: {_SOURCE_PROFILE}.",
-        )
-    relaxation = found.decision if found.mode is Mode.auto else None
+        return Approval(
+            channel=Channel.auto, by=_SOURCE_PROFILE
+        ), f"Recorded through channel auto: {_SOURCE_PROFILE}."
     by = f"{_SOURCE_MODE} ({found.source.value})"
-    return Approval(channel=Channel.auto, by=by), relaxation, f"Recorded through channel auto: {by}."
+    return Approval(channel=Channel.auto, by=by), f"Recorded through channel auto: {by}."
+
+
+def _relaxation(context: RequestContext, gate: str) -> str | None:
+    """The decision that set the gate's mode, when the mode is not `ask` and the step asks (FR-051). A gate the
+    policy doesn't hold, an agent-owned step and a mode that cites no decision give None."""
+    found = None if context.policy is None else context.policy.gates.get(gate)
+    if found is None or not found.asks_user or found.mode is Mode.ask:
+        return None
+    return found.decision
+
+
+def _accepts_intervals(context: RequestContext, request: TransitionRequest) -> str | None:
+    """The highest-numbered acceptance of the unproved intervals on the request's own version, when the full check
+    left some; None when none is left, when the request names no version and when no acceptance is on it (FR-011).
+    An acceptance on an earlier version never qualifies."""
+    facts = context.intervals
+    if facts is None or not facts.left or request.version is None:
+        return None
+    same = [found for found in facts.acceptances if found.version == request.version]
+    return max(same, key=lambda found: int(found.id.removeprefix("DR-"))).id if same else None
 
 
 def _approved(context: RequestContext, request: TransitionRequest, step: _Step) -> Decision:
@@ -339,11 +389,14 @@ def _approved(context: RequestContext, request: TransitionRequest, step: _Step) 
         "stage": step.transition.from_.value,
         "version": request.version,
         "transition": step.transition,
+        "evidence": list(context.evidence) or None,
+        "relaxation": _relaxation(context, gate),
+        "accepts_intervals": _accepts_intervals(context, request),
     }
     supplied = _human(request)  # a supplied approval is checked even on a step that needs none (fail closed)
     if not _needs_approval(context, gate):
-        approval, relaxation, cited = _auto(context, gate)
-        return _front(context, **common, approval=approval, relaxation=relaxation, body=cited)
+        approval, cited = _auto(context, gate)
+        return _front(context, **common, approval=approval, body=cited)
     if supplied is None:
         raise _approval_missing(request, step, _APPROVAL_MISSING)
     return _front(context, **common, approval=supplied, body="Approved by the user.")
@@ -360,6 +413,7 @@ def _release(context: RequestContext, request: TransitionRequest) -> Decision:
         gate=RELEASE,
         stage=RELEASE,
         version=request.version,
+        evidence=list(context.evidence) or None,
         approval=approval,
         body="Approved by the user.",
     )
