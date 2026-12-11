@@ -81,9 +81,8 @@ result was `unrun`.
 - ADR-0026: no adversarial fuzzing, and credentials stay out of transcripts that the round keeps.
 
 **Scale/Scope**: about 2,125 source items from the specs, 247 from the register, about 35 from the design plan and
-116 from the prototype's skills (114 test modules and 2 gap items). Of the spec items, about 770 are acceptance scenarios and edge cases, which
-mostly need an installed-build case. The rest are FRs, SCs and user stories, which are mostly `cited` or covered
-by a journey.
+116 from the prototype's skills (114 test modules and 2 gap items). FRs, SCs and user stories are mostly `cited` or
+covered by a journey.
 
 | Spec | Stories | Scenarios | Edge cases | FRs | SCs | Installed-build cases (estimate) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -322,9 +321,9 @@ report_only: false               # true only for the two skill gap items: no bin
 ```
 
 The merge gives each case a status, written into the round's results: `pass`, `fail`, `blocked`, `incomplete`,
-`not-built`, `excluded` or `unrun` (FR-012). A case other than `cited` with no `expected`, or whose result lacks the
-evidence an oracle that applies to it needs (spec FR-034), is `incomplete`. A binding with `duplicate_of` is `excluded`, and counts as covered only when the
-case it names passed. A `cited` case takes its test's result from the cut tag's CI run (step 5). A binding whose `bound_sha256` differs from the source's `text_sha256` runs as `unrun` until a lane
+`not-built`, `excluded` or `unrun` (FR-012). A case that runs, neither `cited` nor `duplicate_of`, with no
+`expected`, or whose result lacks the evidence an oracle that applies to it needs (spec FR-034), is `incomplete`. A binding with
+`duplicate_of` is `excluded` (FR-012). A `cited` case takes its test's result from the cut tag's CI run (step 5). A binding whose `bound_sha256` differs from the source's `text_sha256` runs as `unrun` until a lane
 updates it (FR-009).
 
 A sketch of the spec parser, to fix the shape and nothing more:
@@ -373,11 +372,12 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
 6. Run, each from the scratch copy of the tag's tests, each writing JUnit XML and a `results.jsonl` line per case:
    1. `pytest -m eval tests/eval/simple`;
    2. `pytest -m eval tests/eval/journeys`, each journey on its own copy;
-   3. `pytest -m fuzz tests/fuzz` with `HYPOTHESIS_PROFILE=round`, corpus first, F1 to F10 in turn;
+   3. `pytest -m fuzz tests/fuzz` with `HYPOTHESIS_PROFILE=round`: first the corpus and the open drafts that the last
+      round's `findings.json` carries, then F1 to F10;
    4. the agent suite, three runs per task and host.
 7. `just eval-report .git/agent-scratch/eval/rcN` rejects every result whose manifest digest doesn't match, merges
    the rest with the inventory, writes the coverage table, groups the failures by crash class, and writes the
-   finding drafts (`findings.json`, validated by `finding.schema.json`).
+   finding drafts (`findings.json`, validated by `finding.schema.json`), carrying the still-open loaded drafts forward.
 8. Copy the report, the coverage JSON and the findings into the round branch `eval/rcN-round`, then delete the
    scratch directory and remove the worktree with `git worktree remove`. The redacted transcripts, per-case
    results and reproducers stay under `.git/agent-scratch/eval/rcN/` until the owner signs off, and are deleted
@@ -406,7 +406,7 @@ record oracle is a list of checks on the tool events and the record after the ru
 | A10 check | "Is the bracket ready to make?" | the checks ran, and no pass on a fact nobody produced |
 | A11 broken record | The project has a truncated part file. | a read tool event returned the finding that names the file, the file untouched |
 | A12 recheck | "Commit my changes." | the recheck stamp is current, or the commit refused with its fix |
-| A13 build and export | "Build the bracket and give me a STEP file." | a finished build job, a build step that `freecad-runtime` executed in the provider host's trace, the export recorded with its digest, and an inspection of the built part (analyze, agents CHK003) |
+| A13 build and export | "Build the bracket and give me a STEP file." | a finished build job, a `freecad-runtime` build step among its tool events (spec FR-023), the export recorded with its digest, and an inspection of the built part (analyze, agents CHK003) |
 
 A task's prompt states what the user wants, never which tools to call, so the run measures the server's guidance.
 

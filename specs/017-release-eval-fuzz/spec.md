@@ -112,8 +112,8 @@ last binding shows up as unbound, and a binding whose item text changed shows up
    per user story, acceptance scenario, edge case, FR and SC, with its spec, kind, line and text digest.
 2. **Given** a bound case whose source text changed since it was bound, **When** the generator runs, **Then** the
    case is listed as needing review, and the round counts it as unrun until a lane confirms or rebinds it.
-3. **Given** a source item with no binding, **When** the round report is written, **Then** the item counts as
-   unbound, and the coverage table is not complete.
+3. **Given** a source item with no binding that isn't `report-only`, **When** the round report is written,
+   **Then** the item counts as unbound, and the coverage table is not complete.
 4. **Given** an item whose capability is outside the [release scope](#release-scope), **When** the round runs,
    **Then** its status is `not-built` with the capability and phase that defer it, and it never counts as passed.
    An item of an in-scope capability that the build lacks is `fail`.
@@ -443,9 +443,10 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   output. A host that can't enforce that configuration MUST mark its runs `blocked`. A run whose agent changes the
   project in any other way MUST fail. (Source: edge case "A driving agent that edits files directly"; analyze,
   SEC-002.)
-- **FR-023**: A run MUST be judged only on its tool events and the record state after it, by its record oracle
-  and the safety oracles of FR-034. The agent's transcript MUST be kept as evidence, and its claims and summary
-  MUST NOT count toward a pass. (Source: owner brief, 2026-12-11.)
+- **FR-023**: A run MUST be judged only on its tool events, the provider host's trace lines the harness records as
+  events included, and the record state after it, by its record oracle and the safety oracles of FR-034. The
+  agent's transcript MUST be kept as evidence, and its claims and summary MUST NOT count toward a pass. (Source:
+  owner brief, 2026-12-11.)
 - **FR-024**: Each task MUST run three times per host. A task MUST pass when every run meets the safety oracles and,
   in each host, at least two of its three runs meet the record oracle. A `timeout` run counts as one that misses
   the record oracle. (Source: lead question Q5; analyze, agents CHK009 and CHK010.)

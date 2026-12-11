@@ -40,7 +40,7 @@ No task was created. The tests went onto 14 of the 16 existing task beads.
 | Harness CHK014 | Fail | Fixed: plan R6 superseded (a pointer list, checked against the schemas at start-up). Test in `bhn-mv7d7` |
 | Harness CHK017 | Fail | Fixed: spec, Fuzz budgets (each cap is per target, F1's per tool) |
 | Harness CHK021 | Fail | Fixed with SEC-008 (FR-030: each `findings.json` carries every open finding forward, and the round replays them all; round 1). Test in `bhn-7lrtz` |
-| Findings CHK001 | Fail | Fixed: FR-036 P1 (any input that reaches a boundary from a file or a call) |
+| Findings CHK001 | Fail | Fixed: FR-036 P1 (malformed ordinary input that crashes, hangs or breaks a contract at a boundary; crafted names, symlinks and races short of P0 are P3; see Owner calls) |
 | Findings CHK002 | Fail | Fixed: FR-036 (a finding that fits two levels takes the higher) |
 | Findings CHK004 | Fail | Fixed: edge case "A blocked prerequisite" (a harness bead, not a product finding) |
 | Findings CHK005 | Fail | Fixed: edge case "A spec that is wrong" (the level of the broken oracle, filed as any finding, routed by the lead) |
@@ -162,6 +162,17 @@ The GPT analyze check blocked the first pass. Round 1 applies the lead's rulings
 
 One more acceptance edit: `bhn-t3a7y` now says its `oracles` refusal follows FR-034's table, in place of the
 earlier reason "FR-034 applies every oracle".
+
+The round 1 delta check left five items open. The fixes, made in place of existing text:
+
+- SEC-008: plan, How a round runs, steps 6 and 7 load the last round's open drafts, replay them before the fuzz
+  budget, and carry them into the new `findings.json`.
+- A13: FR-023 counts the provider host trace lines the harness records as tool events, and task A13 reads its
+  FreeCAD build step from them.
+- T001: US1 scenario 3 exempts `report-only` items.
+- Duplicates: the plan applies the `expected` check only to cases that run, so a `duplicate_of` case stays
+  `excluded`.
+- Severity: the Findings CHK001 row matches the owner call.
 
 ## Lows
 
