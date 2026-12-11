@@ -444,18 +444,48 @@ def test_a_committed_verify_of_an_unborn_head_refuses_with_no_target_and_no_verd
         pytest.param(
             lambda text: text.replace("recheck_from: ground", "recheck_from: nowhere"), id="an unknown stage"
         ),
+        pytest.param(lambda text: text.replace("id: example-product\n", ""), id="a product with no id"),
     ],
 )
-def test_a_baseline_with_no_readable_threshold_fails_with_baseline_unreadable(
+def test_a_baseline_that_doesnt_read_as_a_product_gives_one_baseline_unreadable_error_in_each_mode(
     tmp_path: Path, template_design: Path, baseline: Callable[[str], str]
 ) -> None:
+    """FR-063, FR-064: one error with no verdict, never joined by the missing stamp a verdict would add."""
     root = _project_over(tmp_path, template_design, baseline)
-    _stamped(root)
 
-    verdict = _verdict(root)
+    staged = _no_verdict(root, BASELINE_UNREADABLE)
+    _commit(root)
+    committed = _no_verdict(root, BASELINE_UNREADABLE, COMMITTED)
 
-    assert (verdict.required, _codes(verdict)) == (True, [BASELINE_UNREADABLE])
-    assert verdict.findings[0].path == documents.PRODUCT.path
+    assert staged.path == committed.path == documents.PRODUCT.path
+
+
+def test_a_baseline_blob_that_cant_be_read_gives_one_baseline_unreadable_error(
+    tmp_path: Path, template_design: Path
+) -> None:
+    root = _project_over(tmp_path, template_design)
+    blob = git(root, "rev-parse", f"HEAD:{documents.PRODUCT.path}").strip()
+    assert (
+        blob != git(root, "rev-parse", f":{documents.PRODUCT.path}").strip()
+    )  # HEAD's product is its own blob
+    (root / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+
+    _no_verdict(root, BASELINE_UNREADABLE)
+
+
+def test_a_baseline_product_past_the_file_bound_gives_read_limit_and_no_verdict(
+    tmp_path: Path, template_design: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    padding = "#" * 4096 + "\n"
+    root = _project_over(tmp_path, template_design, lambda text: text + padding)
+    largest = max(
+        (root / path).stat().st_size for path in git(root, "ls-files", documents.DESIGN).splitlines()
+    )
+    head_size = int(git(root, "cat-file", "-s", f"HEAD:{documents.PRODUCT.path}"))
+    assert largest < head_size
+    monkeypatch.setattr(limits, "RECHECK_MAX_FILE_BYTES", largest)  # no judged file is over it
+
+    assert "RECHECK_MAX_FILE_BYTES" in _no_verdict(root, READ_LIMIT).message
 
 
 def test_a_baseline_commit_with_no_product_record_has_no_baseline(

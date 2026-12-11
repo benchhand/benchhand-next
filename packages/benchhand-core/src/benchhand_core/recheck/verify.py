@@ -18,8 +18,8 @@ The checks, in this order:
 
 - FR-063: the threshold. A judged ``recheck_from`` later than the baseline's is ``recheck.threshold_raised``, and
   one that is missing or unknown is ``recheck.threshold_missing``. A baseline product record that can't be
-  read, or has no known ``recheck_from``, is ``recheck.baseline_unreadable``. With no baseline commit or no
-  product record in it there is no baseline, so no raise to check. The earlier of the two thresholds decides
+  read, or doesn't pass its contract, is one ``recheck.baseline_unreadable`` with no verdict. With no baseline
+  commit or no product record in it there is no baseline, so no raise to check. The earlier of the two thresholds decides
   whether the stage is at or after it, so a raise never exempts the change that makes it.
 - FR-034, FR-060: in staged mode, an untracked file the record folder doesn't ignore is
   ``recheck.stray_file``. Committed mode never reads the working tree.
@@ -32,7 +32,8 @@ The checks, in this order:
 
 A failing verdict is the payload with status ``fail`` and its findings. A result with no verdict is one finding:
 ``recheck.snapshot_moved`` and ``recheck.no_target`` (a committed verify of an unborn HEAD) are refusals;
-``recheck.malformed`` (a stamp, a product record or a decision record that can't be read), ``recheck.read_limit``,
+``recheck.malformed`` (a stamp, a product record or a decision record that can't be read),
+``recheck.baseline_unreadable``, ``recheck.read_limit``,
 ``recheck.snapshot_unavailable`` and ``recheck.git_unavailable`` are errors (FR-064). Each finding has severity
 ``error`` and a fixed message: none quotes Git's output or an OS error's text."""
 
@@ -116,8 +117,8 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     judged = _judged_flow(git, snapshot)
     _check_decisions(git, snapshot.files)
     stamp = _read_stamp(root)
+    baseline = _baseline_threshold(git, snapshot.baseline_commit)
     findings: list[Finding] = []
-    baseline = _baseline_threshold(git, snapshot.baseline_commit, findings)
     threshold = _threshold(judged, baseline, findings)
     if snapshot.stray_files:
         findings.append(_stray(snapshot.stray_files))
@@ -205,24 +206,33 @@ def _check_decisions(git: RecheckGit, files: tuple[TrackedFile, ...]) -> None:
             raise _Stop(_finding(MALFORMED, message, path=file.path)) from None
 
 
-def _baseline_threshold(git: RecheckGit, commit: str | None, findings: list[Finding]) -> Stage | None:
-    """The baseline commit's ``recheck_from``. None means no baseline: no commit, or no product record in it.
-    A product record that is there and can't give a threshold adds ``recheck.baseline_unreadable``."""
+def _baseline_threshold(git: RecheckGit, commit: str | None) -> Stage | None:
+    """The baseline commit's ``recheck_from``. None means no baseline: no commit, or no product record in it. This
+    is the one boundary of the baseline's read (fail closed): a product record that is there and can't be read,
+    parsed or checked against its contract is one ``recheck.baseline_unreadable`` with no verdict, and a read
+    past a bound stays ``recheck.read_limit``."""
     if commit is None:
         return None
     file = git.file_at(commit, documents.PRODUCT.path)
-    if isinstance(file, GitRefusal):
-        raise _Stop(file.finding())
     if file is None:
         return None
-    flow = _flow_of(_read(git, file))
-    if flow is None or flow.recheck_from is None:
-        message = (
-            f"{documents.PRODUCT.path} of the baseline commit has no readable flow.recheck_from to compare"
-        )
-        findings.append(_finding(BASELINE_UNREADABLE, message, path=documents.PRODUCT.path))
+    data = file if isinstance(file, GitRefusal) else git.read(file)
+    if isinstance(data, GitRefusal) and data.code == READ_LIMIT:
+        raise _Stop(data.finding())
+    threshold = None if isinstance(data, GitRefusal) else _baseline_of(data)
+    if threshold is None:
+        message = f"{documents.PRODUCT.path} of the baseline commit can't be read as a valid product record"
+        raise _Stop(_finding(BASELINE_UNREADABLE, message, path=documents.PRODUCT.path))
+    return threshold
+
+
+def _baseline_of(data: bytes) -> Stage | None:
+    """The ``recheck_from`` of the baseline's product record bytes, checked whole against ``record/product``; None
+    on any failure (fail closed)."""
+    try:
+        return document_from_text(documents.PRODUCT, data.decode()).flow.recheck_from
+    except Exception:  # noqa: BLE001 - any failure to read the baseline refuses (fail closed)
         return None
-    return flow.recheck_from
 
 
 def _threshold(judged: _Flow, baseline: Stage | None, findings: list[Finding]) -> Stage | None:
