@@ -26,7 +26,8 @@ The checks, in this order:
   below the threshold, or neither at ``flow.stage`` nor the stage before it, is ``recheck.stamp_stage``, and a
   stamp whose manifest differs from the tree is ``recheck.stamp_stale``, which lists the changed paths in sorted
   order up to ``RECHECK_MAX_CHANGED_INPUTS`` and counts the rest (FR-052). Below the threshold none of these
-  three is emitted, because they depend on it.
+  three is emitted, because they depend on it. A stamp that is present is read and validated in either case, so
+  a malformed one is ``recheck.malformed`` on both sides of the threshold (FR-037).
 
 A failing verdict is the payload with status ``fail`` and its findings. A result with no verdict is one finding:
 ``recheck.snapshot_moved`` and ``recheck.no_target`` (a committed verify of an unborn HEAD) are refusals;
@@ -111,6 +112,7 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     git = RecheckGit(root)
     snapshot = _snapshot(git, mode)
     judged = _judged_flow(git, snapshot)
+    stamp = _read_stamp(root)
     findings: list[Finding] = []
     baseline = _baseline_threshold(git, snapshot.baseline_commit, findings)
     threshold = _threshold(judged, baseline, findings)
@@ -119,7 +121,7 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     required = threshold is not None and _ORDER[judged.stage] >= _ORDER[threshold]
     changes: dict[str, str] = {}
     if required:
-        changes = _stamp_findings(root, snapshot.files, judged.stage, threshold, findings)
+        changes = _stamp_findings(stamp, snapshot.files, judged.stage, threshold, findings)
     shown = list(changes)[: limits.RECHECK_MAX_CHANGED_INPUTS]
     return RecheckVerdict.model_validate(
         {
@@ -219,10 +221,13 @@ def _stray(paths: tuple[str, ...]) -> Finding:
 
 
 def _stamp_findings(
-    root: Path, files: tuple[TrackedFile, ...], stage: Stage, threshold: Stage | None, findings: list[Finding]
+    stamp: RecheckStamp | None,
+    files: tuple[TrackedFile, ...],
+    stage: Stage,
+    threshold: Stage | None,
+    findings: list[Finding],
 ) -> dict[str, str]:
     """Add the stamp's findings to ``findings``; the changed paths of a stale stamp, each with how it changed."""
-    stamp = _read_stamp(root)
     if stamp is None:
         message = f"there is no recheck stamp at {STAMP_PATH}, and a recheck is required at stage {stage}"
         findings.append(

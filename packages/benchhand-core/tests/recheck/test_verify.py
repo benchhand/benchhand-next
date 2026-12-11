@@ -814,17 +814,23 @@ def test_a_stamp_past_the_file_bound_gives_read_limit_and_no_verdict(
     assert "RECHECK_MAX_FILE_BYTES" in _no_verdict(project, READ_LIMIT).message
 
 
-def test_a_stamp_is_not_read_below_the_threshold(tmp_path: Path, template_design: Path) -> None:
-    """The lead's ruling (1): nothing that depends on the threshold is emitted when no recheck is required,
-    and the stamp is one of those things."""
+@pytest.mark.parametrize("content", [b"{", b'{"stage": "detail"}'], ids=["unparsable", "invalid"])
+def test_a_malformed_stamp_gives_one_malformed_finding_below_the_threshold_in_each_mode(
+    tmp_path: Path, template_design: Path, content: bytes
+) -> None:
+    """FR-037: a stamp that is present is validated on both sides of the threshold, so one that doesn't parse or
+    isn't a stamp gives no verdict even when no recheck is required."""
     root = _project_over(tmp_path, template_design, _threshold_at("release"))
     _set_threshold(root, "release")
+    assert _verdict(root).required is False
     (root / STAMP_PATH).parent.mkdir(parents=True, exist_ok=True)
-    (root / STAMP_PATH).write_text("{")
+    (root / STAMP_PATH).write_bytes(content)
 
-    verdict = _verdict(root)
+    staged = _no_verdict(root, MALFORMED)
+    _commit(root)
+    committed = _no_verdict(root, MALFORMED, COMMITTED)
 
-    assert (verdict.required, verdict.status.value, _codes(verdict)) == (False, "not_required", [])
+    assert staged.path == committed.path == STAMP_PATH
 
 
 def test_below_the_threshold_no_stamp_code_is_emitted_for_a_missing_stale_or_out_of_stage_stamp(
