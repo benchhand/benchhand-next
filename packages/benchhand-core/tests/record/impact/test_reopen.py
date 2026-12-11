@@ -1,0 +1,389 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""What a change reopens (`record/impact/reopen.py`, spec 013 B5): the proposed recheck threshold, the recheck
+window, the change set and the affected parts after design freeze, over the converted lamp-arm record.
+
+The lamp arm sits at `layout` with `recheck_from: layout`. Its joints link every one of its eleven parts, so a
+test that needs an unrelated part adds LMP-0012, which nothing links. Any edit to the record also changes the
+requirement and product subjects, which read the whole record, so a test that needs an addition or a removal
+alone builds that comparison in process and reads the flow state from a real side.
+
+Ported from the prototype's tests/test_impact.py (reference commit 412b5d9):
+
+| prototype test | here |
+| --- | --- |
+| EvidenceAndFlow.test_a_reopened_stage_never_raises_the_recheck_threshold | same name; the prototype also proposed `flow.stage`, which impact never does (FR-026) |
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.record.evidence import fingerprints as fp
+from benchhand_core.record.impact.compare import Impact, SelectionComparison, UnreadInput, payload
+from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
+from benchhand_core.record.impact.reopen import (
+    AFFECTED_PARTS_UNRESOLVED,
+    COMPARISON_INCOMPLETE,
+    TEST_FLOW,
+    Reopened,
+    proposed_recheck_from,
+    reopen,
+    reopened_stages,
+)
+from benchhand_core.record.impact.sides import NoSide, Side, current_read_side
+from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.selection.digest import is_current
+from benchhand_core.record.store import load_record, read_record
+
+from ..evidence.conftest import build
+from .test_compare import (
+    SELECTION,
+    assembly,
+    clearance,
+    compared,
+    current_record,
+    document,
+    interfaces,
+    known,
+    other_grade,
+    part,
+    print_step,
+    read_side,
+    record_assessment,
+    remove_the_socket_insert,
+    sealed_v1,
+    unreadable_snapshot_selection,
+)
+from .test_sides import SNAPSHOT, tree
+
+LAMP_PARTS = tuple(f"LMP-{number:04d}" for number in range(1, 12))
+UNLINKED = "LMP-0012"
+FROZEN = {"version": "v1", "manifest_sha256": "0" * 64, "decision": "DR-010"}
+
+
+def flow(root: Path, **fields: Any) -> None:
+    document(root, "product.yaml", lambda data: data["flow"].update(fields))
+
+
+def orientation(root: Path) -> None:
+    part(
+        root,
+        "LMP-0001",
+        lambda data: print_step(data)["orientation"].update(rotation={"axis": [0, 1, 0], "angle_deg": 90}),
+    )
+
+
+def purpose(root: Path) -> None:
+    document(root, "product.yaml", lambda data: data["use_case"].update(purpose=known("TST changed purpose")))
+
+
+def add_unlinked_part(root: Path) -> None:
+    """LMP-0012, a copy of the bracket in the base subassembly that no joint, interface or operation names."""
+    shutil.copytree(root / "design" / "parts" / "LMP-0001", root / "design" / "parts" / UNLINKED)
+    part(root, UNLINKED, lambda data: data.update(PN=UNLINKED))
+    assembly(root, lambda data: data["subassemblies"][0]["parts"].append(UNLINKED))
+
+
+def reopened(root: Path, impact: Impact, before: Side | NoSide, after: Side | NoSide) -> Reopened:
+    """`reopen` under the test flow, and its payload, asserting that both left the tree at `root` byte-identical."""
+    snapshot = tree(root)
+    found = reopen(impact, before, after, TEST_FLOW)
+    payload(impact, found)
+    assert tree(root) == snapshot, "reopen wrote to the project"
+    return found
+
+
+def reopened_by(root: Path, *changes: Any) -> tuple[Impact, Reopened]:
+    """The comparison of the record at `root` before and after `changes`, and what it reopens."""
+    before = read_side(root)
+    for change in changes:
+        change(root)
+    after = read_side(root)
+    impact = compared(root, before, after)
+    return impact, reopened(root, impact, before, after)
+
+
+def in_process(**fields: Any) -> Impact:
+    """A comparison built in process, with only `fields` set."""
+    defaults: dict[str, Any] = {
+        "status": "impact",
+        "changed": {},
+        "additions": (),
+        "removals": (),
+        "stale_obligations": {},
+        "stale_evidence": {},
+        "carry_forward": (),
+        "selection": SelectionComparison(compared=False),
+    }
+    return Impact(**(defaults | fields))
+
+
+# --- the proposed recheck threshold (FR-026, FR-058) ----------------------------------------------------------
+
+
+def test_an_orientation_change_proposes_detail_and_writes_nothing(lamp_arm: Path) -> None:
+    """The test flow's detail names `orientation`. The proposal is only a proposal: the project's files, and so
+    its recorded flow.stage and recheck_from, stay as they were (FR-026, FR-043)."""
+    flow(lamp_arm, stage="analysis", recheck_from="analysis")
+    product = (lamp_arm / "design" / "product.yaml").read_bytes()
+    impact, found = reopened_by(lamp_arm, orientation)
+    assert impact.changed["LMP-0001"] == ("orientation",)
+    assert found.proposed_recheck_from == Stage.detail
+    assert found.recheck_stages == (Stage.detail,)
+    assert (lamp_arm / "design" / "product.yaml").read_bytes() == product
+    recorded = load_record(lamp_arm).product.flow
+    assert (recorded.stage, recorded.recheck_from) == (Stage.analysis, Stage.analysis)
+
+
+def test_a_reopened_stage_never_raises_the_recheck_threshold(lamp_arm: Path) -> None:
+    """At analysis with recheck_from layout, an orientation change reopens detail, which is later than layout, so
+    the proposal stays at layout. A purpose change then reopens intent, which lowers it."""
+    flow(lamp_arm, stage="analysis", recheck_from="layout")
+    before = read_side(lamp_arm)
+    orientation(lamp_arm)
+    after = read_side(lamp_arm)
+    impact = compared(lamp_arm, before, after)
+    found = reopened(lamp_arm, impact, before, after)
+    assert (found.proposed_recheck_from, found.recheck_stages) == (Stage.layout, (Stage.detail,))
+    purpose(lamp_arm)
+    after = read_side(lamp_arm)
+    impact = compared(lamp_arm, before, after)
+    found = reopened(lamp_arm, impact, before, after)
+    assert "use_case" in impact.changed["product"]
+    assert (found.proposed_recheck_from, found.recheck_stages) == (Stage.intent, (Stage.intent, Stage.detail))
+
+
+def test_an_orientation_change_at_layout_leaves_the_proposal_at_the_recorded_recheck_from(
+    lamp_arm: Path,
+) -> None:
+    """detail is later than flow.stage layout, so its checks haven't run and nothing reopens (FR-058)."""
+    _, found = reopened_by(lamp_arm, orientation)
+    assert (found.proposed_recheck_from, found.recheck_stages) == (Stage.layout, ())
+
+
+def test_with_no_recheck_from_the_proposal_is_the_earliest_reopened_stage_at_or_before_flow_stage() -> None:
+    """product.tsp requires flow.recheck_from, so a loaded record never reaches this branch of FR-058; the pure
+    threshold function is tested on its own."""
+    reopened_at_detail = reopened_stages(("orientation", "geometry", "lot"), Stage.detail, TEST_FLOW)
+    assert reopened_at_detail == (Stage.layout, Stage.detail)
+    assert proposed_recheck_from(reopened_at_detail, None, changed=True) == Stage.layout
+    nothing_at_layout = reopened_stages(("orientation",), Stage.layout, TEST_FLOW)
+    assert nothing_at_layout == ()
+    assert proposed_recheck_from(nothing_at_layout, None, changed=True) is None
+    assert proposed_recheck_from((), Stage.layout, changed=False) is None, "no domain changed"
+
+
+def test_an_addition_reopens_no_stage_and_a_removal_reopens_by_its_recorded_domains(lamp_arm: Path) -> None:
+    flow(lamp_arm, stage="analysis", recheck_from="analysis")
+    side = read_side(lamp_arm)
+    added = reopened(lamp_arm, in_process(additions=(UNLINKED,)), side, side)
+    assert (added.proposed_recheck_from, added.recheck_stages) == (None, ())
+    removal = in_process(removals=("LMP-0010",), removed_domains={"LMP-0010": ("geometry", "finish")})
+    removed = reopened(lamp_arm, removal, side, side)
+    assert (removed.proposed_recheck_from, removed.recheck_stages) == (
+        Stage.layout,
+        (Stage.layout, Stage.detail),
+    )
+
+
+def test_a_removal_carries_every_domain_the_earlier_side_recorded_for_it(lamp_arm: Path) -> None:
+    before = read_side(lamp_arm)
+    remove_the_socket_insert(lamp_arm)
+    impact = compared(lamp_arm, before, read_side(lamp_arm))
+    old = before.fingerprints()
+    assert impact.removals == ("LMP-0010", "op:heat_set_socket_insert")
+    assert impact.removed_domains == {key: tuple(old[key]) for key in impact.removals}
+    assert "geometry" in impact.removed_domains["LMP-0010"]
+
+
+def test_a_domain_no_stage_names_reopens_the_first_stage_and_widens_the_window(lamp_arm: Path) -> None:
+    """The test flow names no stage for `occurrences`, which a moved ring changes: it fails closed."""
+    impact, found = reopened_by(
+        lamp_arm,
+        lambda root: assembly(
+            root, lambda data: data["occurrences"][0]["placement"].update(translation_mm=[5, 0, 21.495])
+        ),
+    )
+    assert "occurrences" in impact.changed["LMP-0011"]
+    assert found.proposed_recheck_from == Stage.ground
+    assert found.recheck_stages == (Stage.ground, Stage.intent, Stage.specify, Stage.concept, Stage.layout)
+
+
+# --- the change set (FR-027, FR-057) --------------------------------------------------------------------------
+
+
+def subject_keys(record: Record) -> set[str]:
+    """`fingerprints.subject_key` of each subject the record documents name: product, each part, interface,
+    assembly operation and requirement."""
+    subjects: list[dict[str, Any]] = [{}, *({"PN": pn} for pn in record.parts)]
+    subjects += [{"interface": row["id"]} for row in as_json(record.interfaces)["interfaces"]]
+    subjects += [{"assembly_operation": op["id"]} for op in as_json(record.assembly)["operations"]]
+    subjects += [{"requirements": [row["id"]]} for row in as_json(record.requirements)["requirements"]]
+    return {fp.subject_key(subject) for subject in subjects}
+
+
+def test_the_change_set_lists_changed_subjects_with_domains_an_addition_and_a_removal(lamp_arm: Path) -> None:
+    before = read_side(lamp_arm)
+    for change in (orientation, add_unlinked_part, remove_the_socket_insert):
+        change(lamp_arm)
+    after = read_side(lamp_arm)
+    impact = compared(lamp_arm, before, after)
+    shown = payload(impact, reopened(lamp_arm, impact, before, after))
+    assert "orientation" in [domain.value for domain in shown.changed["LMP-0001"]]
+    assert (shown.additions, shown.removals) == ([UNLINKED], ["LMP-0010", "op:heat_set_socket_insert"])
+    keys = {*shown.changed, *shown.additions, *shown.removals}
+    assert keys <= subject_keys(before.record) | subject_keys(after.record)
+    assert {"LMP-0001", "product", "op:heat_set_head_bushing"} <= keys
+
+
+# --- the affected parts after design freeze (FR-028) ----------------------------------------------------------
+
+
+def test_after_freeze_a_part_change_names_it_and_its_transitive_dependents_and_no_unrelated_part(
+    lamp_arm: Path,
+) -> None:
+    """LMP-0010's joint links it to the head LMP-0004, and joints and operations link the head on to the rest of
+    the arm; LMP-0011 is reached only through LMP-0007 and its ring occurrence. LMP-0012 is linked to nothing."""
+    add_unlinked_part(lamp_arm)
+    flow(lamp_arm, frozen=FROZEN)
+    impact, found = reopened_by(
+        lamp_arm, lambda root: part(root, "LMP-0010", lambda data: data.update(finish="TST"))
+    )
+    assert [key for key in impact.changed if key.startswith("LMP-")] == ["LMP-0010"]
+    assert found.affected_parts == LAMP_PARTS
+    assert UNLINKED not in found.affected_parts
+    assert found.findings == ()
+
+
+def test_before_freeze_no_part_is_affected(lamp_arm: Path) -> None:
+    _, found = reopened_by(
+        lamp_arm, lambda root: part(root, "LMP-0010", lambda data: data.update(finish="TST"))
+    )
+    assert found.affected_parts == ()
+
+
+def test_after_freeze_an_added_part_is_affected_with_what_links_to_it(lamp_arm: Path) -> None:
+    """LMP-0012 added with a joint to LMP-0010 is affected, and so is the arm that LMP-0010 is part of."""
+    flow(lamp_arm, frozen=FROZEN)
+
+    def joined(root: Path) -> None:
+        add_unlinked_part(root)
+        assembly(
+            root,
+            lambda data: data["joints"].append(
+                {
+                    **next(j for j in data["joints"] if j["child"] == "LMP-0010"),
+                    "id": "J-090",
+                    "child": UNLINKED,
+                }
+            ),
+        )
+
+    _, found = reopened_by(lamp_arm, joined)
+    assert found.affected_parts == (*LAMP_PARTS, UNLINKED)
+
+
+def test_after_freeze_a_reference_that_names_no_part_makes_every_part_of_its_side_affected(
+    lamp_arm: Path,
+) -> None:
+    add_unlinked_part(lamp_arm)
+    flow(lamp_arm, frozen=FROZEN)
+    before = read_side(lamp_arm)
+    interfaces(lamp_arm, lambda data: data["interfaces"].append(clearance(["@ring-nowhere", "LMP-0002"])))
+    part(lamp_arm, "LMP-0010", lambda data: data.update(finish="TST"))
+    after = read_side(lamp_arm)
+    found = reopened(lamp_arm, compared(lamp_arm, before, after), before, after)
+    assert found.affected_parts == (*LAMP_PARTS, UNLINKED)
+    assert [(item.code, item.subject) for item in found.findings] == [
+        (AFFECTED_PARTS_UNRESOLVED, "@ring-nowhere")
+    ]
+
+
+# --- the whole change set, never the cut payload (FR-056) -----------------------------------------------------
+
+
+def test_the_threshold_and_the_affected_parts_come_from_the_whole_change_set_when_the_payload_is_cut(
+    lamp_arm: Path,
+) -> None:
+    """LMP-0010's geometry change sorts after IMPACT_MAX_ENTRIES other changed subjects, so the payload cuts it;
+    the proposal and the affected parts it gives still stand."""
+    flow(lamp_arm, stage="analysis", recheck_from="analysis", frozen=FROZEN)
+    side = read_side(lamp_arm)
+    filler = {f"IF-{number:04d}": ("finish",) for number in range(1, IMPACT_MAX_ENTRIES + 1)}
+    impact = in_process(changed={**filler, "LMP-0010": ("geometry",)})
+    shown = payload(impact, found := reopened(lamp_arm, impact, side, side))
+    assert "LMP-0010" not in shown.changed
+    assert {name.value: omitted for name, omitted in shown.truncated.items()} == {"changed": 1}
+    assert shown.proposed_recheck_from == found.proposed_recheck_from == Stage.layout
+    assert shown.affected_parts == list(found.affected_parts) == list(LAMP_PARTS)
+    assert [stage.value for stage in shown.recheck.stages] == ["layout", "detail"]
+
+
+# --- an incomplete comparison (FR-070, FR-076) ----------------------------------------------------------------
+
+
+def assert_selection_window(found: Reopened, selection: str) -> None:
+    """The window of an unread selection side: layout, the stage whose gate reads the selection, and one
+    `recheck.comparison_incomplete` finding on the selection input."""
+    assert Stage.layout in found.recheck_stages
+    assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, selection)]
+
+
+def test_an_unreadable_earlier_selection_side_puts_the_selection_stages_in_the_window(lamp_arm: Path) -> None:
+    record_assessment(lamp_arm)
+    build(lamp_arm)
+    unreadable_snapshot_selection(lamp_arm)
+    assert is_current(load_record(lamp_arm)) is True, "the current digest still matches"
+    earlier, current = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
+    impact = compared(lamp_arm, earlier, current)
+    found = reopened(lamp_arm, impact, earlier, current)
+    assert found.recheck_stages == (Stage.layout,)
+    assert found.proposed_recheck_from is None, "no change is proved"
+    assert_selection_window(found, f"{SNAPSHOT}/{SELECTION}")
+    assert payload(impact, found).recheck.status.value == "incomplete"
+
+
+def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_window(lamp_arm: Path) -> None:
+    """The grade change is proved and reopens parts, which is later than flow.stage layout; the unread selection
+    still opens layout."""
+    record_assessment(lamp_arm)
+    build(lamp_arm)
+    other_grade(lamp_arm)
+    (lamp_arm / "design" / SELECTION).write_text("status: [not, a, status\n", encoding="utf-8")
+    current = current_read_side(lamp_arm, read_record(lamp_arm))
+    assert isinstance(current, Side) and current.unread
+    earlier = sealed_v1(lamp_arm, current.record)
+    impact = compared(lamp_arm, earlier, current)
+    found = reopened(lamp_arm, impact, earlier, current)
+    assert found.recheck_stages == (Stage.layout,)
+    assert found.proposed_recheck_from == Stage.layout
+    assert_selection_window(found, f"design/{SELECTION}")
+    assert payload(impact, found).recheck.status.value == "incomplete"
+
+
+@pytest.mark.parametrize(
+    ("unread", "window"),
+    [
+        ("design/manufacturing/guidelines/fdm.yaml", (Stage.parts,)),
+        ("design/parts/LMP-0001/part.yaml", tuple(Stage)[: tuple(Stage).index(Stage.analysis) + 1]),
+    ],
+    ids=["guideline", "other"],
+)
+def test_an_unread_input_opens_the_stages_its_domains_feed(
+    lamp_arm: Path, unread: str, window: tuple[Stage, ...]
+) -> None:
+    """A guideline file feeds `source`, which the test flow's parts names; any other input feeds domains that are
+    unknown here, so it opens every stage at or before flow.stage. Neither invents a proposal."""
+    flow(lamp_arm, stage="analysis", recheck_from="analysis")
+    side = read_side(lamp_arm)
+    impact = in_process(status="incomplete", incomplete=(UnreadInput(unread, ("LMP-0001",)),))
+    found = reopened(lamp_arm, impact, side, side)
+    assert (found.proposed_recheck_from, found.recheck_stages) == (None, window)
+    assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, unread)]
