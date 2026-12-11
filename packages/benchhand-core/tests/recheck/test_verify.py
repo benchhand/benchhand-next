@@ -16,6 +16,7 @@ import re
 import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from benchhand_core.middleware import CallContext, CallState, Envelope, Surface,
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.recheck import git as recheck_git
 from benchhand_core.recheck import limits
+from benchhand_core.recheck import stamp as recheck_stamp
 from benchhand_core.recheck.git import GIT_UNAVAILABLE, READ_LIMIT, SNAPSHOT_MOVED, SNAPSHOT_UNAVAILABLE
 from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp, stamp
 from benchhand_core.recheck.verify import (
@@ -195,17 +197,31 @@ def test_a_stamp_that_matches_the_staged_record_passes(project: Path) -> None:
     }
 
 
-def test_a_stamp_verifies_the_same_on_either_side_of_midnight(project: Path) -> None:
-    """IR-087's acceptance: the stamp binds the decision, never a date. Ported from test_the_stamp_day_is_its_utc_day
-    in the one way that still applies."""
-    _stamped(project, DAY)
+def test_a_stamp_made_before_midnight_verifies_after_it(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """IR-087's acceptance: the stamp binds the decision, never a date. Stamped once at 23:59 UTC on the clock
+    the recheck reads, the unchanged stamp and staged tree still pass once that clock has passed midnight. Ported
+    from test_the_stamp_day_is_its_utc_day in the one way that still applies."""
+    now = [datetime(DAY.year, DAY.month, DAY.day, 23, 59, tzinfo=UTC)]
+
+    class _Clock(date):
+        @classmethod
+        def today(cls) -> date:
+            return now[0].date()
+
+    monkeypatch.setattr(recheck_stamp, "date", _Clock)
+    _stamped(project, today=None)
     stamped_before = (project / STAMP_PATH).read_bytes()
-    assert _verdict(project).status.value == "pass"
+    index_before = git(project, "write-tree")
+    now[0] += timedelta(minutes=2)
+    assert _Clock.today() == _NEXT_DAY
 
-    _stamped(project, _NEXT_DAY)
+    verdict = _verdict(project)
 
+    assert (verdict.required, verdict.status.value, _codes(verdict)) == (True, "pass", [])
     assert (project / STAMP_PATH).read_bytes() == stamped_before
-    assert _verdict(project).status.value == "pass"
+    assert git(project, "write-tree") == index_before
 
 
 def test_a_missing_stamp_at_the_threshold_fails_even_when_the_work_tree_is_below_it(project: Path) -> None:
