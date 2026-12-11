@@ -829,7 +829,8 @@ equal, and run the migrate reference test.
   `decision.transition_missing` (the writer's refusal of FR-016 and validate's warning of FR-063),
   `decision.evidence_digest_missing` (the writer's refusal of a gate decision with no evidence digest, FR-032),
   `decision.void_unmatched` (FR-010), `decision.void_auto` (FR-047), `decision.intervals_version` (FR-051),
-  `decision.policy_scope` (FR-052) and `decision.migrated_gate` (FR-053). The existing `decision.approval_missing`,
+  `decision.policy_scope` (FR-052), `decision.migrated_gate` (FR-053) and `flow.write.kind_changed` (an update
+  that turns a decision into another kind). The existing `decision.approval_missing`,
   `decision.reference`, `decision.not_approving`, `flow.write.migrated_gate`, `flow.write.conflict` and
   `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_checks_unknown`,
   `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and
