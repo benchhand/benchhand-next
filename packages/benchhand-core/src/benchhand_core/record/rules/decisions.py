@@ -4,7 +4,7 @@
 
 """Decision references: every cited DR-### has a readable record, a freeze, change or flow profile cites an
 approving decision, a gate decision's `relaxation` and `accepts_intervals` cite an approving decision, the latter
-on the gate decision's own version (FR-051), and an approved gate records its approval unless its resolved approval requirement says none
+on the gate decision's own version, both versions known (FR-051), and an approved gate records its approval unless its resolved approval requirement says none
 (an agent-owned step, or design/policy.yaml setting its gate to auto).
 
 `unknown_decision` is the one rule for a verification.csv row's decision id, which validate and the evidence
@@ -37,6 +37,12 @@ APPROVALS = {
 KEY_GATES = frozenset({Stage.design_freeze.value, Stage.release.value})
 
 Where = tuple[str | int, ...]
+
+
+def status_of(front: Any) -> object:
+    """A decision's status as its value string; a status a record couldn't hold (a value built around the schema)
+    comes back as it is, so judging it never raises."""
+    return getattr(front.status, "value", front.status)
 
 
 def references(node: Any, *where: str | int) -> Iterator[tuple[Where, str]]:
@@ -117,7 +123,7 @@ def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Fin
         if decision is not None and not decision.approves:
             front = decision.front
             message = (
-                f"flow/{key} cites {ref}, a {front.kind} decision with status {front.status.value}; {rule}: "
+                f"flow/{key} cites {ref}, a {front.kind} decision with status {status_of(front)}; {rule}: "
                 "a gate approved or a design decision accepted"
             )
             at = pointer("flow", key, "decision")
@@ -127,13 +133,39 @@ def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Fin
 CITATIONS = ("relaxation", "accepts_intervals")  # the decision ids a gate decision cites by field (FR-051)
 
 
-def _version_of(decision: Decision) -> str | None:
-    """The version a decision is on: a gate decision's `version`, a design decision's `accepts.version`."""
+def _version_of(decision: Decision) -> object:
+    """The version a decision is on, as stored: a gate decision's `version`, a design decision's `accepts.version`.
+    A record read through the schema holds a version string or None; a value built around it may hold anything."""
     front = decision.front
     if isinstance(front, GateDecision):
         return front.version
     accepts = getattr(front, "accepts", None)
-    return None if accepts is None else accepts.version
+    return None if accepts is None else getattr(accepts, "version", accepts)
+
+
+def _stored(value: object) -> bool:
+    """Whether `value` is something a record can hold for an optional version: a string or nothing."""
+    return value is None or isinstance(value, str)
+
+
+def _unreadable(front: GateDecision, field: str, cited: Decision) -> bool:
+    """Whether the cited decision, or the version of either side that `field` compares, isn't what the schema allows
+    (status an enum value, a version a string or absent). The citation is then no better than a reference that
+    doesn't resolve."""
+    if not isinstance(getattr(getattr(cited.front, "status", None), "value", None), str):
+        return True
+    return field == "accepts_intervals" and not (_stored(front.version) and _stored(_version_of(cited)))
+
+
+def _same_version(citing: object, cited: object) -> bool:
+    """Both versions known strings and equal: two missing versions are no match (FR-051)."""
+    return isinstance(citing, str) and isinstance(cited, str) and citing == cited
+
+
+def _bad_citation(decision: Decision, field: str, cited: str, why: str) -> Finding:
+    path = documents.decision_path(decision.file_name)
+    message = f"{decision.id} cites {cited} in {field}, but {why}"
+    return error("decision.reference", path, message, pointer=pointer(field), subject=decision.id)
 
 
 def _citation_findings(
@@ -141,32 +173,38 @@ def _citation_findings(
 ) -> Iterator[Finding]:
     path = documents.decision_path(decision.file_name)
     at = pointer(field)
+    if _unreadable(front, field, cited):
+        yield _bad_citation(decision, field, cited.id, "its status or version is not one a record can hold")
+        return
     if not cited.approves:
         message = (
             f"{decision.id} cites {cited.id} in {field}, a {cited.front.kind} decision with status "
-            f"{cited.front.status.value}; the cited decision must approve: a gate approved or a design decision accepted"
+            f"{status_of(cited.front)}; the cited decision must approve: a gate approved or a design decision accepted"
         )
         yield error("decision.not_approving", path, message, pointer=at, subject=cited.id)
-    if field == "accepts_intervals" and _version_of(cited) != front.version:
+    if field == "accepts_intervals" and not _same_version(front.version, _version_of(cited)):
         on = _version_of(cited) or "no version"
         message = (
             f"{decision.id} on {front.version or 'no version'} cites {cited.id} in accepts_intervals, "
-            f"which is on {on}; only a decision on the same version accepts its intervals"
+            f"which is on {on}; only a decision on the same known version accepts its intervals"
         )
         yield error("decision.intervals_version", path, message, pointer=at, subject=cited.id)
 
 
 def _citations(decisions: dict[str, Decision]) -> Iterator[Finding]:
-    """The citations of a gate decision's `relaxation` and `accepts_intervals` that name a decision that exists: it
-    must approve, and an `accepts_intervals` must be on the decision's own version. A citation of no decision is
+    """The citations of a gate decision's `relaxation` and `accepts_intervals`: one that isn't a decision id is
+    `decision.reference`, as is one the record's schema could not hold. A citation of a decision that exists must
+    approve, and an `accepts_intervals` must be on the decision's own version. A citation of no decision is
     `decision.reference`, found with every other reference."""
     for decision in decisions.values():
         front = decision.front
         if not isinstance(front, GateDecision):
             continue
         for field in CITATIONS:
-            ref = getattr(front, field)
-            if ref is not None and ref in decisions and ref != decision.id:
+            ref = getattr(front, field, None)
+            if ref is not None and not isinstance(ref, str):
+                yield _bad_citation(decision, field, repr(ref), "that is not a decision id")
+            elif ref is not None and ref in decisions and ref != decision.id:
                 yield from _citation_findings(decision, front, field, decisions[ref])
 
 
@@ -201,7 +239,7 @@ def _key_gate_auto(decision: Decision, front: GateDecision) -> Finding | None:
 def _void_auto(decision: Decision, front: GateDecision) -> Finding | None:
     """A void that carries an approval through channel auto: a VOID the user names carries the user's approval, and
     the engine's own VOID carries none (FR-047)."""
-    if front.status.value != "void" or front.approval is None or front.approval.channel is not Channel.auto:
+    if status_of(front) != "void" or front.approval is None or front.approval.channel is not Channel.auto:
         return None
     path = documents.decision_path(decision.file_name)
     message = f"{decision.id} voids gate {front.gate} through channel auto; a void carries a person's approval or none"
@@ -232,7 +270,7 @@ def _gate_approvals(
             continue
         if (finding := _auto_findings(decision, front)) is not None:
             yield finding
-        elif front.status.value == "approved":
+        elif status_of(front) == "approved":
             mode = effective_gate_mode(front.gate, asks_user.get(front.gate, True), policy)
             if mode.needs_approval and (finding := _gate_approval(decision, front, mode)) is not None:
                 yield finding
