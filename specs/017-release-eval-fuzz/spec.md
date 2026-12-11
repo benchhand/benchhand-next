@@ -59,6 +59,28 @@ The lead answered the spec writer's questions (Q1 to Q16). Every recommended ans
   the sign-off is parked for the owner. Fixes for the next candidate still merge to `main`, and only the next tag
   waits for the sign-off.
 
+## Release scope
+
+The 0.3.0 release scope is frozen when rc.10 is cut. It holds the capabilities of
+`docs/architecture/capabilities.yaml` that the cuts rc.1 to rc.9 ship (their cut beads under `bhn-bn3w`):
+
+- **Phases 0 and 1** (rc.1): `provider-protocol-contract`, `client-capability-probe`, `contracts-pipeline`,
+  `contract-validation`, `record-store`, `record-validate`, `record-migrate`, `evidence-assessment`, `job-service`.
+- **Phase 2** (rc.2 to rc.6): `flow-engine`, `cel-rule-pipeline`, `rule-lists`, `gate-policy`, `decision-records`,
+  `scoped-reapproval`, `result-envelope`, `guide-service`, `version-snapshots`, `state-database`,
+  `managed-ignores`, `object-store`, `job-journal`, `run-leases`, `project-profile`, `selection-assessment`,
+  `change-impact`, `existing-equipment`, `assembly-steps-and-coupons`, `annotation-set`, `middleware-chain`,
+  `design-recheck`, `freecad-environment-pins`, `purchased-part-fidelity`, `supplier-calibration`,
+  `product-identity`, `decision-manifest-hash`, `product-scene-structure`, `units-model`.
+- **Phase 3** (rc.7): `mcp-server`, `cli-app`, `project-session`, `env-doctor`, `setup`, `record-ops`,
+  `machine-profile`, `interaction-chat-fallbacks`, `gate-packet`, `bounded-results`, `docs-index`.
+- **Phase 4** (rc.8 and rc.9): `provider-runtime`, `provider-host`, `provider-environments`, `provider-cli`
+  (spec 010), `freecad-runtime` (spec 015), `model-build`, `model-export`, `model-inspect`, `model-diff`,
+  `part-sdk` (spec 016).
+
+The scope holds no other capability; the Phase 5 companion UI is `not-built`. A capability in the scope that
+the candidate lacks or ships disabled fails the round's prerequisites: its cases are `fail`, never `not-built`,
+and the round can't be clean (FR-003, FR-014).
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Every promised behaviour has a traceable eval case (Priority: P1)
@@ -82,8 +104,9 @@ last binding shows up as unbound, and a binding whose item text changed shows up
    case is listed as needing review, and the round counts it as unrun until a lane confirms or rebinds it.
 3. **Given** a source item with no binding, **When** the round report is written, **Then** the item counts as
    unbound, and the coverage table is not complete.
-4. **Given** an item whose surface the cut build doesn't ship, **When** the round runs, **Then** its status is
-   `not-built` with the capability and phase that defer it, and it never counts as passed.
+4. **Given** an item whose capability is outside the [release scope](#release-scope), **When** the round runs,
+   **Then** its status is `not-built` with the capability and phase that defer it, and it never counts as passed.
+   An item of an in-scope capability that the build lacks is `fail`.
 5. **Given** a migration issue register entry with an acceptance test, **When** the generator runs, **Then** the
    entry is a source item of kind `register`.
 
@@ -148,8 +171,8 @@ journey ends at its expected stage with a record that validates, and each step's
 
 A driving agent in a real MCP host gets a CAD task in plain words, such as "add a 3 mm aluminium bracket to the
 lamp arm and check it can be bent". It works only through the installed server. The harness plays the user, with
-scripted replies to the questions a gate asks. The outcome is judged on the record and the findings afterwards.
-The agent's own report of success counts for nothing.
+scripted replies to the questions a gate asks. The outcome is judged on the tool events and the record afterwards.
+The agent's own summary counts for nothing.
 
 **Why this priority**: The server's guidance, its refusals and its next actions are written for an agent. Only an
 agent shows whether they lead to the right record. The scripted suites cover correctness, so this story ranks
@@ -310,9 +333,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **FR-002**: Every suite of a round MUST run against that installation. A guard MUST stop a suite whose
   benchhand modules load from a checkout, and it MUST name the module path. (Source: `docs/testing.md`, the wheel
   kind; `tests/_rc_wheels.py`.)
-- **FR-003**: The round MUST cover the installed CLI, the MCP server over stdio and, once the cut build ships it,
-  the companion UI. A surface the cut build doesn't ship MUST give `not-built` on each of its cases. (Source:
-  owner, 2026-12-11; design plan, Phases 3 and 5.)
+- **FR-003**: The round MUST cover the installed CLI and the MCP server over stdio. A capability of the
+  [release scope](#release-scope) that the candidate lacks or ships disabled MUST fail the round's prerequisites,
+  and its cases MUST be `fail`, never `not-built`. (Source: owner, 2026-12-11; design plan, Phases 3 and 4.)
 - **FR-004**: Each round MUST record its identity: the tag, its commit, the checksums of the wheels it ran, the
   runner's platform, and the FreeCAD, kernel and host versions it found. (Source: `docs/release/candidates.md`.)
 - **FR-005**: Each round MUST work only on copies in a scratch directory that it creates, and MUST leave every
@@ -328,7 +351,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   `reference/skills/` and `cad-agent/skills/`. (Source: owner, 2026-12-11; ADR-0015.)
 - **FR-008**: A generator MUST derive the source items from those files, so that a changed spec changes the
   inventory without a hand edit. Hand-written data MUST be limited to each item's binding: its case kind, its
-  oracles, its test and, where it applies, its exclusion reason. (Source: ADR-0017, by analogy for dev tooling.)
+  expectation, its oracles, its test and, where it applies, the case it duplicates. (Source: ADR-0017, by analogy
+  for dev tooling.)
 - **FR-009**: The generator MUST report three kinds of drift: a source item with no binding, a binding whose item
   is missing from the source files, and a binding whose item text digest changed since it was bound. (Source: US1.)
 - **FR-010**: Each case MUST have one of the kinds `simple`, `journey`, `agent`, `fuzz` or `cited`. A `cited`
@@ -336,13 +360,14 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   question Q3.)
 - **FR-011**: Each user story and each acceptance scenario whose surface is a tool, a CLI command or the UI MUST
   bind to a case that runs on the installed build. Other items MAY be `cited`. (Source: lead question Q3.)
-- **FR-012**: Each case result MUST be one of `pass`, `fail`, `blocked`, `not-built`, `excluded` or `unrun`.
+- **FR-012**: Each case result MUST be one of `pass`, `fail`, `blocked`, `incomplete`, `not-built`, `excluded` or
+  `unrun`.
   Only `pass` and a green `cited` count as covered. `excluded` MUST carry a reason that a reviewer accepted.
   (Source: constitution V, honest results.)
 - **FR-013**: The round report MUST carry a coverage table per spec and per source kind, with the counts of each
   result and the list of every item not covered. (Source: owner, 2026-12-11.)
-- **FR-014**: An item whose capability belongs to a phase after the release's scope MUST be `not-built`, citing the
-  capability's phase in `docs/architecture/capabilities.yaml`. (Source: design plan, Steps.)
+- **FR-014**: Only an item whose capability is outside the [release scope](#release-scope) MAY be `not-built`,
+  citing the capability's phase in `docs/architecture/capabilities.yaml`. (Source: design plan, Steps.)
 
 **Simple cases and journeys (US2, US3)**
 
@@ -370,9 +395,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   user replies, a turn budget, a time budget and a record oracle. (Source: owner, 2026-12-11.)
 - **FR-022**: The driving agent MUST reach the project only through the installed MCP server. A run whose agent
   changes the project in any other way MUST fail. (Source: edge case "A driving agent that edits files directly".)
-- **FR-023**: A run MUST be judged by its record oracle and the safety oracles of FR-034 on the record and the
-  findings after the run. The agent's transcript MUST be kept as evidence, and its claims MUST NOT count toward a
-  pass. (Source: owner brief, 2026-12-11.)
+- **FR-023**: A run MUST be judged only on its tool events and the record state after it, by its record oracle
+  and the safety oracles of FR-034. The agent's transcript MUST be kept as evidence, and its claims and summary
+  MUST NOT count toward a pass. (Source: owner brief, 2026-12-11.)
 - **FR-024**: Each task MUST run three times per host. A task MUST pass when every run meets the safety oracles and
   at least two runs meet the record oracle. (Source: lead question Q5.)
 - **FR-025**: An approval decision that the scripted user didn't give MUST fail the run as P0. (Source: ADR-0019;
@@ -413,13 +438,17 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 
 **Oracles (US2 to US7)**
 
-- **FR-034**: Every eval and fuzz case MUST check these oracles where they apply:
+- **FR-034**: Every case MUST carry an independent expectation, written before the run: the record values it
+  requests, and which facts and approvals are absent, stale or valid at the point of decision. Every case MUST
+  check every oracle below that applies to it. A missing oracle, missing evidence, or a check the harness can't
+  observe MUST make the case `incomplete`, which never counts as a pass. The oracles:
   - **O1 no crash**: no uncaught exception, no non-zero exit outside the documented codes, no traceback in output;
   - **O2 bounded**: every call ends within the limit the limit registry declares for it, and memory stays within
     the target's cap;
   - **O3 contract**: every envelope validates against the envelope schema and the tool's output schema, and every
     finding validates against the finding schema with a code from the code list;
-  - **O4 fail closed**: a check, gate or verification whose fact was not produced never reports pass;
+  - **O4 fail closed**: a check, gate or verification whose fact the expectation marks absent or stale never
+    reports pass;
   - **O5 refusal leaves no trace**: a call that returns a refusal or an error leaves the project tree
     byte-identical, `.benchhand/` state excepted where its spec allows a write;
   - **O6 deterministic**: the same input on the same tree gives the same result, apart from the fields the
@@ -467,16 +496,21 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   coverage table, each finding with its bead, the fuzz budgets spent, and the exit verdict. (Source: cut bead
   `bhn-bn3w.3`.)
 - **FR-043**: A candidate is safe to release only when its round meets all of these:
-  1. every suite ran to completion on the candidate;
+  1. every capability of the release scope is present and enabled (FR-003), and every suite ran to completion on
+     the candidate;
   2. no P0 or P1 finding is open, from this round or an earlier one;
   3. every P2 finding is closed with its regression test, or accepted by the owner (FR-040);
   4. the coverage table is complete: every source item is covered, `not-built` under FR-014, or `excluded` with an
-     accepted reason, and none is `fail`, `blocked` or `unrun`;
+     accepted reason, and none is `fail`, `blocked`, `incomplete` or `unrun`;
   5. every fuzz target spent its full budget, and the round found no new crash class;
   6. every agent task passed under FR-024.
   (Source: owner brief, 2026-12-11.)
-- **FR-044**: A round that doesn't meet FR-043 MUST end with a next candidate filed, holding its findings. The
-  stable release MUST wait on a round that meets it. (Source: cut bead `bhn-bn3w.3`.)
+- **FR-044**: The loop MUST run in this order: cut candidate N, run its round, triage, file candidate N+1's cut
+  bead with the findings under it when there are findings, and then publish round N's report. Reviewed fixes MAY
+  merge to `main` while N's sign-off is pending; the next tag and the stable promotion MUST wait for it. Accepted
+  P2 and P3 findings of a clean round MUST go to the release backlog, with no candidate cut for them, and the
+  stable release MUST promote the tested candidate with no unrelated change. (Source: cut bead `bhn-bn3w.3`; lead
+  question Q14.)
 
 **Delegation (US8)**
 
@@ -506,7 +540,8 @@ wall-clock cap bounds a slow runner; a target that hits it reports its budget un
 ### Key Entities
 
 - **Source item**: one promised behaviour from a source file: its spec or source, kind, id, line and text digest.
-- **Case binding**: the hand-written part of a case: its kind, oracles, test, and exclusion reason.
+- **Case binding**: the hand-written part of a case: its kind, expectation, oracles, test, and the case it
+  duplicates.
 - **Eval case**: a source item with its binding and its result on one candidate.
 - **Eval inventory**: every source item with its binding, as the generator writes it.
 - **Coverage table**: the counts of case results per spec and per source kind, with the items not covered.
@@ -523,7 +558,8 @@ wall-clock cap bounds a slow runner; a target that hits it reports its budget un
 
 - **SC-001**: The inventory holds 100% of the user stories, acceptance scenarios, edge cases, FRs and SCs of specs
   001 to 016, which number about 2,100 at the time of writing.
-- **SC-002**: The release round's coverage table has 0 items `unrun`, `fail` or `blocked` in the release scope.
+- **SC-002**: The release round's coverage table has 0 items `unrun`, `incomplete`, `fail` or `blocked` in the
+  release scope.
 - **SC-003**: Every registered tool has 2 or more simple cases on the installed build, and every CLI command 1 or
   more.
 - **SC-004**: The four journeys of FR-018 complete on the release candidate.
@@ -538,8 +574,8 @@ wall-clock cap bounds a slow runner; a target that hits it reports its budget un
 
 - **Severity scale.** The repository's reviews use P0 to P3 without one written definition. FR-036 defines them
   for this spec (lead question Q1).
-- **Release scope.** A capability that `capabilities.yaml` places in a phase after the one the cut build ships is
-  out of the release's scope, and its items are `not-built` (FR-014, lead question Q2).
+- **Release scope.** The [release scope](#release-scope) is the capability list of the cuts rc.1 to rc.9, and only
+  a capability outside it is `not-built` (FR-014, lead question Q2).
 - **Cited coverage.** FRs, edge cases and SCs with no tool or CLI surface may be covered by an existing test
   that ran green on the cut commit (FR-010, FR-011, lead question Q3). Rewriting the repository's 155 test files
   as installed-build cases would cost more than the faults it could find.
@@ -549,8 +585,8 @@ wall-clock cap bounds a slow runner; a target that hits it reports its budget un
 - **Agent repetitions.** Three runs per task and host, with two of three for the record oracle (FR-024, lead
   question Q5).
 - **Hosts.** Claude Code and Codex, with driving models from two families (FR-026, lead question Q6).
-- **The companion UI.** The Phase 5 preview host is not on `main`. Its cases are `not-built` until it ships
-  (FR-003, lead question Q7).
+- **The companion UI.** The Phase 5 preview host is outside the release scope, so its cases are `not-built`
+  (FR-014, lead question Q7).
 - **The rc.10 summary.** The release gate needs `docs/phases/rc10-eval-fuzz.md` in the tree before the tag, and
   the round runs after the tag. The summary lands before the tag with the round's plan, and the results land after
   the round in a follow-up change, which the next candidate's tree carries (lead question Q8).

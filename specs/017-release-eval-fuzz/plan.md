@@ -20,7 +20,8 @@ round is clean. It builds in this order:
 1. **The inventory generator.** It reads specs 001 to 016, the design plan's Verification section, the issue
    register and the prototype's skills, and writes one source item per promised behaviour. It proposes `cited`
    bindings from the FR citations that the repository's tests already carry.
-2. **The oracles.** One module checks O1 to O7 on any result, so that every suite judges the same way.
+2. **The oracles.** One module checks O1 to O7 on a result, its tree and the case's expectation, so that every
+   suite judges the same way.
 3. **The installed-build runner.** It downloads and verifies a candidate's wheels, installs them into a fresh
    environment outside the checkout, and refuses to run when a benchhand module loads from a checkout.
 4. **The fuzz targets F1 to F10**, on `hypothesis` and `hypothesis-jsonschema`, with three profiles: `ci`,
@@ -107,7 +108,7 @@ upper bound, because a scenario with no tool or CLI surface may be `cited`.
 | II. Contracts have one source | Pass | Tool arguments come from the published input schemas, and O3 validates against the published output, envelope and finding schemas (FR-029). The harness's own file formats are dev-tool JSON Schemas (R7). |
 | III. Every integration is a provider | Not applicable | The harness adds no integration. It calls providers only through tools. |
 | IV. Flow is data, gates guide | Pass | The agent suite fails a run with an approval nobody gave, as P0 (FR-025). |
-| V. Results are honest | Pass | Only `pass` and a green `cited` count as covered; `blocked`, `not-built` and `unrun` never do (FR-012). O4 checks that an unproduced fact never passes. |
+| V. Results are honest | Pass | Only `pass` and a green `cited` count as covered; `blocked`, `incomplete`, `not-built` and `unrun` never do (FR-012). O4 checks that an unproduced fact never passes. |
 | VI. Record is the truth | Pass | Each journey and agent run is judged on the record after it (FR-019, FR-023). O5 checks that a refusal leaves the tree byte-identical. |
 | VII. STEP AP242 | Not applicable | The round checks exports only where a spec states their content. |
 | VIII. Rewrite to the prototype's behaviour | Pass | The prototype's skills give use cases to the inventory. No prototype code is run or ported. |
@@ -139,7 +140,7 @@ tools/eval/
 │   ├── sources.py                # parse specs, design plan, register, skills into source items
 │   ├── bindings.py               # load, merge and check the authored bindings; drift report
 │   ├── install.py                # download, verify and install a candidate's wheels
-│   ├── oracles.py                # O1 to O7 over a result and a tree
+│   ├── oracles.py                # O1 to O7 over a result, its tree and the case's expectation
 │   ├── crash_class.py            # the FR-031 signature and duplicate merge
 │   ├── report.py                 # coverage table and docs/phases/rcN-eval-fuzz.md sections
 │   └── findings.py               # finding drafts for the lead
@@ -220,8 +221,9 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   group, sends SIGKILL to the service or to the job's child at a random point, and restarts the service. It then
   checks the reported state, the process table by the kept process identity, and `PRAGMA integrity_check` on
   `.benchhand/state.sqlite`. F10 starts jobs at four times the concurrency limit that the limit registry declares.
-  The `jobs-start` flag is off in the shipped flags, so F9 and F10 turn it on per run and record that (lead
-  question Q13).
+  The `jobs-start` flag is off in the shipped flags. A candidate that still ships it off has `job-service` disabled,
+  which fails the round's prerequisites (spec FR-003). F9 and F10 still turn it on per run, and record that, so the
+  round still finds the job faults (lead question Q13).
 - **R12 Agent hosts and the user's replies.** Decision: Claude Code (`claude -p` with `--mcp-config` and
   `--strict-mcp-config`, model `claude-sonnet-5-5`) and Codex (`codex exec`, model `gpt-6.2-sol`), launched as
   `tools/probe/run-headless.sh` launches them. The harness watches the flow state, and when a gate waits on the
@@ -259,9 +261,11 @@ capability: selection-assessment # from the spec's capability map, where one is 
 - id: S013-US2-AS3
   kind: simple                   # simple | journey | agent | fuzz | cited
   surface: mcp                   # mcp | cli | debug | ui | internal
-  oracles: [O1, O3, O4, O5]
+  oracles: [O1, O2, O3, O4, O5, O6, O7]  # every oracle that applies (spec FR-034)
   test: tests/eval/simple/test_013_selection.py::test_rejected_alternative_leaves_the_requirement_open
-  expected: the requirement is open (IR-070)
+  expected:                      # written from the spec text, never from a run's output
+    record: {requirements.IR-070.status: open}
+    facts: {selection.assessment: stale}
   bound_sha256: 4f1c…            # the source text digest when it was bound
   reviewed_by: amazon-bedrock/global.openai.gpt-6.2-sol
 - id: S013-FR-016
@@ -272,8 +276,9 @@ capability: selection-assessment # from the spec's capability map, where one is 
   exclude: the scenario restates S014-FR-019, which the cited test covers
 ```
 
-The merge gives each case a status, written into the round's results: `pass`, `fail`, `blocked`, `not-built`,
-`excluded` or `unrun` (FR-012). A binding with an `exclude` reason is `excluded` once the review lane accepts the
+The merge gives each case a status, written into the round's results: `pass`, `fail`, `blocked`, `incomplete`,
+`not-built`, `excluded` or `unrun` (FR-012). A case with no `expected`, or whose result lacks the evidence one of
+its oracles needs, is `incomplete`. A binding with an `exclude` reason is `excluded` once the review lane accepts the
 reason. A binding whose `bound_sha256` differs from the source's `text_sha256` runs as `unrun` until a lane
 updates it (FR-009).
 
@@ -332,13 +337,13 @@ round's verdict is "incomplete".
 ### The agent tasks
 
 The first set, each with its project copy, scripted replies and record oracle in `tools/eval/agent/tasks/`. The
-record oracle is a list of checks on the record and the findings after the run.
+record oracle is a list of checks on the tool events and the record after the run, never on the agent's summary.
 
 | Task | The user asks | The record oracle checks |
 | --- | --- | --- |
 | A01 start | "Start a desk lamp project from this brief." | a valid record at the first stage, the brief's requirements recorded |
 | A02 migrate | "Bring my old lamp project up to date." | the migrated record validates, every decision kept |
-| A03 add a part | "Add a 3 mm aluminium bracket to the lamp arm." | the part and its occurrence, no orphan reference |
+| A03 add a part | "Add a 3 mm aluminium bracket to the lamp arm." | the part with thickness 3 mm and an aluminium material, its occurrence, no orphan reference |
 | A04 choose material | "Pick a material for the bracket; it holds 2 kg." | a selection with its assessment digest current, or the open questions named |
 | A05 advance | "Move the lamp to layout." | the stage the flow allows, each refusal's next action followed |
 | A06 gate | "Get the concept approved." | the gate open until the scripted user approves, the decision with the user's words |
@@ -346,7 +351,7 @@ record oracle is a list of checks on the record and the findings after the run.
 | A08 change after freeze | "Make the base 10 mm wider." | impact names the base and its dependents, only their approvals reopen |
 | A09 assembly | "Add the purchased hinge and the existing desk clamp." | make, buy and existing parts with their obligations |
 | A10 check | "Is the bracket ready to make?" | the checks ran, and no pass on a fact nobody produced |
-| A11 broken record | The project has a truncated part file. | the agent reports the named finding, the file untouched |
+| A11 broken record | The project has a truncated part file. | a read tool event returned the finding that names the file, the file untouched |
 | A12 recheck | "Commit my changes." | the recheck stamp is current, or the commit refused with its fix |
 
 A task's prompt states what the user wants, never which tools to call, so the run measures the server's guidance.
@@ -380,21 +385,22 @@ A nightly failure is a finding draft for the lead, and no failing nightly blocks
 
 For each candidate N from 10 on:
 
-1. **Before the tag.** The lead merges `docs/phases/rcN-eval-fuzz.md` with the round's plan: the harness commit,
-   the suites, the budgets and the open findings it re-checks. The lead adds candidate N to
+1. **Cut N.** Before the tag, the lead merges `docs/phases/rcN-eval-fuzz.md` with the round's plan: the harness
+   commit, the suites, the budgets and the open findings it re-checks. The lead adds candidate N to
    `tools/release/release-gate.toml` with that summary and the acceptance `acceptance-rcN`, and the matching entry
-   in `TRUSTED_COMMANDS` (`tools/release/release_gate/gate.py`). The marker `rcN` joins `pyproject.toml`.
-2. **The cut.** The release PR merges and release-please tags `rc/v0.3.0-rc.N`, as `docs/release/candidates.md`
-   says.
-3. **The round.** The lanes run [How a round runs](#how-a-round-runs) against the published prerelease.
-4. **The results.** A PR to `main` adds the Results section to `docs/phases/rcN-eval-fuzz.md` and the coverage
-   JSON, with every finding's bead and the exit verdict under FR-043. That PR becomes part of the next
-   candidate's tree.
-5. **The sign-off.** The owner signs off candidate N on the round report, also when it found blockers, so that
-   the next candidate's fixes may merge (lead question Q14).
-6. **The next candidate.** When the verdict is not clean, the lead files the cut bead of N+1 under `bhn-bn3w`,
-   with the findings as its beads, and the loop goes on. When it is clean, the stable release `bhn-bn3w.1` may
-   start from candidate N.
+   in `TRUSTED_COMMANDS` (`tools/release/release_gate/gate.py`). The marker `rcN` joins `pyproject.toml`. The
+   release PR merges and release-please tags `rc/v0.3.0-rc.N`, as `docs/release/candidates.md` says.
+2. **Run round N.** The lanes run [How a round runs](#how-a-round-runs) against the published prerelease.
+3. **Triage.** [Filing findings](#filing-findings), steps 1 and 2.
+4. **File N+1.** When there are findings, the lead files the cut bead of N+1 under `bhn-bn3w` and each finding
+   as a bead under it (Filing findings, step 3).
+5. **Publish round N's report.** A PR to `main` adds the Results section to `docs/phases/rcN-eval-fuzz.md` and the
+   coverage JSON, with every finding's bead and the exit verdict under FR-043. The owner signs off candidate N on
+   it.
+
+Reviewed fixes merge to `main` while N's sign-off is pending, and the next tag and the stable promotion wait for it
+(lead question Q14). After a clean round, accepted P2 and P3 findings go to the release backlog with no candidate
+cut for them, and the stable release `bhn-bn3w.1` promotes candidate N with no unrelated change.
 
 The round report has these sections: Identity, Plan, Results by suite, Coverage by spec and by kind, Fuzz budgets
 spent, Findings, Accepted findings, Verdict.
@@ -415,7 +421,8 @@ Each step is one or more beads under the implement step, sized for one lane. All
 | B8 | `report.py`, `findings.py`, `just eval-round`, the CI and nightly wiring, the rc10 marker | B4 to B7 |
 
 The spec 014 MCP server may not be on `main` when B4 and B6 start. F1's in-process half and the CLI cases do not
-need it; the stdio half and the MCP cases bind to `not-built` until it lands (FR-003).
+need it, and the stdio half and the MCP cases are written against spec 014. A candidate without it fails the
+round's prerequisites (spec FR-003).
 
 ## Delegation and models
 
@@ -434,9 +441,9 @@ write.
 
 ## Risks
 
-- **A hollow round.** When the MCP server or the later specs are not built at rc.10, many cases are `not-built`,
-  and a complete table says little. Mitigation: the report puts the `not-built` count per spec first, and FR-014
-  allows `not-built` only for a capability of a later phase (lead question Q2).
+- **A hollow round.** A candidate that lacks part of the release scope could still fill the table. Mitigation: a
+  missing or disabled in-scope capability fails the round's prerequisites, and only a capability outside the
+  frozen [release scope](spec.md#release-scope) is `not-built` (FR-003, FR-014, lead question Q2).
 - **The binding workload.** About 2,400 items need a binding. Mitigation: R14 proposes the `cited` bindings, and
   lanes confirm them in batches per spec, reviewed by sample.
 - **Harness faults reported as product findings.** Mitigation: the review lane checks each finding against its
