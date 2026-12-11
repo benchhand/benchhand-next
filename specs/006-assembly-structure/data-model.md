@@ -165,7 +165,7 @@ The `fit-limits-mm` row is out of scope (spec, Out of scope).
   key (a subassembly's id, or a reserved group name) and a display label (a title, or the bracketed name), so
   the key never depends on a title (FR-036). It's a frozen dataclass that validate, the evidence
   generator and the BOM rule all read. Its values are the contract's unions, never a second spelling of them.
-- **Size budget** (`record/rules/assembly.py`): FR-055's limits, counted from the parsed record before any of
+- **Size budget** (`record/rules/assembly.py`): FR-055's depth setting and fixed count bounds, counted from the parsed record before any of
   the entities below is built. A refusal gives `assembly.too_large` and nothing else.
 - **Envelope placement** (`record/rules/assembly_steps.py`): for each `tool_access` entry, the operated
   occurrence's composed placement in the assembly frame (FR-054), which the Phase 4 access check applies.
