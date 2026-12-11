@@ -172,7 +172,8 @@ def _flow_of(data: bytes) -> _Flow | None:
     of that read (fail closed): the bytes must parse to a mapping whose ``flow`` is a mapping. The threshold is
     checked first: a ``recheck_from`` that is missing or names no stage is None in the flow, FR-063's
     ``recheck.threshold_missing``, whatever ``flow.stage`` holds; an unknown stage then counts as the last stage,
-    so the recheck stays required. Otherwise the whole record is checked against its contract,
+    so a baseline threshold still makes the recheck required. With no baseline the verdict isn't required but
+    still fails on ``recheck.threshold_missing``. A record with no ``flow`` mapping is ``recheck.malformed``. Otherwise the whole record is checked against its contract,
     ``record/product``."""
     try:
         text = data.decode()
