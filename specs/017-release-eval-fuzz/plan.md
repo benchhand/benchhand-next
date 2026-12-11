@@ -266,9 +266,9 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   fresh child. Beside each
   project copy sits a sentinel project with known bytes; the harness hashes it after each case and looks for its
   bytes in each result (O7). F5's escape inputs aim at the sentinel: `../<sentinel>/...`, an absolute path into it,
-  and a link to it. Each must give its refusal and leave the sentinel's bytes unchanged. That is evidence for those
-  probes, not proof of every read the process makes. Rationale: a hang or a runaway allocation can't be judged from inside the process it
-  stops, and syscall tracing would need special permissions.
+  and a link to it. Each must give its refusal and leave the sentinel's bytes unchanged. The check covers those
+  probes alone; other reads the process makes are outside it. Rationale: a hang or a runaway allocation can't be
+  judged from inside the process it stops, and syscall tracing would need special permissions.
 
 ## The case inventory format
 
