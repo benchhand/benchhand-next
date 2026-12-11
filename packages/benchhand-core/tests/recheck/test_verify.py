@@ -310,6 +310,66 @@ def test_a_product_with_its_threshold_but_not_its_contract_is_malformed_below_th
     assert staged.path == committed.path == documents.PRODUCT.path
 
 
+def test_a_product_of_an_unsupported_record_version_gives_one_malformed_finding_in_each_mode(
+    project: Path,
+) -> None:
+    """Ported from test_a_record_without_the_current_version_is_neither_stamped_nor_committed_at_the_threshold:
+    the judged product's record_version is checked as the record loader checks it."""
+    _stamped(project)
+    text = _product(project).read_text()
+    _product(project).write_text(text.replace("record_version: 3\n", "record_version: 2\n"))
+    git(project, "add", documents.PRODUCT.path)
+
+    staged = _no_verdict(project, MALFORMED)
+    _commit(project)
+    committed = _no_verdict(project, MALFORMED, COMMITTED)
+
+    assert staged.path == committed.path == documents.PRODUCT.path
+
+
+def test_a_committed_verify_judges_heads_product_record_and_not_the_index(project: Path) -> None:
+    """Ported from test_committed_verify_reads_the_profile_of_head_and_refuses_when_head_lacks_it: HEAD's product
+    record doesn't parse while the index holds a valid one. Committed mode judges HEAD, so it gives one malformed
+    error; staged mode judges the index and reads HEAD only as its baseline."""
+    text = _product(project).read_text()
+    _product(project).write_text("flow: [\n")
+    git(project, "add", documents.PRODUCT.path)
+    _commit(project)
+    _product(project).write_text(text)
+    git(project, "add", documents.PRODUCT.path)
+
+    assert _no_verdict(project, MALFORMED, COMMITTED).path == documents.PRODUCT.path
+    assert _no_verdict(project, BASELINE_UNREADABLE).path == documents.PRODUCT.path
+
+
+def _with_pin(text: str, pin: str) -> str:
+    """The product text with ``flow.definition``, the flow profile pin, set to ``pin``."""
+    assert "  recheck_from: ground\n" in text
+    return text.replace("  recheck_from: ground\n", f"  recheck_from: ground\n  definition: {pin}\n")
+
+
+def test_verify_reads_the_flow_profile_pin_from_the_judged_tree_and_not_the_work_tree(project: Path) -> None:
+    """Ported from test_verify_reads_the_profile_decision_from_the_index and
+    test_verify_judges_the_profile_by_the_parts_of_the_index (FR-035): a pin in the work tree that differs from
+    the judged tree's changes no verdict, and a pin in the judged tree that fails its contract gives no verdict."""
+    product = _product(project)
+    text = product.read_text()
+    valid, invalid = "{id: hybrid, revision: 2}", "{id: Hybrid, revision: 0}"
+    product.write_text(_with_pin(text, valid))
+    git(project, "add", documents.PRODUCT.path)
+    _stamped(project)
+    product.write_text(_with_pin(text, invalid))  # the work tree only
+
+    assert _codes(_verdict(project)) == []
+    _commit(project)
+    assert _codes(_verdict(project, COMMITTED)) == []
+
+    git(project, "add", documents.PRODUCT.path)  # the judged tree takes the invalid pin
+    product.write_text(_with_pin(text, valid))  # and the work tree the valid one
+
+    assert _no_verdict(project, MALFORMED).path == documents.PRODUCT.path
+
+
 def test_a_tree_with_no_product_record_gives_one_malformed_finding(project: Path) -> None:
     git(project, "rm", "-q", "-f", documents.PRODUCT.path)
 
