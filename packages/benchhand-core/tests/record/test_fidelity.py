@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
 """fidelity: the derived basis of a bought part, the findings of its check and whether it counts as a pass, row by
 row of spec 005's decision table (FR-012 to FR-017, FR-085), and how the check meets a STEP artifact that is
 missing, no regular file or outside the record, and a model.py that is no regular file."""
