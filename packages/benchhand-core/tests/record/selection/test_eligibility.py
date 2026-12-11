@@ -26,6 +26,7 @@ from .support import (
     approval,
     candidate,
     capability,
+    confirmed,
     cpart,
     criterion,
     decision,
@@ -162,21 +163,6 @@ def test_a_result_no_one_assessed_is_never_a_pass(lamp_arm: Path) -> None:
     assert unknown.outcome is Outcome.unknown
     assert unknown.reason is not None
     assert unknown.reason.startswith("not assessed, so not a pass")
-
-
-def confirmed(primary: str, **extra: Any) -> dict[str, Any]:
-    return {
-        "status": "confirmed",
-        "assessment": {"input_sha256": "0" * 64, "method": "TST", "date": "2026-12-11", "decision": "DR-001"},
-        "recommendation": {
-            "status": "final",
-            "primary": primary,
-            "reasons": ["TST: cheapest"],
-            "limits": ["TST: none recorded"],
-            "what_would_change": ["TST: nothing recorded"],
-        }
-        | extra,
-    }
 
 
 def test_a_recorded_final_choice_of_an_eliminated_candidate_blocks(lamp_arm: Path) -> None:

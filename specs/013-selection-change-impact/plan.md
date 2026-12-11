@@ -141,7 +141,7 @@ packages/benchhand-core/src/benchhand_core/
 ├── record/selection/
 │   ├── digest.py       # B1: DIGEST_SCOPE, input_digest(), is_current()
 │   ├── assess.py       # B2: the assessment over the typed record
-│   ├── rules/          # B2: one module per rule group (constraints, identity, optics, coverage, bounds)
+│   ├── rules/          # B2: one module per rule group (constraints, identity, optics, coverage, quality, bounds, families)
 │   ├── occurrences.py  # B2: the shared occurrence resolver over 006's Inventory (FR-025)
 │   └── refresh.py      # B3: SelectionRefresh, confirm()
 ├── record/impact/

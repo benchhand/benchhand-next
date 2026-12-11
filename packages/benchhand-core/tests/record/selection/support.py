@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 from benchhand_contracts.models.record import selection_assessment_schema as assessment
 from benchhand_core.record.selection.reader import read_typed
-from benchhand_core.record.selection.rules.context import context
+from benchhand_core.record.selection.rules.context import Context, context
 from benchhand_core.record.selection.rules.decisions import Judgement, judge
 
 DESIGN = "design"
@@ -247,10 +247,32 @@ def set_part(root: Path, pn: str, change: Callable[[dict[str, Any]], None]) -> N
     edit_yaml(root / DESIGN / f"parts/{pn}/part.yaml", change)
 
 
+def confirmed(primary: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "status": "confirmed",
+        "assessment": {"input_sha256": "0" * 64, "method": "TST", "date": "2026-12-11", "decision": "DR-001"},
+        "recommendation": {
+            "status": "final",
+            "primary": primary,
+            "reasons": ["TST: cheapest"],
+            "limits": ["TST: none recorded"],
+            "what_would_change": ["TST: nothing recorded"],
+        }
+        | extra,
+    }
+
+
 def judgement(root: Path, *, ready: bool = True) -> Judgement:
     read = read_typed(root)
     assert read.record is not None, read.findings
     return judge(context(read.record), ready=ready)
+
+
+def rules_context(root: Path) -> Context:
+    """The rules' view of the record at `root`, for a rule that reads the record beside the decisions."""
+    read = read_typed(root)
+    assert read.record is not None, read.findings
+    return context(read.record)
 
 
 def decision(found: Judgement, pn: str) -> assessment.SelectionDecision:

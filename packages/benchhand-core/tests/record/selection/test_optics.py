@@ -1,0 +1,276 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The see-through constraint (spec 013 FR-012; IR-067): only a see-through part rules out an additive route, and a
+translucent one does not. A see-through part is met by a purchased transparent part or identified transparent stock.
+
+Ported from the prototype's `test_selection.py`: `opaque_processes_are_eliminated_and_identified_stock_is_recommended`
+and `recorded_purchase_criteria_make_a_purchased_window_feasible`. The prototype eliminated a part that is
+translucent or only names an optical function; IR-067's acceptance case (a printed translucent diffuser stays a
+candidate and a printed see-through window does not) is new. The stock is machined (`cnc`): a laser step's approval
+needs the stock's coating, which the record cannot state (STUB(bhn-h0b4.speckit.implement.2)), so it is never
+credited, which `test_constraints` covers."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts.models.record.selection_assessment_schema import Outcome, Status13
+
+from .support import (
+    FIRST_PART,
+    Fixture,
+    approval,
+    candidate,
+    capability,
+    cpart,
+    criterion,
+    datasheet,
+    decision,
+    entry,
+    evaluation,
+    grade_material,
+    judgement,
+    known,
+    material,
+    prop,
+    quantity,
+    requirement,
+    results,
+    set_part,
+    step,
+    write_record,
+)
+
+TRANSMISSION = criterion("light_transmission", ">=", 85, "percent")
+WEAR = criterion("wear_depth", "<=", 0.1, "mm")
+NEW_PART = "LMP-0099"
+PURCHASE = {
+    "identity": known("TST window 1"),
+    "specification": known("TST clear grade"),
+    "ratings": {"status": "not_applicable", "reason": "no rating applies"},
+    "optical": known("TST optical grade A"),
+    "supplier_evidence": [datasheet()],
+}
+
+
+def transmission(value: float) -> list[dict[str, Any]]:
+    return [prop("light_transmission", quantity(value, "percent"), temperature=None)]
+
+
+def window_candidates() -> Fixture:
+    """A window that must pass light, as an FDM and a resin print, machined from identified clear bar, and bought.
+    Every route meets the transmission figure the profiles state, but the print routes are opaque."""
+    return Fixture(
+        requirements=[requirement("REQ-001", subjects=[{"PN": FIRST_PART}], acceptance=[TRANSMISSION])],
+        materials=[
+            grade_material("tst_polymer_j", properties=transmission(80)),
+            grade_material("tst_resin_l", properties=transmission(88)),
+            grade_material("tst_clear_bar", "wrought", transmission(92)),
+        ],
+        capabilities=[
+            capability("tst_printer", "fdm", [approval("tst_polymer_j", operations=["print"])]),
+            capability("tst_resin_printer", "resin", [approval("tst_resin_l", operations=["print"])]),
+            capability("tst_mill", "cnc", [approval("tst_clear_bar", operations=["machine"])], "outsourced"),
+        ],
+        candidates=[
+            candidate(
+                "fdm_window", [cpart(FIRST_PART, "tst_polymer_j", step("fdm", "tst_printer", "local"))]
+            ),
+            candidate(
+                "resin_window",
+                [cpart(FIRST_PART, "tst_resin_l", step("resin", "tst_resin_printer", "local"))],
+            ),
+            candidate(
+                "machined_window", [cpart(FIRST_PART, "tst_clear_bar", step("cnc", "tst_mill", "outsourced"))]
+            ),
+            candidate("purchased_window", [cpart(FIRST_PART, "tst_clear_bar", step("purchased"))]),
+        ],
+    )
+
+
+def make_transparent(
+    change: Callable[[dict[str, Any]], None] | None = None,
+) -> Callable[[dict[str, Any]], None]:
+    def edit(data: dict[str, Any]) -> None:
+        data["transparency"] = "transparent"
+        data["intent"]["functions"] = [{"function": "optical"}, {"function": "cosmetic"}]
+        if change is not None:
+            change(data)
+
+    return edit
+
+
+def buy_window(purchase: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    def edit(data: dict[str, Any]) -> None:
+        data["intent"]["route"] = [
+            {"id": "buy", "kind": "purchased", "title": "Buy the window", "purchase": purchase}
+        ]
+
+    return edit
+
+
+def test_opaque_processes_are_eliminated_and_identified_stock_is_recommended(lamp_arm: Path) -> None:
+    write_record(lamp_arm, window_candidates())
+    set_part(lamp_arm, FIRST_PART, make_transparent())
+
+    found = judgement(lamp_arm)
+
+    statuses = {c.id: c.status for c in decision(found, FIRST_PART).candidates}
+    assert statuses == {
+        "fdm_window": Status13.eliminated,
+        "resin_window": Status13.eliminated,
+        "machined_window": Status13.final,
+        "purchased_window": Status13.conditional,
+    }
+    resin = entry(found, FIRST_PART, "resin_window")
+    assert [e.outcome for e in results(resin, "see_through")] == [Outcome.fail]
+    assert [e.outcome for e in results(resin, "REQ-001")] == [Outcome.pass_], (
+        "a passing transmission figure does not make an opaque process a transparent route"
+    )
+    [opaque] = results(resin, "see_through")
+    assert opaque.reason is not None
+    assert "resin is an opaque process" in opaque.reason
+    assert [e.outcome for e in results(entry(found, FIRST_PART, "machined_window"), "see_through")] == [
+        Outcome.pass_
+    ]
+    [bought] = results(entry(found, FIRST_PART, "purchased_window"), "see_through")
+    assert bought.outcome is Outcome.unknown
+    assert bought.reason is not None
+    assert "holds no purchase criteria" in bought.reason
+    recommendation = decision(found, FIRST_PART).recommendation
+    assert recommendation.primary == "machined_window"
+    assert recommendation.conditional is False
+
+
+def test_stock_whose_grade_or_optical_source_is_not_recorded_is_not_identified_transparent_stock(
+    lamp_arm: Path,
+) -> None:
+    fixture = window_candidates()
+    fixture.materials[2] = material("tst_clear_bar", "wrought") | {
+        "properties": transmission(92),
+        "level": "family",
+    }
+    write_record(lamp_arm, fixture)
+    set_part(lamp_arm, FIRST_PART, make_transparent())
+
+    machined = entry(judgement(lamp_arm), FIRST_PART, "machined_window")
+
+    [clear] = results(machined, "see_through")
+    assert clear.outcome is Outcome.unknown
+    assert clear.reason is not None
+    assert "the stock's grade profile is not identified" in clear.reason
+    assert machined.status is Status13.conditional
+
+
+@pytest.mark.parametrize(
+    "purchase, expected",
+    [
+        (PURCHASE, Outcome.pass_),
+        (PURCHASE | {"optical": {"status": "unknown", "reason": "no grade stated"}}, Outcome.unknown),
+        (PURCHASE | {"supplier_evidence": None}, Outcome.unknown),
+    ],
+)
+def test_recorded_purchase_criteria_make_a_purchased_window_feasible(
+    lamp_arm: Path, purchase: dict[str, Any], expected: Outcome
+) -> None:
+    write_record(lamp_arm, window_candidates())
+    set_part(
+        lamp_arm,
+        FIRST_PART,
+        make_transparent(buy_window({k: v for k, v in purchase.items() if v is not None})),
+    )
+
+    bought = entry(judgement(lamp_arm), FIRST_PART, "purchased_window")
+
+    assert [e.outcome for e in results(bought, "see_through")] == [expected]
+    assert bought.status is (Status13.final if expected is Outcome.pass_ else Status13.conditional)
+
+
+def printed_window(**override: object) -> Fixture:
+    """One printed candidate with an authored pass, so the part's transparency is the only thing under test."""
+    fixture = Fixture(
+        requirements=[requirement("REQ-001", subjects=[{"PN": FIRST_PART}], acceptance=[WEAR])],
+        materials=[material("tst_polymer_j")],
+        capabilities=[capability("tst_printer", "fdm", [approval("tst_polymer_j", operations=["print"])])],
+        candidates=[
+            candidate(
+                "printed",
+                [cpart(FIRST_PART, "tst_polymer_j", step("fdm", "tst_printer", "local"))],
+                evaluations=[evaluation("REQ-001", "pass", WEAR)],
+            )
+        ],
+    )
+    for name, value in override.items():
+        setattr(fixture, name, value)
+    return fixture
+
+
+OPTICAL = [{"function": "optical"}]
+
+
+@pytest.mark.parametrize(
+    "transparency, functions, expected, status",
+    [
+        ("translucent", OPTICAL, None, Status13.final),
+        ("translucent", None, None, Status13.final),
+        ("opaque", OPTICAL, None, Status13.final),
+        (None, None, None, Status13.final),
+        ("transparent", OPTICAL, Outcome.fail, Status13.eliminated),
+        ("transparent", None, Outcome.fail, Status13.eliminated),
+        (None, OPTICAL, Outcome.unknown, Status13.conditional),
+    ],
+)
+def test_a_printed_translucent_diffuser_stays_a_candidate_and_a_printed_see_through_window_does_not(
+    lamp_arm: Path,
+    transparency: str | None,
+    functions: list[dict[str, str]] | None,
+    expected: Outcome | None,
+    status: Status13,
+) -> None:
+    write_record(lamp_arm, printed_window())
+
+    def declare(data: dict[str, Any]) -> None:
+        if transparency is not None:
+            data["transparency"] = transparency
+        if functions is not None:
+            data["intent"]["functions"] = functions
+
+    set_part(lamp_arm, FIRST_PART, declare)
+
+    printed = entry(judgement(lamp_arm), FIRST_PART, "printed")
+
+    assert [e.outcome for e in results(printed, "see_through")] == ([] if expected is None else [expected])
+    assert printed.status is status
+
+
+def test_a_proposed_see_through_part_on_an_additive_route_is_ruled_out(lamp_arm: Path) -> None:
+    proposed = {
+        "title": "TST lens",
+        "sourcing": "make",
+        "reason": "the candidate needs it",
+        "transparency": "transparent",
+    }
+    translucent = proposed | {"transparency": "translucent"}
+    fixture = printed_window(
+        candidates=[
+            candidate(
+                name,
+                [cpart(NEW_PART, "tst_polymer_j", step("fdm", "tst_printer", "local"), proposed=declared)],
+            )
+            for name, declared in (("lens", proposed), ("diffuser", translucent))
+        ],
+        requirements=[requirement("REQ-001", subjects=[{"PN": NEW_PART}], acceptance=[WEAR])],
+    )
+    write_record(lamp_arm, fixture)
+
+    found = judgement(lamp_arm)
+
+    lens = entry(found, NEW_PART, "lens")
+    assert [e.outcome for e in results(lens, "see_through")] == [Outcome.fail]
+    assert lens.status is Status13.eliminated
+    assert results(entry(found, NEW_PART, "diffuser"), "see_through") == []
