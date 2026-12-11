@@ -271,6 +271,29 @@ def test_an_unreadable_product_gives_one_malformed_finding_in_each_mode(project:
     assert staged.path == committed.path == documents.PRODUCT.path
 
 
+@pytest.mark.parametrize(
+    "line", ["id: example-product\n", "record_version: 3\n"], ids=["no id", "no version"]
+)
+def test_a_product_with_its_threshold_but_not_its_contract_is_malformed_below_the_threshold_too(
+    tmp_path: Path, template_design: Path, line: str
+) -> None:
+    """The judged product record is checked whole against ``record/product``, so a required field it lacks gives
+    no verdict even where no recheck is required; only a missing threshold is FR-063's failing verdict."""
+    root = _project_over(tmp_path, template_design, _threshold_at("release"))
+    _set_threshold(root, "release")
+    assert _verdict(root).required is False
+    text = _product(root).read_text()
+    assert line in text
+    _product(root).write_text(text.replace(line, ""))
+    git(root, "add", documents.PRODUCT.path)
+
+    staged = _no_verdict(root, MALFORMED)
+    _commit(root)
+    committed = _no_verdict(root, MALFORMED, COMMITTED)
+
+    assert staged.path == committed.path == documents.PRODUCT.path
+
+
 def test_a_tree_with_no_product_record_gives_one_malformed_finding(project: Path) -> None:
     git(project, "rm", "-q", "-f", documents.PRODUCT.path)
 

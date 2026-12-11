@@ -7,9 +7,9 @@
 R11).
 
 ``verify`` reads one ``RecheckGit`` snapshot: the index tree in staged mode, HEAD's tree in committed mode. It
-reads the flow (``flow.stage`` and ``flow.recheck_from``) from that tree's ``design/product.yaml`` and checks
-that tree's decision files against their contract (FR-035), and reads the baseline's threshold from the baseline
-commit's product record, never from the working tree. The stamp itself is tool state
+reads the product record, with its flow and its flow profile pin, from that tree's ``design/product.yaml`` and
+checks it and that tree's decision files against their contracts (FR-035), and reads the baseline's threshold
+from the baseline commit's product record, never from the working tree. The stamp itself is tool state
 outside the record, so it is read from its file. The record files that changed are the paths whose blob id
 differs between the stamp's manifest and the tree: added, edited and deleted. Neither the files' bytes nor their
 ``sha256`` are read.
@@ -55,7 +55,7 @@ from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import parse_yaml
-from benchhand_core.record.store import decision_from_text
+from benchhand_core.record.store import decision_from_text, document_from_text
 from benchhand_core.storage.inside import FileOverCapError, inside, read_regular
 
 __all__ = [
@@ -166,14 +166,19 @@ def _read(git: RecheckGit, file: TrackedFile) -> bytes:
 
 
 def _flow_of(data: bytes) -> _Flow | None:
-    """The flow of a product record's bytes, None when they hold none. This is the one boundary of that read:
-    any failure to parse the record or to find its stage means the record is unreadable (fail closed). A
-    ``recheck_from`` that is missing or names no stage is None in the flow."""
+    """The flow of the judged product record's bytes, None when the record is unreadable. This is the one boundary
+    of that read (fail closed): the bytes must parse to a mapping with a known ``flow.stage``. A ``recheck_from``
+    that is missing or names no stage is None in the flow, FR-063's ``recheck.threshold_missing``, which fails the
+    verdict anyway. Otherwise the whole record is checked against its contract, ``record/product``."""
     try:
-        flow = parse_yaml(data.decode())["flow"]
-        threshold = flow.get("recheck_from")
-        return _Flow(Stage(flow["stage"]), Stage(threshold) if threshold in _STAGE_NAMES else None)
-    except Exception:  # noqa: BLE001 - any failure to read the flow refuses (fail closed)
+        text = data.decode()
+        flow = parse_yaml(text)["flow"]
+        stage = Stage(flow["stage"])
+        if flow.get("recheck_from") not in _STAGE_NAMES:
+            return _Flow(stage, None)
+        product = document_from_text(documents.PRODUCT, text)
+        return _Flow(product.flow.stage, product.flow.recheck_from)
+    except Exception:  # noqa: BLE001 - any failure to read the product record refuses (fail closed)
         return None
 
 
@@ -181,7 +186,7 @@ def _judged_flow(git: RecheckGit, snapshot: Snapshot) -> _Flow:
     file = next((file for file in snapshot.files if file.path == documents.PRODUCT.path), None)
     flow = None if file is None else _flow_of(_read(git, file))
     if flow is None:
-        message = f"{documents.PRODUCT.path} in the judged tree can't be read as a record with a flow stage"
+        message = f"{documents.PRODUCT.path} in the judged tree can't be read as a valid product record"
         raise _Stop(_finding(MALFORMED, message, path=documents.PRODUCT.path))
     return flow
 
