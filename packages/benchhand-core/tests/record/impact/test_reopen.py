@@ -664,6 +664,10 @@ def test_a_refused_guideline_with_a_part_that_does_not_read_says_its_subjects_ar
     built_with_ledger(lamp_arm)
     record = load_record(lamp_arm)
     add_unlinked_part(lamp_arm)
+    readable = "LMP-0013"
+    shutil.copytree(lamp_arm / "design" / "parts" / "LMP-0001", lamp_arm / "design" / "parts" / readable)
+    part(lamp_arm, readable, lambda data: data.update(PN=readable))
+    assembly(lamp_arm, lambda data: data["subassemblies"][0]["parts"].append(readable))
     refused_guideline(lamp_arm)
     (lamp_arm / "design" / "parts" / UNLINKED / "part.yaml").write_text("PN: [not, a, pn\n", encoding="utf-8")
     current = current_read_side(lamp_arm, read_record(lamp_arm))
@@ -675,7 +679,8 @@ def test_a_refused_guideline_with_a_part_that_does_not_read_says_its_subjects_ar
     assert findings and len(findings) == len(impact.incomplete)
     assert all("may affect unknown subjects, at least " in found.message for found in findings)
     assert not current.parts_complete
-    assert "LMP-0001" in current.parts and UNLINKED not in current.parts
+    assert readable in current.parts and UNLINKED not in current.parts
     assert all(unread.subjects_unknown for unread in impact.incomplete)
-    assert all(any("LMP-0001" in subject for subject in unread.subjects) for unread in impact.incomplete)
-    assert all("LMP-0001" in found.message for found in findings)
+    # The readable new part is in no sealed side, so only the current side's read parts can name it.
+    assert all(any(readable in subject for subject in unread.subjects) for unread in impact.incomplete)
+    assert all(readable in found.message for found in findings)
