@@ -13,12 +13,13 @@ the two sides of `record/impact/sides.py` and writes nothing (FR-030). The in-pr
 
 A side that could not be read is a `NoSide`. The comparison is then `incomplete`, never `unchanged`, and proves
 no domain change (FR-070). The stale evidence and the carry-forward candidates read only the current side, so
-an unread earlier side leaves them as they are (FR-076).
+an unread earlier side leaves them as they are (FR-076). A current side whose selection document alone did not
+read is still a `Side`: only the selection is not compared, and the comparison is `incomplete` (FR-070).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -33,7 +34,7 @@ from benchhand_core.record.finding import Finding, pointer
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
 from benchhand_core.record.impact.sides import NoSide, Side, Since
 from benchhand_core.record.model import Record, as_json
-from benchhand_core.record.rules.assembly import Occurrence
+from benchhand_core.record.rules.assembly import ASSEMBLY, Occurrence
 from benchhand_core.record.selection.digest import input_digest
 from benchhand_core.record.selection.occurrences import INTERFACES, Placement, occurrence_of
 
@@ -94,16 +95,22 @@ def _evidence(
     record: RecordView, current: Mapping[str, Mapping[str, str]], since: Since | None
 ) -> tuple[dict[str, tuple[str, ...]], tuple[CarryForward, ...]]:
     """The stale evidence of the current ledger, each entry with its domains or `unrecorded` (FR-020), and the
-    current entries of the earlier side's version as carry-forward candidates (FR-021). The ledger is never a
-    fingerprint input (FR-024); it is only judged against the current fingerprints."""
+    current entries of the earlier side's version as carry-forward candidates (FR-021), each on a subject the
+    current side has. The ledger is never a fingerprint input (FR-024); it is only judged against the current
+    fingerprints."""
     stale: dict[str, tuple[str, ...]] = {}
     carry: list[CarryForward] = []
     for entry in record.evidence:
         ident = str(entry.get("id"))
-        domains = fp.evidence_staleness(entry, current.get(fp.subject_key(mapping(entry.get("subject"))), {}))
+        key = fp.subject_key(mapping(entry.get("subject")))
+        domains = fp.evidence_staleness(entry, current.get(key, {}))
         if domains:
             stale[ident] = domains
-        elif since is not None and mapping(entry.get("configuration")).get("version") == since.version:
+        elif (
+            key in current
+            and since is not None
+            and mapping(entry.get("configuration")).get("version") == since.version
+        ):
             carry.append(CarryForward(ident))
     return stale, tuple(carry)
 
@@ -115,29 +122,72 @@ def _selection(before: Record, after: Record) -> SelectionComparison:
     return SelectionComparison(compared=True, changed=input_digest(before) != input_digest(after))
 
 
-def _unresolved_ends(side: Side) -> tuple[Finding, ...]:
-    """One `selection.occurrence_unresolved` finding on each `@occurrence` end of an interface of `side` that
-    names no occurrence, through the resolver selection reads (FR-025, IR-068)."""
+# A reference the fingerprints resolve: the document path, a JSON Pointer into it, the reference and the part it
+# must be an occurrence of (a functional surface's PN), or None.
+_Reference = tuple[str, str, str, str | None]
+
+
+def _interface_references(record: Record) -> Iterator[_Reference]:
+    """Each `@occurrence` end of an interface (from, to, pair) and each functional surface's `occurrence`."""
+    for index, interface in enumerate(items(as_json(record.interfaces).get("interfaces"))):
+        ends = [(pointer("interfaces", index, key), mapping(interface).get(key)) for key in ("from", "to")]
+        pair = enumerate(items(mapping(interface).get("pair")))
+        ends += [(pointer("interfaces", index, "pair", position), end) for position, end in pair]
+        for at, end in ends:
+            if isinstance(end, str) and end.startswith("@"):
+                yield INTERFACES, at, end, None
+        surfaces = enumerate(items(mapping(mapping(interface).get("functional")).get("surfaces")))
+        for position, surface in surfaces:
+            ref, pn = mapping(surface).get("occurrence"), mapping(surface).get("PN")
+            if isinstance(ref, str):
+                at = pointer("interfaces", index, "functional", "surfaces", position, "occurrence")
+                yield INTERFACES, at, ref, pn if isinstance(pn, str) else None
+
+
+def _operation_references(record: Record) -> Iterator[_Reference]:
+    """Each `@occurrence` an assembly operation's `part` or `into` names."""
+    for index, operation in enumerate(items(as_json(record.assembly).get("operations"))):
+        for key in ("part", "into"):
+            end = mapping(operation).get(key)
+            if isinstance(end, str) and end.startswith("@"):
+                yield ASSEMBLY, pointer("operations", index, key), end, None
+
+
+def _unresolved(side: Side, label: str) -> Iterator[Finding]:
+    """One `selection.occurrence_unresolved` finding on each reference the fingerprints of `side` resolve that
+    names no occurrence, through the resolver selection reads (FR-025, IR-068). Each is qualified by `label`, the
+    side, and lies under the snapshot folder of a sealed side."""
     placed = Placement(side.inventory, ())
-    found: list[Finding] = []
-    for index, interface in enumerate(items(as_json(side.record.interfaces).get("interfaces"))):
-        ends = [("from", mapping(interface).get("from")), ("to", mapping(interface).get("to"))]
-        ends += [(position, end) for position, end in enumerate(items(mapping(interface).get("pair")))]
-        for key, end in ends:
-            if not (isinstance(end, str) and end.startswith("@")):
-                continue
-            at = (
-                pointer("interfaces", index, "pair", key)
-                if isinstance(key, int)
-                else pointer("interfaces", index, key)
-            )
-            resolved = occurrence_of(placed, end, at, path=INTERFACES)
-            if not isinstance(resolved, Occurrence):
-                found.extend(resolved)
-    return tuple(found)
+    for path, at, ref, pn in (*_interface_references(side.record), *_operation_references(side.record)):
+        resolved = occurrence_of(placed, ref, at, path=path, pn=pn)
+        if not isinstance(resolved, Occurrence):
+            for found in resolved:
+                yield side.located(found.model_copy(update={"message": f"{label} side: {found.message}"}))
+
+
+def _unresolved_references(before: Side | NoSide, after: Side | NoSide) -> tuple[Finding, ...]:
+    """The unresolved references of each side that was read, each reported once: a reference at the same path
+    and pointer on both sides, as two in-process records name it, is reported as the current side's."""
+    found = [
+        *(_unresolved(after, "current") if isinstance(after, Side) else ()),
+        *(_unresolved(before, "earlier") if isinstance(before, Side) else ()),
+    ]
+    once: dict[tuple[str | None, str | None, str | None], Finding] = {}
+    for item in found:
+        once.setdefault((item.path, item.pointer, item.subject), item)
+    return tuple(once.values())
+
+
+def _status(changed: bool, unread: Sequence[Finding]) -> ImpactStatus:
+    if unread:
+        return "incomplete"
+    return "impact" if changed else "unchanged"
 
 
 def _compared(before: Side, after: Side) -> Impact:
+    """Both sides read. A side whose selection alone did not read (`Side.unread`) leaves the selection not
+    compared and the comparison `incomplete`; every fingerprint, the stale evidence and the carry-forward stand,
+    because no fingerprint domain reads the selection (FR-070)."""
     old, new = before.fingerprints(), after.fingerprints()
     changed = {
         key: domains for key, domains in fp.changed_domains(old, new).items() if key in old and key in new
@@ -148,10 +198,10 @@ def _compared(before: Side, after: Side) -> Impact:
         fp.SubjectOf(obligation, subject_of(obligation)) for obligation in required_checks(record).obligations
     ]
     stale_evidence, carry_forward = _evidence(record, new, before.since)
-    selection = _selection(before.record, after.record)
-    status: ImpactStatus = "impact" if changed or additions or removals or selection.changed else "unchanged"
+    unread = (*before.unread, *after.unread)
+    selection = SelectionComparison(compared=False) if unread else _selection(before.record, after.record)
     return Impact(
-        status,
+        _status(bool(changed or additions or removals or selection.changed), unread),
         changed,
         additions,
         removals,
@@ -160,7 +210,8 @@ def _compared(before: Side, after: Side) -> Impact:
         carry_forward,
         selection,
         before.since,
-        findings=_unresolved_ends(after),
+        _unread_inputs(unread, (before, after)),
+        (*unread, *_unresolved_references(before, after)),
     )
 
 
@@ -174,12 +225,13 @@ def _decided_parts(record: Record) -> set[str]:
     return {pn for pn in parts if isinstance(pn, str)}
 
 
-def _unread_inputs(unread: Iterable[NoSide], read: Sequence[Side]) -> tuple[UnreadInput, ...]:
-    """Each input an unread side names, with the subjects it might affect on the sides that were read: the
-    decision-bearing parts for the selection document, and every subject for any other input (FR-070)."""
+def _unread_inputs(unread: Iterable[Finding], read: Sequence[Side]) -> tuple[UnreadInput, ...]:
+    """Each input the findings of an unread side or document name, with the subjects it might affect on the sides
+    that were read: the decision-bearing parts for the selection document, and every subject for any other input
+    (FR-070)."""
     decided = sorted(set().union(*(_decided_parts(side.record) for side in read)))
     every = sorted(set(decided).union(*(side.fingerprints() for side in read)))
-    paths = dict.fromkeys(found.path for side in unread for found in side.findings if found.path)
+    paths = dict.fromkeys(found.path for found in unread if found.path)
     return tuple(
         UnreadInput(path, tuple(decided if path.endswith(_SELECTION_INPUT) else every)) for path in paths
     )
@@ -189,7 +241,11 @@ def _incomplete(before: Side | NoSide, after: Side | NoSide) -> Impact:
     """A comparison with a side that could not be read: no domain change is proved, the selection is not
     compared, and the current side's stale evidence and carry-forward stand as computed (FR-070, FR-076)."""
     read = [side for side in (before, after) if isinstance(side, Side)]
-    unread = [side for side in (before, after) if isinstance(side, NoSide)]
+    unread = [
+        found
+        for side in (before, after)
+        for found in (side.findings if isinstance(side, NoSide) else side.unread)
+    ]
     since = before.since
     stale_evidence: dict[str, tuple[str, ...]] = {}
     carry_forward: tuple[CarryForward, ...] = ()
@@ -206,7 +262,7 @@ def _incomplete(before: Side | NoSide, after: Side | NoSide) -> Impact:
         SelectionComparison(compared=False),
         since,
         _unread_inputs(unread, read),
-        tuple(found for side in unread for found in side.findings),
+        (*unread, *_unresolved_references(before, after)),
     )
 
 
@@ -237,8 +293,9 @@ def _cut_map(
 def payload(impact: Impact) -> ChangeImpact:
     """The `flow.impact` payload of `impact`: each list and map sorted by its key (subject key, obligation id,
     evidence id or input path) and cut at IMPACT_MAX_ENTRIES, with `truncated` naming each cut list and the count
-    left out (FR-056). Findings have no key and keep their order. A reader treats a non-empty `truncated` as an
-    incomplete result."""
+    left out (FR-056). Each unread input's `subjects` is cut at the same bound; `truncated["incomplete"]` counts
+    those subjects too, summed with the inputs the cut of `incomplete` left out. Findings have no key and keep
+    their order. A reader treats a non-empty `truncated` as an incomplete result."""
     truncated: dict[str, int] = {}
     since = (
         {}
@@ -246,13 +303,19 @@ def payload(impact: Impact) -> ChangeImpact:
         else {"version": impact.since.version, "manifest_sha256": impact.since.manifest_sha256}
     )
     incomplete = _cut("incomplete", sorted(impact.incomplete, key=lambda unread: unread.input), truncated)
+    subjects_left_out = sum(max(len(unread.subjects) - IMPACT_MAX_ENTRIES, 0) for unread in incomplete)
+    if subjects_left_out:
+        truncated["incomplete"] = truncated.get("incomplete", 0) + subjects_left_out
     carry_forward = _cut(
         "carry_forward", sorted(impact.carry_forward, key=lambda item: item.evidence), truncated
     )
     data = {
         "since": since,
         "status": impact.status,
-        "incomplete": [{"input": unread.input, "subjects": list(unread.subjects)} for unread in incomplete],
+        "incomplete": [
+            {"input": unread.input, "subjects": list(unread.subjects[:IMPACT_MAX_ENTRIES])}
+            for unread in incomplete
+        ],
         # B5(bhn-7894a): the window of stages a gate treats as not passed, from the stages' recheck_domains.
         "recheck": {"status": "incomplete" if impact.status == "incomplete" else "complete", "stages": []},
         "changed": _cut_map("changed", impact.changed, truncated),

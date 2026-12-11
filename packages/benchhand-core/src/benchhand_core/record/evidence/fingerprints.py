@@ -473,9 +473,10 @@ class _Values:
         }
 
     def _end_part(self, end: object) -> str | None:
-        """The part an interface end names: a PN as it is, and an `@occurrence` through the occurrence resolver
-        that selection and impact share (spec 013 FR-025, IR-068). None for any other end, such as a descriptive
-        word, and for an occurrence that resolves to no part or through a refused inventory."""
+        """The part an interface end or an operation's `part` or `into` names: a PN as it is, and an `@occurrence`
+        through the occurrence resolver that selection and impact share (spec 013 FR-025, IR-068). None for any
+        other end, such as a descriptive word, and for an occurrence that resolves to no part or through a refused
+        inventory. The resolver's findings are dropped here; impact reports each unresolved reference."""
         if not isinstance(end, str):
             return None
         if end in self.record.parts:
@@ -518,7 +519,9 @@ class _Values:
             return sorted(self._interface_ends(self.record.interfaces[key]))
         if key.startswith("op:"):
             op = next((o for o in self.operations if o.get("id") == key[3:]), {})
-            return sorted({p for p in (op.get("part"), op.get("into")) if isinstance(p, str) and p in parts})
+            return sorted(
+                {pn for pn in map(self._end_part, (op.get("part"), op.get("into"))) if pn is not None}
+            )
         if key in self.record.requirements:
             linked = sorted(pn for pn in parts if any(r.get("id") == key for r in self.requirements_for(pn)))
             return linked or sorted(parts)

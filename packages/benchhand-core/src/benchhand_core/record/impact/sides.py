@@ -7,7 +7,8 @@
 A side is a sealed version (`since_version`), the current record, or, in process, any `Record` with its geometry.
 Each reads its fingerprints through spec 007's `subject_fingerprints`, never a second set (FR-019). Geometry is
 the sha256 of each part's model source: a sealed version's from its manifest (`version_geometry`), the current
-record's from design/parts/<PN>/model.py (`_current_models`).
+record's from design/parts/<PN>/model.py (`_current_models`). The current record's `source` takes each file it
+cites as read now, as spec 007's evidence reader does, so a cited file edited alone changes `source`.
 
 Reading a side writes nothing (FR-030) and never raises. When no side can be formed, `NoSide` names why: a broken
 assembly inventory gives its findings and is never fingerprinted as if it were valid (FR-031), and an input that
@@ -21,7 +22,7 @@ import os
 import posixpath
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -47,6 +48,7 @@ from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.model import Record
 from benchhand_core.record.rules import nesting
 from benchhand_core.record.rules.assembly import UNKNOWN_PART, Inventory, inventory
+from benchhand_core.record.store import RecordRead
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree, legacy_tree
 
@@ -72,16 +74,31 @@ class Since:
 @dataclass(frozen=True)
 class Side:
     """One record state: the record, its valid assembly inventory and its geometry (PN -> model source sha256).
-    `since` is set for a sealed version only."""
+    `since` is set for a sealed version only. `files` holds each cited file of the current record as read now,
+    which its `source` fingerprints take (spec 007 `with_cited_files`); None for a sealed version, whose `source`
+    is the sha256 its record names, and for an in-process record. `unread` names each document of the side that
+    did not read and that no fingerprint reads, the selection document only (FR-070)."""
 
     record: Record
     inventory: Inventory
     geometry: Mapping[str, str | None]
     since: Since | None = None
+    files: Mapping[str, FileState] | None = None
+    unread: tuple[Finding, ...] = ()
 
     def fingerprints(self) -> dict[str, dict[str, str]]:
         """Spec 007's fingerprints of every subject of this side, per dependency domain."""
-        return fp.subject_fingerprints(view(self.record), self.inventory, self.geometry)
+        record = view(self.record)
+        if self.files is not None:
+            record = fp.with_cited_files(record, self.files)
+        return fp.subject_fingerprints(record, self.inventory, self.geometry)
+
+    def located(self, found: Finding) -> Finding:
+        """`found`, a finding on a document of this side's record, with its path where that document lies: under
+        the snapshot folder of a sealed version, as it is for the current or an in-process record."""
+        if self.since is None:
+            return found
+        return _rebased(f"{SEALED_ROOT}/versions/{self.since.version}/record", found)
 
 
 @dataclass(frozen=True)
@@ -121,6 +138,7 @@ def record_side(record: Record, geometry: Mapping[str, str | None]) -> Side | No
 
 
 _PARTS = f"{documents.DESIGN}/parts"
+_SELECTION = documents.manufacturing("selection").path
 
 
 def _current_models(root: Path) -> dict[str, FileState]:
@@ -159,11 +177,27 @@ def _current_geometry(root: Path) -> dict[str, str | None] | NoSide:
 
 
 def current_side(root: Path, record: Record) -> Side | NoSide:
-    """`record`, the current record of the project at `root`, with the geometry of its model sources now."""
+    """`record`, the current record of the project at `root`, with the geometry of its model sources and the
+    state of each file it cites now."""
     geometry = _current_geometry(root)
     if isinstance(geometry, NoSide):
         return geometry
-    return _side(record, geometry)
+    found = _side(record, geometry)
+    if isinstance(found, NoSide):
+        return found
+    cited = (f"{documents.DESIGN}/{rel}" for rel in fp.record_artifacts(view(record)))
+    return replace(found, files={path: file_state(root, path) for path in cited})
+
+
+def current_read_side(root: Path, read: RecordRead) -> Side | NoSide:
+    """The current record of the project at `root` as `read_record` read it. When the selection document alone
+    did not read, the side is formed from the rest and names it `unread`: no fingerprint domain reads the
+    selection, so only the selection is not compared (FR-070). Any other error gives no side."""
+    findings = tuple(found for failure in read.errors for found in failure.findings())
+    if any(found.path != _SELECTION for found in findings):
+        return NoSide(findings)
+    found = current_side(root, replace(read, errors=[]).record())
+    return replace(found, unread=findings) if isinstance(found, Side) else found
 
 
 def _is_label(version: str) -> bool:

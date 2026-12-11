@@ -14,10 +14,78 @@ prototype's names. The prototype compared a synthetic TST record; where the lamp
 family the prototype named (it records no loads or fits, so it owes no `engineering.*` or `feature.fit`), a case
 asserts the lamp arm's obligations of the same domains. The stage a change reopens and the decisions it reopens
 are B5's (bhn-7894a) and the approvals spec's, and are not asserted here.
+
+The 61 prototype cases (reference/skills/cad-record/tests/test_impact.py), each with the test here that
+ports it or the reason it has none. "same name" is a test of this module under the prototype's name.
+
+| Prototype case | Port or reason |
+| --- | --- |
+| Fingerprints.test_each_record_domain_is_fingerprinted_and_stable | same name |
+| Fingerprints.test_the_evidence_ledger_is_never_a_dependency | same name |
+| Variants.test_a_grade_change_stales_engineering_fit_support_and_tests_not_geometry | same name |
+| Variants.test_a_route_change_stales_the_process_plan_and_its_consumers | same name |
+| Variants.test_an_orientation_change_stales_support_anisotropy_and_fit_and_reopens_its_approval | same name |
+| Variants.test_a_geometry_change_stales_the_readback | same name |
+| Variants.test_a_declared_heat_set_hole_change_stales_its_declared_dimensions_check_and_not_the_readback | same name |
+| Variants.test_an_added_moved_or_rejointed_occurrence_stales_the_glb_step_agreement_of_its_part_not_its_readback | same name |
+| Variants.test_a_heat_set_host_named_apart_from_the_interface_endpoints_stales_its_declared_dimension_on_a_model_change | same name |
+| Variants.test_swapping_the_parts_of_two_heat_set_host_occurrences_stales_both_declared_dimensions | same name |
+| Variants.test_a_colour_change_stales_only_a_check_family_that_declares_appearance | same name |
+| Variants.test_a_color_change_stales_export_3mf_evidence_and_no_other_accepted_evidence | same name |
+| Variants.test_a_colour_change_leaves_every_catch_all_family_current_but_a_geometry_change_stales_it | same name |
+| Variants.test_a_material_change_stales_the_3mf_family_of_that_part_only | same name |
+| Variants.test_record_derived_obligations_are_recomputed_never_stale | same name |
+| Variants.test_an_interface_only_edit_stales_the_stop_reaction | same name |
+| Variants.test_nothing_changed_is_no_impact | same name |
+| CoupledMechanismStaleness.test_a_crank_nominal_that_turns_the_coupled_cams_stales_the_camshaft_agreement | same name |
+| CoupledMechanismStaleness.test_a_lift_profile_or_mechanism_edit_stales_the_agreement_of_the_parts_it_moves | same name |
+| ProductOrderStaleness.test_deleting_an_installer_named_by_occurrence_stales_the_product_order | same name |
+| ProductOrderStaleness.test_an_occurrence_no_operation_names_stales_the_product_order | same name |
+| ProductOrderStaleness.test_a_sequence_only_change_stales_the_product_order | same name |
+| ProductOrderStaleness.test_a_product_policy_obligation_goes_stale_on_the_same_change_through_everything | same name |
+| ProductOrderStaleness.test_an_edit_outside_the_assembly_domains_leaves_the_product_order_fresh | same name |
+| OptInDomain.test_a_family_that_declares_it_goes_stale_when_only_that_domain_changes | same name |
+| OptInDomain.test_a_family_that_declares_it_must_record_it | same name |
+| OptInDomain.test_a_family_that_does_not_declare_it_ignores_a_change_in_it | same name |
+| OptInDomain.test_a_declared_domain_the_subject_lacks_counts_only_when_the_entry_recorded_it | same name |
+| OptInDomain.test_export_3mf_evidence_that_recorded_appearance_goes_stale_when_the_subject_has_none | same name |
+| PurchaseMountingStaleness.test_an_added_occurrence_with_its_operation_stales_the_mounting_check | same name |
+| PurchaseMountingStaleness.test_an_added_occurrence_no_operation_installs_stales_the_mounting_check | same name |
+| PurchaseMountingStaleness.test_a_moved_occurrence_stales_the_mounting_check | same name |
+| PurchaseMountingStaleness.test_a_moved_occurrence_leaves_an_unrelated_part_alone_but_for_its_coarse_agreement | same name |
+| PurchaseMountingStaleness.test_a_part_with_no_explicit_occurrence_keeps_its_fingerprint | same name |
+| PurchaseMountingStaleness.test_an_occurrence_placed_part_keeps_its_interface_fingerprint | same name |
+| PurchaseMountingStaleness.test_only_an_occurrence_placed_bought_part_and_the_made_parts_carry_the_occurrences_domain | same name |
+| PurchaseMountingStaleness.test_a_non_part_subject_carries_no_opt_in_domain_whatever_its_name | same name |
+| PurchaseMountingStaleness.test_an_accepted_entry_is_current_while_nothing_changed | same name |
+| PurchaseMountingStaleness.test_an_accepted_entry_goes_stale_when_only_an_occurrence_moves | same name |
+| PurchaseMountingStaleness.test_an_accepted_entry_goes_stale_when_only_an_uninstalled_occurrence_is_added | same name |
+| PurchaseMountingStaleness.test_an_accepted_entry_goes_stale_when_the_part_loses_its_last_explicit_occurrence | same name |
+| PurchaseMountingStaleness.test_an_accepted_entry_that_never_recorded_occurrences_stays_current_while_the_part_has_none | same name |
+| PurchaseMountingStaleness.test_a_wrong_container_shape_is_a_named_inventory_problem | test_sides.py, same name |
+| PurchaseMountingStaleness.test_an_old_entry_is_unqualified_once_a_bought_part_is_placed_as_occurrences | same name |
+| PurchaseMountingStaleness.test_an_old_entry_of_a_bought_part_without_occurrences_stays_current | same name |
+| PurchaseMountingStaleness.test_every_family_but_purchase_fingerprints_byte_identically_to_main | not ported: it pins digests of the prototype's main branch over its TST record, and this repository has no such main to match. The family domains are pinned by test_every_other_family_keeps_its_domains_and_purchase_depends_on_occurrences |
+| PurchaseMountingStaleness.test_every_other_family_keeps_its_domains_and_purchase_depends_on_occurrences | same name |
+| PurchaseMountingStaleness.test_a_part_without_a_valid_inventory_reports_the_problem_and_never_an_empty_result | test_sides.py, same name; through compare(): test_a_broken_current_inventory_is_incomplete_and_names_every_subject |
+| PurchaseMountingStaleness.test_an_occurrence_view_lists_occurrences_by_id_with_placement_and_operations | not ported: the prototype's public `part_occurrences` view has no counterpart; spec 007 forms the view inside the occurrences fingerprint (`mounting_inputs`), which test_a_moved_occurrence_stales_the_mounting_check and test_an_added_occurrence_with_its_operation_stales_the_mounting_check exercise |
+| PurchaseMountingStaleness.test_a_broken_inventory_never_fingerprints_like_a_valid_one | test_sides.py, same name |
+| EvidenceAndFlow.test_changed_evidence_is_stale_and_unchanged_evidence_is_only_a_carry_forward_candidate | same name |
+| EvidenceAndFlow.test_a_reopened_stage_never_raises_the_recheck_threshold | not ported: the recheck threshold and stage window are B5's (bhn-7894a); `payload` leaves `recheck.stages` empty |
+| Selection.test_a_changed_selection_input_reopens_the_confirmed_choice | the comparison half: test_a_material_change_since_a_built_version_is_reported_and_nothing_is_written (selection changed); the assessment going stale: selection/test_digest.py test_a_recorded_assessment_goes_stale_when_its_inputs_change. The decisions it reopens are the approvals spec's |
+| Selection.test_a_colour_change_keeps_a_confirmed_selection_current | selection/test_digest.py test_a_colour_change_keeps_the_assessment_current. The decisions it reopens are the approvals spec's |
+| Selection.test_a_material_profile_change_still_reopens_a_confirmed_selection | same name |
+| Selection.test_records_without_a_colour_keep_their_recorded_selection_digest | not ported: it pins the prototype's digest bytes, and `input_digest` (selection/digest.py) is its own canonical form; colour's absence from the scope is selection/test_digest.py test_a_colour_change_keeps_the_assessment_current |
+| Selection.test_confirming_the_choice_is_no_selection_input | selection/test_digest.py, same name |
+| Selection.test_an_assessment_of_other_inputs_is_reopened_without_a_change | same name |
+| Selection.test_without_digests_the_selection_is_not_compared | same name |
+| Cli.test_a_material_change_since_a_built_version_is_reported_and_nothing_is_written | same name |
+| Cli.test_an_unsupported_record_version_refuses | not ported: it runs the prototype's CLI, and flow.impact's service is out of scope (stubbed in tools/wiring.py); load_record's record_version refusal is test_record_store.py test_any_record_version_but_3_is_refused_and_nothing_changes |
 """
 
 from __future__ import annotations
 
+import copy
 import shutil
 import time
 from collections.abc import Callable
@@ -27,6 +95,9 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts.models.record.change_impact_schema import (
+    BenchhandChangeImpactFlowImpactPayloadProvisional as ChangeImpact,
+)
 from benchhand_contracts.models.record.common_schema import Obligation
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence import fingerprints as fp
@@ -43,11 +114,20 @@ from benchhand_core.record.impact.compare import (
     payload,
 )
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
-from benchhand_core.record.impact.sides import NoSide, Side, Since, current_side, record_side, version_side
+from benchhand_core.record.impact.sides import (
+    NoSide,
+    Side,
+    Since,
+    current_read_side,
+    current_side,
+    record_side,
+    version_side,
+)
 from benchhand_core.record.selection.digest import input_digest, is_current
-from benchhand_core.record.store import load_record
+from benchhand_core.record.store import load_record, read_record
 
 from ..evidence.conftest import build
+from ..evidence.test_evidence import ROUTE, cite_in_the_print_profile, edit_with_no_record_edit
 from .test_sides import RING, SNAPSHOT, edit_yaml, tree
 
 Change = Callable[[Path], None]
@@ -540,6 +620,67 @@ def test_a_crank_nominal_that_turns_the_coupled_cams_stales_the_camshaft_agreeme
     assert "cad.readback@LMP-0001" not in result.stale_obligations
 
 
+def couple_the_arm(root: Path) -> None:
+    """A synthetic mechanism on the lamp arm: the base hinge J-001 drives the elbow J-002 through a slider-crank
+    `lift` and the head hinge J-003 through a periodic table `nod`."""
+
+    def couple(data: dict[str, Any]) -> None:
+        data["profiles"] = {
+            "nod": {
+                "input_unit": "deg",
+                "output_unit": "deg",
+                "period_deg": 360,
+                "interpolation": "linear",
+                "samples": [[0, 0], [180, 10], [360, 0]],
+            }
+        }
+        data["mechanisms"] = [
+            {
+                "id": "lift",
+                "type": "slider_crank",
+                "driver": "J-001",
+                "origin_mm": [0, 0, 40],
+                "crank_axis": [0, 0, 1],
+                "bank_axis": [1, 0, 0],
+                "crank_radius_mm": 10,
+                "rod_length_mm": 50,
+            }
+        ]
+        joints = {joint["id"]: joint for joint in data["joints"]}
+        for ident, coupling in (
+            ("J-002", {"type": "slider_crank", "mechanism": "lift", "output": "rod_angle"}),
+            ("J-003", {"type": "periodic_table", "driver": "J-001", "profile": "nod"}),
+        ):
+            del joints[ident]["nominal"]
+            joints[ident]["coupling"] = coupling
+
+    assembly(root, couple)
+
+
+def lift_profile(data: dict[str, Any]) -> None:
+    data["profiles"]["nod"]["samples"][1][1] += 0.5
+
+
+def lift_mechanism(data: dict[str, Any]) -> None:
+    data["mechanisms"][0]["rod_length_mm"] += 1.0
+
+
+@pytest.mark.parametrize(
+    ("change", "moved"),
+    [(lift_profile, "LMP-0004"), (lift_mechanism, "LMP-0003")],
+    ids=["profile", "mechanism"],
+)
+def test_a_lift_profile_or_mechanism_edit_stales_the_agreement_of_the_parts_it_moves(
+    lamp_arm: Path, change: Callable[[Any], None], moved: str
+) -> None:
+    """The prototype's V6 engine is not a record here; a synthetic mechanism on the lamp arm stands in. The nod
+    profile turns the head LMP-0004 and the lift mechanism the upper link LMP-0003."""
+    couple_the_arm(lamp_arm)
+    result = impact_of(lamp_arm, partial(assembly, change=change))
+    assert "occurrences" in result.stale_obligations[f"cad.glb_step_agreement@{moved}"]
+    assert f"cad.readback@{moved}" not in result.stale_obligations
+
+
 # --- class ProductOrderStaleness ------------------------------------------------------------------------------
 
 PRODUCT_ORDER = "assembly.order@product"
@@ -892,6 +1033,49 @@ def test_an_in_process_comparison_has_no_carry_forward_candidate(lamp_arm: Path)
     assert result.carry_forward == ()
 
 
+def test_evidence_of_a_removed_subject_is_no_carry_forward_candidate(lamp_arm: Path) -> None:
+    """A v1 entry on LMP-0010 that records only `appearance`, which cad.readback does not declare, reports no
+    stale domain once LMP-0010 is removed. It is still no candidate: its subject is not on the current side."""
+    built_with_ledger(lamp_arm)
+    path = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
+    entries = yaml.safe_load(path.read_text(encoding="utf-8"))["entries"]
+    side = read_side(lamp_arm)
+    removed = ledger_entry(side, "EV-004", "cad.readback@LMP-0010", {"PN": "LMP-0010"}, record=False)
+    write_ledger(lamp_arm, *entries, {**removed, "fingerprints": {"appearance": "0" * 64}})
+    remove_the_socket_insert(lamp_arm)
+    result = since_v1(lamp_arm)
+    assert "LMP-0010" in result.removals
+    assert "EV-004" not in result.stale_evidence
+    assert "EV-004" not in {item.evidence for item in result.carry_forward}
+    assert CarryForward("EV-002") in result.carry_forward
+
+
+# --- the current side's cited files (spec 007 `with_cited_files`) ----------------------------------------------
+
+
+@pytest.mark.parametrize("edit", ["removed", "changed"])
+def test_a_cited_file_edited_alone_changes_source_since_a_built_version(lamp_arm: Path, edit: str) -> None:
+    """Ported from tests/record/evidence/test_evidence.py through compare(): the current side's `source` takes
+    each cited file as read now, so a file LMP-0001's print profile cites, removed or changed with no record edit,
+    changes `source` and stales its route check."""
+    cited = cite_in_the_print_profile(lamp_arm)
+    build(lamp_arm)
+    assert "LMP-0001" not in since_v1(lamp_arm).changed
+    edit_with_no_record_edit(cited, edit)
+    result = since_v1(lamp_arm)
+    assert result.status == "impact"
+    assert "source" in result.changed["LMP-0001"]
+    assert "source" in result.stale_obligations[ROUTE]
+
+
+def test_a_cited_file_edited_alone_changes_source_between_two_current_reads(lamp_arm: Path) -> None:
+    cited = cite_in_the_print_profile(lamp_arm)
+    before = current_record(lamp_arm)
+    edit_with_no_record_edit(cited, "changed")
+    result = compared(lamp_arm, before, current_record(lamp_arm))
+    assert "source" in result.changed["LMP-0001"]
+
+
 # --- class Selection ------------------------------------------------------------------------------------------
 
 
@@ -1000,18 +1184,16 @@ def test_a_material_change_since_a_built_version_is_reported_and_nothing_is_writ
 # --- the change set (FR-057) ----------------------------------------------------------------------------------
 
 
-def test_a_removed_part_is_a_removal_and_counts_toward_status(lamp_arm: Path) -> None:
-    def remove(root: Path) -> None:
-        shutil.rmtree(root / "design" / "parts" / "LMP-0010")
-        assembly(root, lambda data: data["subassemblies"][1]["parts"].remove("LMP-0010"))
-        assembly(
-            root, lambda data: data.update(joints=[j for j in data["joints"] if j["child"] != "LMP-0010"])
-        )
-        operations(
-            root, lambda ops: ops.remove(next(op for op in ops if op["id"] == "heat_set_socket_insert"))
-        )
+def remove_the_socket_insert(root: Path) -> None:
+    """LMP-0010, the head's threaded insert, removed with its joint and its operation."""
+    shutil.rmtree(root / "design" / "parts" / "LMP-0010")
+    assembly(root, lambda data: data["subassemblies"][1]["parts"].remove("LMP-0010"))
+    assembly(root, lambda data: data.update(joints=[j for j in data["joints"] if j["child"] != "LMP-0010"]))
+    operations(root, lambda ops: ops.remove(next(op for op in ops if op["id"] == "heat_set_socket_insert")))
 
-    result = impact_of(lamp_arm, remove)
+
+def test_a_removed_part_is_a_removal_and_counts_toward_status(lamp_arm: Path) -> None:
+    result = impact_of(lamp_arm, remove_the_socket_insert)
     assert "LMP-0010" in result.removals
     assert "LMP-0010" not in result.changed
     assert result.status == "impact"
@@ -1068,6 +1250,66 @@ def test_an_interface_end_that_names_no_occurrence_gives_one_finding(lamp_arm: P
     ]
 
 
+def test_an_operation_named_by_occurrence_goes_stale_on_a_change_of_that_occurrence_s_part(
+    lamp_arm: Path,
+) -> None:
+    """FR-025: ring_base installs the ring by its occurrence @ring-base, so the ring's model is a member of the
+    operation's geometry and a new ring model stales the operation's access check."""
+    result = impact_of(lamp_arm, geometry=moved_geometry(lamp_arm, RING))
+    assert "geometry" in result.changed["op:ring_base"]
+    assert "geometry" in result.stale_obligations["assembly.access@op:ring_base"]
+    assert result.findings == ()
+
+
+def surface_and_installer_by_occurrence(ring: str, installer: str) -> Change:
+    """IF-002's functional surface names the ring by occurrence `ring`, and ring_base installs `installer`."""
+
+    def change(root: Path) -> None:
+        loaded_stop(root)
+        surface = {"PN": RING, "occurrence": ring, "feature": "groove", "role": "seat"}
+        interfaces(
+            root,
+            lambda data: data["interfaces"][1]["functional"].update(
+                surfaces=[{**surface, "dimension_state": "as_manufactured"}]
+            ),
+        )
+        operations(root, lambda ops: next(op for op in ops if op["id"] == "ring_base").update(part=installer))
+
+    return change
+
+
+def test_a_functional_surface_or_operation_occurrence_that_names_none_gives_one_finding_each(
+    lamp_arm: Path,
+) -> None:
+    """Both in-process sides name the same two references at the same paths: each is reported once."""
+    surface_and_installer_by_occurrence("@ring-nowhere", "@ring-gone")(lamp_arm)
+    result = impact_of(lamp_arm)
+    assert sorted((found.path, found.pointer, found.subject) for found in result.findings) == [
+        ("design/assembly.yaml", "/operations/4/part", "@ring-gone"),
+        ("design/interfaces.yaml", "/interfaces/1/functional/surfaces/0/occurrence", "@ring-nowhere"),
+    ]
+    assert all(found.message.startswith("current side: ") for found in result.findings)
+
+
+def test_an_unresolved_reference_fixed_since_a_built_version_is_named_on_the_earlier_side(
+    lamp_arm: Path,
+) -> None:
+    """The sealed side's references are resolved too, each finding at its path in the version's snapshot."""
+    interfaces(lamp_arm, lambda data: data["interfaces"].append(clearance(["@ring-nowhere", "LMP-0002"])))
+    surface_and_installer_by_occurrence("@ring-nowhere", "@ring-gone")(lamp_arm)
+    build(lamp_arm)
+    added = len(load_record(lamp_arm).interfaces.interfaces) - 1
+    interfaces(lamp_arm, lambda data: data["interfaces"][added].update(pair=["@ring-elbow", "LMP-0002"]))
+    surface_and_installer_by_occurrence("@ring-elbow", "@ring-base")(lamp_arm)
+    result = since_v1(lamp_arm)
+    assert sorted((found.path, found.pointer, found.subject) for found in result.findings) == [
+        (f"{SNAPSHOT}/assembly.yaml", "/operations/4/part", "@ring-gone"),
+        (f"{SNAPSHOT}/interfaces.yaml", "/interfaces/1/functional/surfaces/0/occurrence", "@ring-nowhere"),
+        (f"{SNAPSHOT}/interfaces.yaml", f"/interfaces/{added}/pair/0", "@ring-nowhere"),
+    ]
+    assert all(found.message.startswith("earlier side: ") for found in result.findings)
+
+
 # --- an unread side (FR-031, FR-070, FR-076) ------------------------------------------------------------------
 
 
@@ -1097,8 +1339,8 @@ def test_an_unreadable_earlier_selection_side_with_a_matching_current_digest_is_
 
 
 def test_an_unreadable_current_selection_side_is_incomplete(lamp_arm: Path) -> None:
-    """The current record doesn't load, so the caller has its findings and no side. Nothing of the current side
-    is read: no change, no stale evidence and no carry-forward is proved."""
+    """A caller whose current record doesn't load forms no side from it: nothing of the current side is read, so
+    no change, no stale evidence and no carry-forward is proved."""
     record_assessment(lamp_arm)
     build(lamp_arm)
     earlier = sealed_v1(lamp_arm, load_record(lamp_arm))
@@ -1111,6 +1353,32 @@ def test_an_unreadable_current_selection_side_is_incomplete(lamp_arm: Path) -> N
     assert result.selection == SelectionComparison(compared=False)
     assert result.incomplete == (UnreadInput(f"design/{SELECTION}", ("LMP-0001",)),)
     assert (result.changed, result.stale_evidence, result.carry_forward) == ({}, {}, ())
+
+
+def test_an_unreadable_current_selection_alone_leaves_the_rest_of_the_comparison_as_computed(
+    lamp_arm: Path,
+) -> None:
+    """FR-070: no fingerprint domain reads the selection, so a current selection.yaml that does not read leaves
+    only the selection not compared. The comparison is incomplete, and its changes, stale evidence and
+    carry-forward are those of the readable comparison."""
+    record_assessment(lamp_arm)
+    built_with_ledger(lamp_arm)
+    other_grade(lamp_arm)
+    readable = since_v1(lamp_arm)
+    (lamp_arm / "design" / SELECTION).write_text("status: [not, a, status\n", encoding="utf-8")
+    snapshot = tree(lamp_arm)
+    current = current_read_side(lamp_arm, read_record(lamp_arm))
+    assert tree(lamp_arm) == snapshot, "reading the current record wrote to the project"
+    assert isinstance(current, Side) and current.unread
+    earlier = sealed_v1(lamp_arm, current.record)
+    result = compared(lamp_arm, earlier, current)
+    assert result.status == "incomplete"
+    assert result.selection == SelectionComparison(compared=False)
+    assert result.incomplete == (UnreadInput(f"design/{SELECTION}", ("LMP-0001",)),)
+    assert result.stale_evidence == readable.stale_evidence != {}
+    assert result.carry_forward == readable.carry_forward != ()
+    assert (result.changed, result.stale_obligations) == (readable.changed, readable.stale_obligations)
+    assert {found.path for found in result.findings} == {f"design/{SELECTION}"}
 
 
 def test_a_broken_current_inventory_is_incomplete_and_names_every_subject(lamp_arm: Path) -> None:
@@ -1167,6 +1435,57 @@ def test_the_payload_cuts_each_list_at_the_bound_and_the_in_process_result_keeps
         "changed": 5,
         "stale_obligations": 5,
     }
+
+
+def test_the_payload_cuts_each_unread_input_s_subjects_and_counts_them_under_incomplete() -> None:
+    """The inputs past the bound and the subjects past it in each kept input are summed in one count."""
+    subjects = tuple(f"TST-{number:04d}" for number in range(IMPACT_MAX_ENTRIES + 7))
+    unread = [
+        UnreadInput(f"design/parts/TST-{number:04d}/part.yaml", subjects)
+        for number in range(IMPACT_MAX_ENTRIES + 2)
+    ]
+    result = Impact(
+        "incomplete", {}, (), (), {}, {}, (), SelectionComparison(compared=False), incomplete=tuple(unread)
+    )
+    shown = payload(result)
+    assert len(shown.incomplete) == IMPACT_MAX_ENTRIES
+    assert all(len(item.subjects) == IMPACT_MAX_ENTRIES for item in shown.incomplete)
+    assert {name.value: omitted for name, omitted in shown.truncated.items()} == {
+        "incomplete": 2 + IMPACT_MAX_ENTRIES * 7
+    }
+    assert len(result.incomplete[0].subjects) == IMPACT_MAX_ENTRIES + 7, "the in-process result is never cut"
+
+
+def decided_beyond_the_bound(root: Path, extra: int) -> None:
+    """The selection's one candidate decides `extra` more parts than LMP-0001, TST-0000 onwards."""
+    record_assessment(root)
+
+    def more(data: dict[str, Any]) -> None:
+        parts = data["candidates"][0]["parts"]
+        parts.extend({**copy.deepcopy(parts[0]), "PN": f"TST-{number:04d}"} for number in range(extra))
+
+    selection_yaml(root, more)
+
+
+def test_an_over_limit_comparison_through_the_payload_cuts_the_subjects_of_its_unread_input(
+    lamp_arm: Path,
+) -> None:
+    """End to end: v1's selection decides more parts than the bound and the current selection.yaml does not
+    read. The one unread input names every decided part; the payload keeps IMPACT_MAX_ENTRIES of them,
+    validates against record/change-impact, and counts the rest under `incomplete`."""
+    decided_beyond_the_bound(lamp_arm, IMPACT_MAX_ENTRIES + 5)
+    build(lamp_arm)
+    (lamp_arm / "design" / SELECTION).write_text("status: [not, a, status\n", encoding="utf-8")
+    current = current_read_side(lamp_arm, read_record(lamp_arm))
+    assert isinstance(current, Side)
+    result = compared(lamp_arm, sealed_v1(lamp_arm, current.record), current)
+    assert [unread.input for unread in result.incomplete] == [f"design/{SELECTION}"]
+    subjects = result.incomplete[0].subjects
+    assert len(subjects) == IMPACT_MAX_ENTRIES + 6
+    shown = payload(result)
+    assert ChangeImpact.model_validate(shown.model_dump(mode="json", by_alias=True, exclude_none=True))
+    assert list(shown.incomplete[0].subjects) == sorted(subjects)[:IMPACT_MAX_ENTRIES]
+    assert {name.value: omitted for name, omitted in shown.truncated.items()} == {"incomplete": 6}
 
 
 def test_the_payload_of_a_comparison_within_the_bound_is_whole(lamp_arm: Path) -> None:
