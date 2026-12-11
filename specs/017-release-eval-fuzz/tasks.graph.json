@@ -126,7 +126,7 @@
       "metadata": {
         "execution_agent_type": "worker",
         "phase": "4",
-        "model": "sonnet",
+        "model": "opus",
         "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
       }
     },
@@ -148,7 +148,7 @@
       "metadata": {
         "execution_agent_type": "worker",
         "phase": "4",
-        "model": "sonnet",
+        "model": "opus",
         "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
       }
     },
