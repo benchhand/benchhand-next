@@ -148,7 +148,7 @@ def _same_thickness(declared: object, recorded: object) -> bool:
         recorded, common_schema.QuantityFact2
     ):
         return False
-    return _covers(declared.value, recorded.value) and _covers(recorded.value, declared.value)
+    return covers(declared.value, recorded.value) and covers(recorded.value, declared.value)
 
 
 def _same_coating(declared: object, recorded: object) -> bool:
