@@ -191,6 +191,28 @@ def test_a_room_temperature_value_does_not_pass_at_the_operating_temperature(
 RATIO = criterion("fu_fy_ratio", ">=", 1.1, "dimensionless")
 
 
+@pytest.mark.parametrize(
+    "value, units, tested",
+    [(110, "percent", (0, 60)), (1.15, "dimensionless", (0, 150))],
+)
+def test_a_ratio_passes_as_a_number_or_as_percent(
+    lamp_arm: Path, value: float, units: str, tested: tuple[float, float]
+) -> None:
+    """`test_selection.py` `a_ratio_passes_as_a_number_or_as_percent`: 110 percent and 1.15, each tested over
+    a range that covers the operating 15..35 deg_C, meet fu/fy >= 1.1 dimensionless."""
+    profile = grade_material(
+        "tst_polymer_c",
+        properties=[
+            prop("fu_fy_ratio", quantity(value, units), temperature=tested, orientation=o)
+            for o in ("XY", "Z")
+        ],
+    )
+
+    found = assessed(lamp_arm, profile, [RATIO], temperature=(15, 35))
+
+    assert (found.status, outcome_of(found)[0]) == (Status13.final, Outcome.pass_)
+
+
 def test_a_ratio_below_the_limit_fails_the_candidate(lamp_arm: Path) -> None:
     """`test_selection.py` `a_ratio_below_the_limit_fails_the_candidate`: 105 percent is below fu/fy >= 1.1."""
     profile = grade_material(
