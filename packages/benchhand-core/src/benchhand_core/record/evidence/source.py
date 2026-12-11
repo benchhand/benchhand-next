@@ -25,8 +25,10 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
+from benchhand_core.record.evidence.digest import MANIFEST
 from benchhand_core.record.evidence.path_judge import cited_candidates, judge_all, managed
 from benchhand_core.record.evidence.paths import HOME, SEALED_ROOT, PathQuery, Verdict, project_location
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -45,10 +47,6 @@ class FileReader(Protocol):
         """The bytes of the regular file `path`, at most `cap` of them."""
         ...
 
-    def sha256(self, path: str, /) -> str:
-        """The sha256 of the regular file `path`, with no size limit."""
-        ...
-
     def kind(self, path: str, /) -> EntryKind | None:
         """Whether `path` is a file or a folder, None when it is absent."""
         ...
@@ -60,6 +58,12 @@ class FileReader(Protocol):
 
 class FileSource(FileReader, Protocol):
     """What the evidence reader reads: every file by project path, and where the paths a ledger cites lie."""
+
+    def inventory_sha256(self, path: str, /) -> str:
+        """The sha256 of the regular file `path` as the inventory holds it: read once through the text cap when
+        the file the path resolves to is a manifest.json or result.json, so a file collection refuses never
+        enters the inventory; any other file streamed, with no size limit."""
+        ...
 
     def walk(self, folder: str, /, *, strict: bool) -> Iterator[tuple[str, list[str], list[str]]]:
         """`os.walk` below the project folder `folder`, top down, with `followlinks=False`: each folder as its
@@ -80,6 +84,17 @@ class FileSource(FileReader, Protocol):
 
 class SealedNotReadError(OSError):
     """A path under hw/ read from a working tree opened without the legacy record."""
+
+
+TEXT_CAPPED = (MANIFEST, "result.json")
+"""The file names the reader parses as text: wherever they are cited, they are read through the text cap."""
+
+
+def _capped_sha256(tree: LegacyTree, path: str) -> str:
+    """`inventory_sha256` of the file `path` under hw/, read through the legacy tree."""
+    if PurePosixPath(path).name in TEXT_CAPPED:
+        return hashlib.sha256(tree.read(path, MAX_TEXT_BYTES)).hexdigest()
+    return tree.sha256(path)
 
 
 def _sealed(path: str) -> bool:
@@ -104,10 +119,13 @@ class WorkingTree:
             return self._hw().read(path, cap)
         return read_regular(inside(self.root, path), cap)
 
-    def sha256(self, path: str) -> str:
+    def inventory_sha256(self, path: str) -> str:
         if _sealed(path):
-            return self._hw().sha256(path)
-        return sha256_regular(inside(self.root, path))
+            return _capped_sha256(self._hw(), path)  # the legacy tree refuses a link on the path
+        target = inside(self.root, path)  # the cap follows the name of the file a link resolves to
+        if target.name in TEXT_CAPPED:
+            return hashlib.sha256(read_regular(target, MAX_TEXT_BYTES)).hexdigest()
+        return sha256_regular(target)
 
     def kind(self, path: str) -> EntryKind | None:
         if _sealed(path):
@@ -176,7 +194,9 @@ class FixedFiles:
             raise FileOverCapError(Path(path), cap)
         return data
 
-    def sha256(self, path: str) -> str:
+    def inventory_sha256(self, path: str) -> str:
+        if PurePosixPath(path).name in TEXT_CAPPED:  # nothing in it is a link
+            return hashlib.sha256(self.read(path, MAX_TEXT_BYTES)).hexdigest()
         return hashlib.sha256(self._file(path)).hexdigest()
 
     def kind(self, path: str) -> EntryKind | None:

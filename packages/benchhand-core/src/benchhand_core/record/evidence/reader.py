@@ -509,25 +509,13 @@ REFUSED = f"is refused ({PATH_REFUSED})"
 NOT_LEGACY = f"lies under {SEALED_ROOT}/, which is read only with legacy_record"
 
 
-_TEXT_CAPPED = (MANIFEST, "result.json")
-"""The file names the reader parses as text: wherever they are cited, they are read through the text cap."""
-
-
-def _hashed(source: FileReader, path: str) -> FileState:
-    """The sha256 of the normalized project path `path` read through `source`: a manifest or result.json once
-    through the text cap, so a file collection refuses never enters the inventory; any other file streamed."""
-    if PurePosixPath(path).name in _TEXT_CAPPED:
-        return FileState(sha256=hashlib.sha256(source.read(path, MAX_TEXT_BYTES)).hexdigest())
-    return FileState(sha256=source.sha256(path))
-
-
 def file_state(root: Path, path: str, tree: LegacyTree | None = None) -> FileState:
     """`_file_state` of the working tree at `root`; a file under hw/ is read through `tree`, so a link on its path
     is refused (storage.path_refused); with no tree it is not read."""
     return _file_state(WorkingTree(root, tree), path)
 
 
-def _file_state(source: FileReader, path: str) -> FileState:
+def _file_state(source: FileSource, path: str) -> FileState:
     """The sha256 of the regular file at the project path `path`, or why it cannot be read: an unnormalized
     path, one that resolves outside the project, a file that is not regular, a manifest or result.json past the
     text cap, or a missing one (evidence.py:1261). The file is read once."""
@@ -535,7 +523,7 @@ def _file_state(source: FileReader, path: str) -> FileState:
     if not inside_record or "\\" in path or posixpath.normpath(path) != path:
         return FileState(problem=f"is not a normalized path inside {documents.DESIGN}/ or {SEALED_ROOT}/")
     try:
-        return _hashed(source, path)
+        return FileState(sha256=source.inventory_sha256(path))
     except (FileNotFoundError, NotADirectoryError):
         return FileState(problem=MISSING)
     except SealedNotReadError:

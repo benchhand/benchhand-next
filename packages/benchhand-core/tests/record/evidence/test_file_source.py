@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.built import VersionDigest
+from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
 from benchhand_core.record.evidence.paths import PathQuery, Verdict
 from benchhand_core.record.evidence.reader import (
     current_geometry,
@@ -171,9 +171,9 @@ class EditingWhileRead:
         self.edit()
         return self.inner.read(path, cap)
 
-    def sha256(self, path: str, /) -> str:
+    def inventory_sha256(self, path: str, /) -> str:
         self.edit()
-        return self.inner.sha256(path)
+        return self.inner.inventory_sha256(path)
 
     def kind(self, path: str, /) -> Any:
         return self.inner.kind(path)
@@ -222,6 +222,41 @@ def test_a_fixed_source_over_an_emptied_working_tree_still_assesses(project: Pat
 # --- a source that does not read fails closed, as the working tree does ---------------------------------------
 
 
+SOURCES = "design/manufacturing/sources"
+
+
+def test_a_linked_source_takes_the_text_cap_of_the_file_it_resolves_to(project: Path) -> None:
+    """A sources/report.txt link to a result.json past the text cap is refused, as that result.json is."""
+    (project / "design/docs/result.json").write_bytes(b" " * (MAX_TEXT_BYTES + 1))
+    (project / SOURCES / "report.txt").symlink_to("../../docs/result.json")
+    record = load_record(project)
+
+    acceptance = assessment_of(project)["acceptance"]
+
+    assert acceptance["status"] == "refused"
+    assert f"{SOURCES}/report.txt" in acceptance["reason"]
+    assert version_digest(project, record, "v1", legacy_record=True) == VersionDigest(
+        refusal=DigestRefusal.UNFORMED
+    )
+
+
+def test_a_linked_result_json_past_the_text_cap_is_hashed_when_it_resolves_to_another_name(
+    project: Path,
+) -> None:
+    """A sources/result.json link to a large file of another name is streamed, as that file is."""
+    large = b"\0" * (MAX_TEXT_BYTES + 1)
+    (project / "design/docs/large.bin").write_bytes(large)
+    (project / SOURCES / "result.json").symlink_to("../../docs/large.bin")
+    record = load_record(project)
+
+    acceptance = assessment_of(project)["acceptance"]
+
+    assert acceptance["status"] == "formed"
+    assert acceptance["inventory"][f"{SOURCES}/result.json"] == hashlib.sha256(large).hexdigest()
+    digest = version_digest(project, record, "v1", legacy_record=True)
+    assert digest == VersionDigest(digest=acceptance["evidence_sha256"])
+
+
 def make_cited_artifact_a_folder(root: Path) -> None:
     (root / READBACK).unlink()
     (root / READBACK).mkdir()
@@ -267,10 +302,10 @@ class Unreadable:
             raise PermissionError(13, "Permission denied")
         return self.inner.read(path, cap)
 
-    def sha256(self, path: str, /) -> str:
+    def inventory_sha256(self, path: str, /) -> str:
         if path == self.broken:
             raise PermissionError(13, "Permission denied")
-        return self.inner.sha256(path)
+        return self.inner.inventory_sha256(path)
 
     def kind(self, path: str, /) -> Any:
         return self.inner.kind(path)
@@ -328,7 +363,7 @@ def test_fixed_files_read_list_and_classify() -> None:
     fixed = FixedFiles(FILES)
 
     assert fixed.read("design/a.txt", 10) == b"abc"
-    assert fixed.sha256("design/a.txt") == hashlib.sha256(b"abc").hexdigest()
+    assert fixed.inventory_sha256("design/a.txt") == hashlib.sha256(b"abc").hexdigest()
     assert [fixed.kind(p) for p in ("design/a.txt", "design/sub", "design/none")] == ["file", "folder", None]
     assert fixed.names("design") == ["a.txt", "sub"]
     assert fixed.is_link("design/a.txt") is False
