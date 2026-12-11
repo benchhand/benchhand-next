@@ -45,6 +45,7 @@ from benchhand_core.record.store import load_record, read_record
 from ..evidence.conftest import build
 from .test_compare import (
     SELECTION,
+    Change,
     assembly,
     clearance,
     compared,
@@ -52,6 +53,7 @@ from .test_compare import (
     document,
     interfaces,
     known,
+    operations,
     other_grade,
     part,
     print_step,
@@ -59,6 +61,7 @@ from .test_compare import (
     record_assessment,
     remove_the_socket_insert,
     sealed_v1,
+    surface_and_installer_by_occurrence,
     unreadable_snapshot_selection,
 )
 from .test_sides import SNAPSHOT, tree
@@ -291,20 +294,53 @@ def test_after_freeze_an_added_part_is_affected_with_what_links_to_it(lamp_arm: 
     assert found.affected_parts == (*LAMP_PARTS, UNLINKED)
 
 
+def surface_of_another_part(root: Path) -> None:
+    """IF-002's functional surface names the ring occurrence @ring-elbow under the lower link's PN."""
+    surface_and_installer_by_occurrence("@ring-elbow", "@ring-base")(root)
+    interfaces(root, lambda data: data["interfaces"][1]["functional"]["surfaces"][0].update(PN="LMP-0002"))
+
+
+def installs(pn: str) -> Change:
+    def change(root: Path) -> None:
+        operations(root, lambda ops: next(op for op in ops if op["id"] == "ring_base").update(part=pn))
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("reference", "subject"),
+    [
+        (
+            lambda root: interfaces(
+                root, lambda data: data["interfaces"].append(clearance(["@ring-nowhere", "LMP-0002"]))
+            ),
+            "@ring-nowhere",
+        ),
+        (
+            lambda root: interfaces(
+                root, lambda data: data["interfaces"].append(clearance(["LMP-0099", "LMP-0002"]))
+            ),
+            "LMP-0099",
+        ),
+        (installs("LMP-0099"), "LMP-0099"),
+        (surface_of_another_part, "@ring-elbow"),
+    ],
+    ids=["unknown-occurrence", "unknown-interface-pn", "unknown-operation-pn", "occurrence-of-another-part"],
+)
 def test_after_freeze_a_reference_that_names_no_part_makes_every_part_of_its_side_affected(
-    lamp_arm: Path,
+    lamp_arm: Path, reference: Change, subject: str
 ) -> None:
+    """A reference that names no part of its side, or a surface occurrence that belongs to another part than the
+    surface's PN, proves no part of that side unrelated (lead ruling 2)."""
     add_unlinked_part(lamp_arm)
     flow(lamp_arm, frozen=FROZEN)
     before = read_side(lamp_arm)
-    interfaces(lamp_arm, lambda data: data["interfaces"].append(clearance(["@ring-nowhere", "LMP-0002"])))
+    reference(lamp_arm)
     part(lamp_arm, "LMP-0010", lambda data: data.update(finish="TST"))
     after = read_side(lamp_arm)
     found = reopened(lamp_arm, compared(lamp_arm, before, after), before, after)
     assert found.affected_parts == (*LAMP_PARTS, UNLINKED)
-    assert [(item.code, item.subject) for item in found.findings] == [
-        (AFFECTED_PARTS_UNRESOLVED, "@ring-nowhere")
-    ]
+    assert [(item.code, item.subject) for item in found.findings] == [(AFFECTED_PARTS_UNRESOLVED, subject)]
 
 
 # --- the whole change set, never the cut payload (FR-056) -----------------------------------------------------

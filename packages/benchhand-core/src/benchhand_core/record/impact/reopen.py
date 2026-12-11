@@ -32,9 +32,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, NamedTuple
 
-from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.common_schema import Pn, Stage
+from pydantic import ValidationError
 
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.view import items, mapping
@@ -174,31 +175,55 @@ def _incomplete_findings(impact: Impact, window: Mapping[str, Sequence[Stage]]) 
     )
 
 
-# A link of one side: the document, a JSON Pointer into it, and each end with the pointer of that end.
-_Link = tuple[str, list[tuple[str, Any]]]
+class _End(NamedTuple):
+    """One end of a link: its JSON Pointer, the value, and how it names a part. A `joint` end must name a part. An
+    `occurrence` end is a functional surface's occurrence, which must resolve to an occurrence of `pn`, the
+    surface's PN. An `end` of an interface or an assembly step names a part, an `@occurrence` or neither."""
+
+    at: str
+    value: object
+    kind: Literal["joint", "end", "occurrence"] = "end"
+    pn: str | None = None
+
+
+# A link of one side: the document and its ends.
+_Link = tuple[str, list[_End]]
 
 
 def _joint_links(assembly: Mapping[str, Any]) -> Iterator[_Link]:
     for index, joint in enumerate(items(assembly.get("joints"))):
-        ends = [(pointer("joints", index, end), mapping(joint).get(end)) for end in ("parent", "child")]
+        ends = [
+            _End(pointer("joints", index, end), mapping(joint).get(end), "joint")
+            for end in ("parent", "child")
+        ]
         yield ASSEMBLY, ends
+
+
+def _surface_ends(at: str, surface: Mapping[str, Any]) -> list[_End]:
+    pn = surface.get("PN")
+    return [
+        _End(f"{at}/PN", pn),
+        _End(
+            f"{at}/occurrence", surface.get("occurrence"), "occurrence", pn if isinstance(pn, str) else None
+        ),
+    ]
 
 
 def _interface_links(interfaces: Mapping[str, Any]) -> Iterator[_Link]:
     for index, interface in enumerate(items(interfaces.get("interfaces"))):
-        ends = [(pointer("interfaces", index, key), mapping(interface).get(key)) for key in ("from", "to")]
+        ends = [
+            _End(pointer("interfaces", index, key), mapping(interface).get(key)) for key in ("from", "to")
+        ]
         ends += [
-            (pointer("interfaces", index, "pair", position), end)
+            _End(pointer("interfaces", index, "pair", position), end)
             for position, end in enumerate(items(mapping(interface).get("pair")))
         ]
         for position, surface in enumerate(
             items(mapping(mapping(interface).get("functional")).get("surfaces"))
         ):
-            at = pointer("interfaces", index, "functional", "surfaces", position)
-            ends += [
-                (f"{at}/PN", mapping(surface).get("PN")),
-                (f"{at}/occurrence", mapping(surface).get("occurrence")),
-            ]
+            ends += _surface_ends(
+                pointer("interfaces", index, "functional", "surfaces", position), mapping(surface)
+            )
         yield INTERFACES, ends
 
 
@@ -206,21 +231,41 @@ def _operation_links(assembly: Mapping[str, Any]) -> Iterator[_Link]:
     for index, operation in enumerate(items(assembly.get("operations"))):
         yield (
             ASSEMBLY,
-            [(pointer("operations", index, key), mapping(operation).get(key)) for key in ("part", "into")],
+            [
+                _End(pointer("operations", index, key), mapping(operation).get(key))
+                for key in ("part", "into")
+            ],
         )
 
 
-def _end_part(placed: Placement, path: str, at: str, end: object, *, joint: bool) -> str | Finding | None:
-    """The part an end names: a PN as it is, and an `@occurrence` through the shared occurrence resolver
-    (FR-025). An interface or operation end that is a descriptive word names no part (None). A joint end must
-    name a part, and an `@occurrence` must resolve, or the end gives its finding."""
-    if not isinstance(end, str):
+def _is_pn(value: str) -> bool:
+    """Whether `value` has the shape of a part number (record/common `pn`)."""
+    try:
+        Pn.model_validate(value)
+    except ValidationError:
+        return False
+    return True
+
+
+def _end_part(placed: Placement, path: str, end: _End) -> str | Finding | None:
+    """The part `end` names: a known PN as it is, and an occurrence through the shared occurrence resolver
+    (FR-025). A word that is neither a PN nor an `@occurrence` names no part (None). A joint end must name a
+    part, a surface's occurrence must be an occurrence of the surface's PN, an `@occurrence` must resolve and a
+    PN must be a part of the side, or the end gives its finding."""
+    if not isinstance(end.value, str):
         return None
-    if end in placed.inventory.part_numbers:
-        return end
-    if end.startswith("@") or joint:
-        found = occurrence_of(placed, end, at, path=path)
+    if (
+        end.kind == "occurrence"
+        or end.value.startswith("@")
+        or (end.kind == "joint" and end.value not in placed.inventory.part_numbers)
+    ):
+        found = occurrence_of(placed, end.value, end.at, path=path, pn=end.pn)
         return found.pn if isinstance(found, Occurrence) else found[0]
+    if end.value in placed.inventory.part_numbers:
+        return end.value
+    if _is_pn(end.value):
+        message = f"{end.value} names no part of this side"
+        return error(AFFECTED_PARTS_UNRESOLVED, path, message, pointer=end.at, subject=end.value)
     return None
 
 
@@ -238,8 +283,8 @@ def _links(side: Side) -> tuple[list[set[str]], Finding | None]:
     groups: list[set[str]] = []
     for path, ends in (*_joint_links(assembly), *_interface_links(interfaces), *_operation_links(assembly)):
         parts: set[str] = set()
-        for at, end in ends:
-            found = _end_part(placed, path, at, end, joint=path == ASSEMBLY and at.startswith("/joints"))
+        for end in ends:
+            found = _end_part(placed, path, end)
             if isinstance(found, Finding):
                 return [], side.located(found)
             if found is not None:
