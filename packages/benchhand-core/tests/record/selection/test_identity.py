@@ -28,6 +28,7 @@ from .support import (
     capability,
     cpart,
     criterion,
+    edit_yaml,
     entry,
     evaluation,
     judgement,
@@ -287,6 +288,55 @@ def test_a_stock_coating_the_record_states_as_unknown_stays_unknown(lamp_arm: Pa
     assert outcome is Outcome.unknown
     assert reason is not None
     assert "the step states no stock coating" in reason
+
+
+def declared_coating_result(lamp_arm: Path, declared: dict[str, object]) -> tuple[Outcome, str | None]:
+    """The material approval of the laser cut for an uncoated-stock approval, on recorded uncoated 3 mm stock,
+    where the candidate's step declares `declared` as the stock it cuts."""
+    write_record(
+        lamp_arm, sheet_fixture(operations=["cut"], thickness=known(quantity(3)), coating=known("none"))
+    )
+    recorded_cut(lamp_arm, 3)
+    set_part(
+        lamp_arm,
+        FIRST_PART,
+        lambda data: data["intent"]["route"][0]["setup"]["stock"].update(coating=known("none")),
+    )
+    edit_yaml(
+        lamp_arm / "design/manufacturing/selection.yaml",
+        lambda data: data["candidates"][0]["parts"][0]["route"][0].update(stock=declared),
+    )
+    [found] = results(entry(judgement(lamp_arm), FIRST_PART, "laser_cut"), "material_approval")
+    return found.outcome, found.reason
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        {"coating": known("PE film")},
+        {"coating": {"status": "unknown", "reason": "TST: not looked up"}},
+        {"thickness": known(quantity(5))},
+        {"thickness": {"status": "unknown", "reason": "TST: not measured"}},
+    ],
+    ids=["coated", "coating-unknown", "thicker", "thickness-unknown"],
+)
+def test_a_step_that_declares_other_stock_than_the_record_is_not_credited(
+    lamp_arm: Path, declared: dict[str, object]
+) -> None:
+    """IR-065: the record's uncoated 3 mm stock never stands in for stock the candidate's step declares otherwise."""
+    outcome, reason = declared_coating_result(lamp_arm, declared)
+
+    assert outcome is Outcome.unknown
+    assert reason is not None
+    assert "the step states no stock" in reason
+
+
+def test_a_step_that_declares_the_recorded_stock_is_credited(lamp_arm: Path) -> None:
+    outcome, reason = declared_coating_result(
+        lamp_arm, {"thickness": known(quantity(3)), "coating": known("None")}
+    )
+
+    assert outcome is Outcome.pass_, reason
 
 
 def requirement_fixture(
