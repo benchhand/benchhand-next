@@ -326,8 +326,26 @@ def test_a_long_commit_message_still_gives_the_baseline(tmp_path: Path) -> None:
     assert snapshot.baseline_commit == first
 
 
-def test_git_reads_never_fetch_a_missing_object_from_a_promisor_remote(tmp_path: Path) -> None:
-    assert RecheckGit(_project(tmp_path))._environment["GIT_NO_LAZY_FETCH"] == "1"
+def test_a_blobless_clone_gives_snapshot_unavailable_and_fetches_nothing(tmp_path: Path) -> None:
+    (tmp_path / "origin").mkdir()
+    origin = _project(tmp_path / "origin")
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    clone = tmp_path / "clone"
+    subprocess.run(
+        ["git", "clone", "-q", "--no-checkout", "--filter=blob:none", f"file://{origin}", str(clone)],
+        check=True,
+        capture_output=True,
+    )
+    blob = _git(clone, "rev-parse", "HEAD:design/product.yaml")
+
+    refusal = _refusal(RecheckGit(clone).capture_committed("design"))
+    present = subprocess.run(
+        ["git", "-C", str(clone), "--no-lazy-fetch", "cat-file", "-e", blob], capture_output=True, check=False
+    )
+
+    assert refusal.code == SNAPSHOT_UNAVAILABLE
+    assert present.returncode != 0
 
 
 def test_a_ref_that_exists_and_doesnt_resolve_gives_snapshot_unavailable(tmp_path: Path) -> None:

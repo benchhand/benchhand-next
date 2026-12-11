@@ -136,7 +136,8 @@ class RecheckGit:
         self._root = root
         # GIT_NO_LAZY_FETCH: in a partial clone a missing object stays missing, never fetched from the promisor
         # remote, so a presence check is local. Older Git ignores the variable.
-        self._environment = {**probe_environment(environ), "GIT_NO_LAZY_FETCH": "1"}
+        # GIT_ALLOW_PROTOCOL empty: no transport at all, so Git that predates GIT_NO_LAZY_FETCH can't fetch either.
+        self._environment = {**probe_environment(environ), "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
         self._git = resolve_program("git", environ)
         self._deadline = time.monotonic() + limits.RECHECK_DEADLINE_S
 
@@ -319,6 +320,8 @@ def _tracked_file(entry: bytes) -> TrackedFile:
     """A ``git ls-tree -r -l -z`` entry: ``<mode> blob <id> <size>`` and a tab before the path."""
     fields, _, path = entry.partition(b"\t")
     _, _, blob, size = fields.split()
+    if not size.isdigit():  # a blob a partial clone doesn't have is listed with size "-" or "BAD"
+        raise _unresolved()
     return TrackedFile(path.decode("utf-8", "surrogateescape"), blob.decode("ascii"), int(size))
 
 
