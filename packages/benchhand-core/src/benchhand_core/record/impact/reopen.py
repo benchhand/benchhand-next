@@ -1,0 +1,293 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""What a change reopens (spec 013 FR-026 to FR-028, FR-043, FR-056 to FR-058, FR-070, FR-076; research R7 to
+R9; D1).
+
+`reopen(impact, before, after, table)` reads the whole, uncut comparison of `record/impact/compare.py` (FR-056)
+and gives three things:
+
+- the proposed recheck threshold (FR-026, FR-058). It is the earlier of the recorded `recheck_from` and the
+  earliest stage at or before `flow.stage` that the change reopens. A stage reopens when its `recheck_domains`
+  names a domain that changed on a subject of both sides or that a removed subject recorded. An addition reopens
+  no stage;
+- the recheck window, which is the stages a gate treats as not passed. These are the reopened stages, and for an
+  incomplete comparison also the stages each unread input feeds (FR-070, FR-076). Each unread input gets one
+  `recheck.comparison_incomplete` finding;
+- after design freeze, the affected parts (FR-028): the changed, added and removed parts, plus every part that a
+  joint, an interface or an assembly step links to one of them, closed transitively over both sides.
+
+It only proposes. It writes nothing, never writes `recheck_from` and never changes `flow.stage`. Spec 001's engine
+applies the proposal at the next transition, and only when it lowers `recheck_from` (FR-043). The change set that
+list item 16 reads is the comparison's own `changed`, `additions` and `removals` (FR-027, FR-057).
+
+It fails closed. A domain that no stage names reopens the first stage. An unread input whose domains are unknown
+widens the window to every stage at or before `flow.stage`. A reference that doesn't resolve makes every part of
+its side affected.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from benchhand_contracts.models.record.common_schema import Stage
+
+from benchhand_core.record import documents
+from benchhand_core.record.evidence.view import items, mapping
+from benchhand_core.record.finding import Finding, error, pointer
+from benchhand_core.record.impact.compare import Impact
+from benchhand_core.record.impact.sides import NoSide, Side
+from benchhand_core.record.model import as_json
+from benchhand_core.record.rules.assembly import ASSEMBLY, Occurrence
+from benchhand_core.record.selection.occurrences import INTERFACES, Placement, occurrence_of
+
+COMPARISON_INCOMPLETE = "recheck.comparison_incomplete"
+AFFECTED_PARTS_UNRESOLVED = "impact.affected_parts_unresolved"
+# The stages in flow order, as the record's Common.stage lists them.
+STAGES: tuple[Stage, ...] = tuple(Stage)
+_SELECTION_INPUT = f"{documents.MANUFACTURING_DIR}/selection.yaml".removeprefix(f"{documents.DESIGN}/")
+_GUIDELINES = f"{documents.GUIDELINES_DIR}/".removeprefix(f"{documents.DESIGN}/")
+
+
+@dataclass(frozen=True)
+class StageTable:
+    """The flow data B5 reads. `recheck_domains` holds, for each stage, the dependency domains whose change
+    reopens its checks. `selection_stages` holds the stages whose gate reads the selection (FR-076)."""
+
+    recheck_domains: Mapping[Stage, frozenset[str]]
+    selection_stages: frozenset[Stage]
+
+
+# STUB(bhn-gtgvi): the test flow. Spec 001 adds FlowStage.recheck_domains to the new profile revision (D1,
+# FR-078). Until then these are the prototype's DOMAIN_STAGE table (reference/skills/cad-record/scripts/impact.py),
+# turned into the domains of each stage. The prototype names no stage for `occurrences` or `appearance`, so they
+# reopen the first stage (fail closed). The selection stage is layout, the stage the layout_freeze gate closes.
+TEST_FLOW = StageTable(
+    recheck_domains={
+        Stage.intent: frozenset({"use_case", "load", "environment"}),
+        Stage.specify: frozenset({"criterion", "interface"}),
+        Stage.layout: frozenset({"geometry"}),
+        Stage.parts: frozenset({"material", "condition", "process", "route", "capability", "source"}),
+        Stage.detail: frozenset({"setup", "orientation", "finish"}),
+        Stage.release: frozenset({"lot"}),
+    },
+    selection_stages=frozenset({Stage.layout}),
+)
+
+
+@dataclass(frozen=True)
+class Reopened:
+    """What a comparison reopens, from the whole comparison and never cut (FR-056). `recheck_stages` is the window
+    a gate treats as not passed, in flow order. `affected_parts` is empty before design freeze."""
+
+    proposed_recheck_from: Stage | None
+    recheck_stages: tuple[Stage, ...]
+    affected_parts: tuple[str, ...]
+    findings: tuple[Finding, ...]
+
+
+def _up_to(stage: Stage) -> tuple[Stage, ...]:
+    """The stages at or before `stage`, in flow order."""
+    return STAGES[: STAGES.index(stage) + 1]
+
+
+def reopened_stages(domains: Iterable[str], flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
+    """Each stage at or before `flow_stage` whose `recheck_domains` names one of `domains`, in flow order. A later
+    stage reopens nothing, because its checks haven't run (FR-058)."""
+    changed = set(domains)
+    named = set().union(*table.recheck_domains.values())
+    reopened = {
+        stage for stage in _up_to(flow_stage) if table.recheck_domains.get(stage, frozenset()) & changed
+    }
+    if changed - named:
+        # Fail closed: a changed domain that no stage's recheck_domains names reopens the first stage.
+        reopened.add(STAGES[0])
+    return tuple(stage for stage in STAGES if stage in reopened)
+
+
+def proposed_recheck_from(
+    reopened: Sequence[Stage], recheck_from: Stage | None, *, changed: bool
+) -> Stage | None:
+    """The earlier of the recorded `recheck_from` and the earliest reopened stage (FR-058). It is absent when no
+    domain changed, or when no `recheck_from` is recorded and no stage reopens. It is never later than the
+    recorded `recheck_from` (FR-026)."""
+    candidates = [*reopened, *(() if recheck_from is None else (recheck_from,))]
+    if not changed or not candidates:
+        return None
+    return min(candidates, key=STAGES.index)
+
+
+def _unread_window(impact: Impact, flow_stage: Stage, table: StageTable) -> dict[str, tuple[Stage, ...]]:
+    """Each unread input with the stages it opens (FR-070, FR-076). An unreadable selection side, earlier or
+    current, opens every stage whose gate reads the selection. A guideline file feeds `source`. Any other input,
+    or an incomplete comparison that names no input, feeds domains that are unknown here, so it opens every stage
+    at or before `flow_stage`."""
+    if impact.status != "incomplete":
+        return {}
+    window: dict[str, tuple[Stage, ...]] = {}
+    for unread in impact.incomplete:
+        if unread.input.endswith(_SELECTION_INPUT):
+            window[unread.input] = tuple(stage for stage in STAGES if stage in table.selection_stages)
+        elif _GUIDELINES in unread.input:
+            window[unread.input] = reopened_stages(("source",), flow_stage, table)
+        else:
+            window[unread.input] = _up_to(flow_stage)
+    if not window:
+        window[""] = _up_to(flow_stage)
+    return window
+
+
+def _incomplete_findings(impact: Impact, window: Mapping[str, Sequence[Stage]]) -> tuple[Finding, ...]:
+    """One `recheck.comparison_incomplete` finding on each unread input, naming the stages it opens."""
+    subjects = {unread.input: len(unread.subjects) for unread in impact.incomplete}
+    return tuple(
+        error(
+            COMPARISON_INCOMPLETE,
+            path,
+            f"the comparison is incomplete: {path} could not be read, so it may affect {subjects[path]} "
+            f"subject(s) and stage(s) {', '.join(stages) or 'none'} need a recheck",
+        )
+        for path, stages in window.items()
+        if path
+    )
+
+
+# A link of one side: the document, a JSON Pointer into it, and each end with the pointer of that end.
+_Link = tuple[str, list[tuple[str, Any]]]
+
+
+def _joint_links(assembly: Mapping[str, Any]) -> Iterator[_Link]:
+    for index, joint in enumerate(items(assembly.get("joints"))):
+        ends = [(pointer("joints", index, end), mapping(joint).get(end)) for end in ("parent", "child")]
+        yield ASSEMBLY, ends
+
+
+def _interface_links(interfaces: Mapping[str, Any]) -> Iterator[_Link]:
+    for index, interface in enumerate(items(interfaces.get("interfaces"))):
+        ends = [(pointer("interfaces", index, key), mapping(interface).get(key)) for key in ("from", "to")]
+        ends += [
+            (pointer("interfaces", index, "pair", position), end)
+            for position, end in enumerate(items(mapping(interface).get("pair")))
+        ]
+        for position, surface in enumerate(
+            items(mapping(mapping(interface).get("functional")).get("surfaces"))
+        ):
+            at = pointer("interfaces", index, "functional", "surfaces", position)
+            ends += [
+                (f"{at}/PN", mapping(surface).get("PN")),
+                (f"{at}/occurrence", mapping(surface).get("occurrence")),
+            ]
+        yield INTERFACES, ends
+
+
+def _operation_links(assembly: Mapping[str, Any]) -> Iterator[_Link]:
+    for index, operation in enumerate(items(assembly.get("operations"))):
+        yield (
+            ASSEMBLY,
+            [(pointer("operations", index, key), mapping(operation).get(key)) for key in ("part", "into")],
+        )
+
+
+def _end_part(placed: Placement, path: str, at: str, end: object, *, joint: bool) -> str | Finding | None:
+    """The part an end names: a PN as it is, and an `@occurrence` through the shared occurrence resolver
+    (FR-025). An interface or operation end that is a descriptive word names no part (None). A joint end must
+    name a part, and an `@occurrence` must resolve, or the end gives its finding."""
+    if not isinstance(end, str):
+        return None
+    if end in placed.inventory.part_numbers:
+        return end
+    if end.startswith("@") or joint:
+        found = occurrence_of(placed, end, at, path=path)
+        return found.pn if isinstance(found, Occurrence) else found[0]
+    return None
+
+
+def _side_parts(side: Side) -> set[str]:
+    return set(side.inventory.part_numbers) | {
+        occurrence.pn for occurrence in side.inventory.occurrences.values()
+    }
+
+
+def _links(side: Side) -> tuple[list[set[str]], Finding | None]:
+    """The parts each joint, interface and assembly step of `side` links, and the first reference that names no
+    part. A side with such a reference links every part it has, because none of them is proved unrelated."""
+    placed = Placement(side.inventory, ())
+    assembly, interfaces = as_json(side.record.assembly), as_json(side.record.interfaces)
+    groups: list[set[str]] = []
+    for path, ends in (*_joint_links(assembly), *_interface_links(interfaces), *_operation_links(assembly)):
+        parts: set[str] = set()
+        for at, end in ends:
+            found = _end_part(placed, path, at, end, joint=path == ASSEMBLY and at.startswith("/joints"))
+            if isinstance(found, Finding):
+                return [_side_parts(side)], side.located(found)
+            if found is not None:
+                parts.add(found)
+        groups.append(parts)
+    return groups, None
+
+
+def _closure(seeds: set[str], groups: Sequence[set[str]]) -> set[str]:
+    """`seeds` and every part a group links to one of them, closed transitively."""
+    affected = set(seeds)
+    grown = True
+    while grown:
+        grown = False
+        for group in groups:
+            if group & affected and not group <= affected:
+                affected |= group
+                grown = True
+    return affected
+
+
+def _affected_parts(
+    impact: Impact, sides: Sequence[Side], after: Side
+) -> tuple[tuple[str, ...], tuple[Finding, ...]]:
+    """After design freeze, the changed, added and removed parts and every part linked to one of them over the
+    sides that were read (FR-028). Before freeze, none."""
+    if after.record.product.flow.frozen is None:
+        return (), ()
+    parts = set().union(*(_side_parts(side) for side in sides))
+    seeds = {key for key in (*impact.changed, *impact.additions, *impact.removals) if key in parts}
+    if not seeds:
+        return (), ()
+    groups: list[set[str]] = []
+    findings: list[Finding] = []
+    for side in sides:
+        linked, unresolved = _links(side)
+        groups += linked
+        if unresolved is not None:
+            message = f"{unresolved.message}; every part of this side counts as affected"
+            findings.append(
+                unresolved.model_copy(update={"code": AFFECTED_PARTS_UNRESOLVED, "message": message})
+            )
+    return tuple(sorted(_closure(seeds, groups))), tuple(findings)
+
+
+def reopen(impact: Impact, before: Side | NoSide, after: Side | NoSide, table: StageTable) -> Reopened:
+    """What the comparison `impact` of `before` and `after` reopens under the flow data `table`. It proposes only
+    and writes nothing (FR-026, FR-043). An unread current side has no flow state, so its window covers every
+    stage (fail closed)."""
+    flow = after.record.product.flow if isinstance(after, Side) else None
+    flow_stage = STAGES[-1] if flow is None else flow.stage
+    domains = {
+        domain
+        for changed in (impact.changed, impact.removed_domains)
+        for d in changed.values()
+        for domain in d
+    }
+    reopened = reopened_stages(domains, flow_stage, table)
+    window = _unread_window(impact, flow_stage, table)
+    stages = set(reopened).union(*window.values())
+    affected: tuple[tuple[str, ...], tuple[Finding, ...]] = ((), ())
+    if isinstance(after, Side):
+        sides = [side for side in (before, after) if isinstance(side, Side)]
+        affected = _affected_parts(impact, sides, after)
+    return Reopened(
+        proposed_recheck_from(reopened, None if flow is None else flow.recheck_from, changed=bool(domains)),
+        tuple(stage for stage in STAGES if stage in stages),
+        affected[0],
+        (*_incomplete_findings(impact, window), *affected[1]),
+    )
