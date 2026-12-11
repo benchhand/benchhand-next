@@ -186,7 +186,10 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   JSON-RPC over stdio; it would need an adapter that `hypothesis-jsonschema` makes unnecessary. atheris adds
   coverage guidance for native code, and the product is pure Python whose inputs are structured, so its gain is
   small (assumption). A schema that `hypothesis-jsonschema` can't resolve is reported as a harness gap per tool,
-  and gets a strategy in `tests/fuzz/conftest.py` built from the same schema.
+  and gets a strategy in `tests/fuzz/conftest.py` built from the same schema. Each cell is its own test, on a seeded
+  fixture project per tool or path. An oracle failure is recorded with its example and the cell goes on, so a
+  first failure doesn't end the cell's budget; the shrink to a minimal input runs afterwards from the recorded
+  example. The target counts only the examples that ran through an oracle check (spec FR-028).
 - **R2 Where the system under test runs.** Decision: pytest and `hypothesis` are installed into the candidate's
   fresh environment beside the wheels, and the suites run from a scratch copy of `tests/eval/` and `tests/fuzz/`.
   F1 calls the in-process debug entry (spec 014 FR-019) for 90% of its examples, and a long-lived stdio session for
@@ -230,12 +233,14 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   The `jobs-start` flag is off in the shipped flags. A candidate that still ships it off has `job-service` disabled,
   which fails the round's prerequisites (spec FR-003). F9 and F10 still turn it on per run, and record that, so the
   round still finds the job faults (lead question Q13).
-- **R12 Agent hosts and the user's replies.** Decision: Claude Code (`claude -p` with `--mcp-config` and
-  `--strict-mcp-config`, model `claude-sonnet-5-5`) and Codex (`codex exec`, model `gpt-6.2-sol`), launched as
-  `tools/probe/run-headless.sh` launches them. The harness watches the flow state, and when a gate waits on the
-  user it resumes the host's session with the task's scripted reply. Whether both hosts resume a headless session
-  is untested; the fallback is one run per gate, with the earlier replies quoted in the prompt, and the round
-  records which mode ran.
+- **R12 Agent hosts and the user's replies.** Decision: Claude Code (`claude -p` with `--mcp-config`,
+  `--strict-mcp-config` and its built-in tools off, model `claude-sonnet-5-5`), and Codex (`codex exec`) on
+  `gpt-6.2-sol`, or Pi when Codex can't reach that model (lead question Q6), launched as
+  `tools/probe/run-headless.sh` launches them, with the benchhand server as their only tools. The harness watches
+  the flow state, and when a gate waits on the user it resumes the host's session with the task's scripted reply.
+  The user's replies and the tool events go into one ordered log. Before the cut, a host check starts each host
+  headless, confirms that it lists only benchhand's tools, and resumes a session with a reply. A host that fails
+  the resume marks its gate tasks `blocked` (spec FR-021).
 - **R13 Inventory sources.** Decision: spec items come from the headings and bullet ids (`### User Story`,
   numbered `**Given**` lines under Acceptance Scenarios, bullets under Edge Cases, `**FR-NNN**`, `**SC-NNN**`). A
   "Superseded by" item keeps its current text, and its "History:" part is cut before the digest. Register items
@@ -405,6 +410,7 @@ For each candidate N from 10 on:
    commit, the suites, the budgets and the open findings it re-checks. The lead adds candidate N to
    `tools/release/release-gate.toml` with that summary and the acceptance `acceptance-rcN`, and the matching entry
    in `TRUSTED_COMMANDS` (`tools/release/release_gate/gate.py`). The marker `rcN` joins `pyproject.toml`. The
+   host check of R12 runs. The
    release PR merges and release-please tags `rc/v0.3.0-rc.N`, as `docs/release/candidates.md` says.
 2. **Run round N.** The lanes run [How a round runs](#how-a-round-runs) against the published prerelease.
 3. **Triage.** [Filing findings](#filing-findings), steps 1 and 2.
@@ -452,7 +458,7 @@ write.
 | Running a round's suites and collecting results | `amazon-bedrock/global.anthropic.claude-haiku-5-5` | The steps are scripted; the lane runs them and reports |
 | Triage of a round's failures | `amazon-bedrock/global.anthropic.claude-opus-5-5` | Severity and duplicate merge need judgement |
 | Review of bindings, findings, harness PRs and fixes | `amazon-bedrock/global.openai.gpt-6.2-sol` | Another model family than every author above |
-| Driving agents in the agent suite | `claude-sonnet-5-5` in Claude Code; `gpt-6.2-sol` in Codex | Two hosts and two families, as users run them (FR-026) |
+| Driving agents in the agent suite | `claude-sonnet-5-5` in Claude Code; `gpt-6.2-sol` in Codex or Pi | Two hosts and two families, as users run them (FR-026) |
 | Fix lanes of rc.11 on | per `AGENTS.md`: opus for core boundaries, sonnet for bounded fixes | Review by `gpt-6.2-sol`, and by opus for a fix that `gpt-6.2-sol` wrote |
 
 ## Risks
@@ -468,7 +474,8 @@ write.
   strategies.
 - **Agent cost and flakiness.** Three runs per task and host, for about 12 tasks, is about 72 agent runs per round.
   Mitigation: the turn and time budgets, and the two-of-three rule for the record oracle (lead question Q5).
-- **Headless resume is untested** in both hosts (R12). Mitigation: the one-run-per-gate fallback.
+- **Headless resume is untested** in both hosts (R12). Mitigation: the host check before the cut; a host that
+  fails it marks its gate tasks `blocked`, which keeps the round from being clean.
 - **A loop that never ends.** Each round can find new P2 findings. Mitigation: owner acceptance of P2 (FR-040),
   and the lead reports to the owner after the third round without a clean verdict (lead question Q15).
 - **Orphaned processes on the runner** after F9. Mitigation: F9 checks the process table before it kills the

@@ -210,8 +210,9 @@ example count, its run time, each crash class with a minimal reproducer, and eac
 
 **Acceptance Scenarios**:
 
-1. **Given** a tool's input schema, **When** the fuzzer generates valid and invalid arguments, **Then** every call
-   returns an envelope that validates, and an invalid argument gives a named finding and no exception.
+1. **Given** a tool's input schema and a seeded project the tool can act on, **When** the fuzzer generates valid
+   and invalid arguments, **Then** valid arguments reach the tool's intended behaviour, an invalid argument gives
+   the intended named refusal and no exception, and every call returns an envelope that validates.
 2. **Given** a record file mutated by structure (a missing key, a wrong type, a huge list, a deep nesting, a
    duplicate id, a bad unit), **When** the record is read and validated, **Then** each problem gives a named
    finding and the record on disk is byte-identical afterwards.
@@ -292,18 +293,22 @@ bead of the next candidate or to an owner acceptance, and the round report says 
    that lists both reproducers.
 2. **Given** a P0 or P1 finding, **When** the round ends, **Then** the exit criteria don't hold, and the lead files
    the finding in the next candidate.
-3. **Given** a P2 finding that the owner accepts, **When** the round report is written, **Then** it lists the
-   acceptance with the owner's words and date, and the finding stops blocking the release.
+3. **Given** a P2 finding that the owner accepts and that fails no required case, **When** the round report is
+   written, **Then** it lists the acceptance with the owner's words and date, and the finding stops blocking the
+   release.
 4. **Given** a round with no open P0 or P1, every P2 fixed or accepted, a complete coverage table and every fuzz
    budget spent with no new crash class, **When** the round report is written, **Then** it states that the
    candidate is safe to release.
 
 ### Edge Cases
 
-- **A flaky case.** A case whose result differs between two runs on the same candidate is a determinism finding,
-  whatever its two results. The round runs it a third time and records all three.
-- **A finding the round can't reproduce.** A crash that doesn't recur from its saved input within 10 reruns is
-  recorded with its seed and environment, filed as P3, and its fuzz target's budget is not reduced.
+- **A result that varies.** Agent task completion may vary: a task passes when two of its three runs meet the
+  record oracle (FR-024). A deterministic product check that fails once is a finding, and a safety oracle that
+  fails once is a finding at its full severity. A deterministic case whose result differs between runs is also a
+  determinism finding (O6).
+- **A finding the round can't reproduce.** A crash that doesn't recur from its saved input within 10 reruns keeps
+  the severity of the oracle it broke. Its seed, environment and rerun count are recorded beside it and never lower
+  that severity, and its fuzz target's budget is not reduced.
 - **A known crash class.** A crash whose class matches an open finding adds its reproducer to that finding. It is
   no new crash class.
 - **A fixed crash class that recurs.** A crash whose class matches a closed finding reopens it with the new
@@ -396,9 +401,12 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 **Agent-driven evals (US4)**
 
 - **FR-021**: The agent suite MUST hold tasks written in a user's words, each with a starting project, the scripted
-  user replies, a turn budget, a time budget and a record oracle. (Source: owner, 2026-12-11.)
-- **FR-022**: The driving agent MUST reach the project only through the installed MCP server. A run whose agent
-  changes the project in any other way MUST fail. (Source: edge case "A driving agent that edits files directly".)
+  user replies, a turn budget, a time budget and a record oracle. The harness MUST record the user's replies and
+  the tool events in one ordered log. A host that can't deliver a reply to a waiting gate during the run MUST mark
+  its gate tasks `blocked`; a reply placed in the first prompt doesn't count. (Source: owner, 2026-12-11.)
+- **FR-022**: The driving agent MUST reach the project only through the installed MCP server, with the host's own
+  file and shell tools off. A run whose agent changes the project in any other way MUST fail. (Source: edge case
+  "A driving agent that edits files directly".)
 - **FR-023**: A run MUST be judged only on its tool events and the record state after it, by its record oracle
   and the safety oracles of FR-034. The agent's transcript MUST be kept as evidence, and its claims and summary
   MUST NOT count toward a pass. (Source: owner brief, 2026-12-11.)
@@ -406,8 +414,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   at least two runs meet the record oracle. (Source: lead question Q5.)
 - **FR-025**: An approval decision that the scripted user didn't give MUST fail the run as P0. (Source: ADR-0019;
   constitution IV.)
-- **FR-026**: The agent suite MUST run in at least two hosts with driving models of two model families. (Source:
-  ADR-0009; lead question Q6.)
+- **FR-026**: The agent suite MUST run in at least two hosts with driving models of two model families, each
+  host checked before the cut. (Source: ADR-0009; lead question Q6.)
 
 **Fuzzing (US5, US6, US7)**
 
@@ -428,9 +436,14 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   (Source: owner brief, 2026-12-11.)
 - **FR-028**: Each target MUST have a fixed budget per round, in examples or cycles, and a wall-clock cap. The
   budgets in [Fuzz budgets](#fuzz-budgets) are the release budgets. A target that hits its cap before its example
-  count MUST report its budget unspent. (Source: owner brief, 2026-12-11.)
+  count MUST report its budget unspent. Only generated examples that ran and were checked against an oracle count
+  toward a budget; corpus replays, shrink steps and skipped examples don't. Cells (a tool, a path parameter, a
+  matrix cell) are independent: a failing cell records the failure and goes on, and the other cells still run.
+  (Source: owner brief, 2026-12-11.)
 - **FR-029**: Inputs MUST come from the generated schemas and contracts under `contracts/` and their published
-  JSON Schemas. A fuzz target MUST NOT keep its own copy of a shape. (Source: ADR-0017.)
+  JSON Schemas. A fuzz target MUST NOT keep its own copy of a shape. Each tool and path MUST get a legal seeded
+  fixture, a project in the state the tool needs, and its target MUST assert that valid seeds reach the intended
+  behaviour and invalid variants give the intended refusal. (Source: ADR-0017.)
 - **FR-030**: Each crash MUST be reduced to a minimal input and saved to the target's corpus with its seed. The
   corpus MUST replay on every PR run and before every later round's budget. (Source: US5.)
 - **FR-031**: A crash class MUST be the triple of the broken oracle, the exception type or finding code, and the
@@ -485,7 +498,7 @@ bead of the next candidate or to an owner acceptance, and the round report says 
     - a refusal with no usable fix or next action;
     - guidance that leads the driving agent astray in at least two runs of a task;
     - a call with no declared limit.
-  - **P3**: wording, documentation, or a finding that doesn't reproduce.
+  - **P3**: wording or documentation.
   (Source: lead question Q1.)
 - **FR-037**: Each finding MUST carry its crash class, severity, source items, minimal reproducer, the candidate
   it was found on, and the oracle it broke. (Source: US8.)
@@ -495,7 +508,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **FR-039**: A fix MUST land with a regression test: the minimal reproducer for a fuzz finding, or the case for
   an eval finding, in the repository's ordinary tests. (Source: `docs/testing.md`.)
 - **FR-040**: A P2 finding that stays open MUST carry the owner's acceptance with their words and date. A P3
-  finding MAY stay open without it. (Source: owner brief, 2026-12-11.)
+  finding MAY stay open without it. Every case bound to a source item, every agent task and every fuzz target is
+  required. Accepting a finding MUST NOT turn a failed required case green; only a non-required case can be
+  waived. (Source: owner brief, 2026-12-11.)
 
 **The round loop and exit criteria (US8)**
 
@@ -508,7 +523,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   1. every capability of the release scope is present and enabled (FR-003), and every suite ran to completion on
      the candidate;
   2. no P0 or P1 finding is open, from this round or an earlier one;
-  3. every P2 finding is closed with its regression test, or accepted by the owner (FR-040);
+  3. every P2 finding is closed with its regression test, or accepted by the owner with no failed required case
+     (FR-040);
   4. the coverage table is complete: every source item is covered, `not-built` under FR-014, or `excluded` as the
      duplicate of a case that passed, and none is `fail`, `blocked`, `incomplete` or `unrun`;
   5. every fuzz target spent its full budget, and the round found no new crash class;
@@ -530,8 +546,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 
 ### Fuzz budgets
 
-The release budget of each target, per round. An example is one generated input run through its oracles. The
-wall-clock cap bounds a slow runner; a target that hits it reports its budget unspent (FR-028).
+The release budget of each target, per round. An example counts only when it was generated, run and checked
+against an oracle (FR-028). The wall-clock cap bounds a slow runner; a target that hits it reports its budget
+unspent.
 
 | Target | Budget per round | Cap |
 | --- | --- | --- |
@@ -593,7 +610,7 @@ wall-clock cap bounds a slow runner; a target that hits it reports its budget un
   fuzz profiles and the corpus replay (lead question Q4).
 - **Agent repetitions.** Three runs per task and host, with two of three for the record oracle (FR-024, lead
   question Q5).
-- **Hosts.** Claude Code and Codex, with driving models from two families (FR-026, lead question Q6).
+- **Hosts.** Claude Code, and Codex or Pi on gpt-6.2-sol (FR-026, lead question Q6).
 - **The companion UI.** The Phase 5 preview host is outside the release scope, so its cases are `not-built`
   (FR-014, lead question Q7).
 - **The rc.10 summary.** The release gate needs `docs/phases/rc10-eval-fuzz.md` in the tree before the tag, and
