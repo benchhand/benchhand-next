@@ -311,25 +311,25 @@ def _affected_parts(
 ) -> tuple[tuple[str, ...], tuple[Finding, ...]]:
     """After design freeze, the changed, added and removed parts and every part a joint, an interface or an
     assembly step links to one of them, closed transitively over the sides that were read (FR-028). A side with a
-    reference that names no part adds every part it has and one finding (fail closed). Before freeze, none."""
+    reference that names no part adds every part it has and one finding (fail closed), even when no part changed;
+    a reference both sides name at the same place gives one finding. Before freeze, none."""
     if after.record.product.flow.frozen is None:
         return (), ()
     parts = set().union(*(_side_parts(side) for side in sides))
     affected = {key for key in (*impact.changed, *impact.additions, *impact.removals) if key in parts}
-    if not affected:
-        return (), ()
     groups: list[set[str]] = []
-    findings: list[Finding] = []
+    findings: dict[tuple[str | None, str | None, str | None], Finding] = {}
     for side in sides:
         linked, unresolved = _links(side)
         groups += linked
         if unresolved is not None:
             affected |= _side_parts(side)
             message = f"{unresolved.message}; every part of this side counts as affected"
-            findings.append(
-                unresolved.model_copy(update={"code": AFFECTED_PARTS_UNRESOLVED, "message": message})
+            findings.setdefault(
+                (unresolved.path, unresolved.pointer, unresolved.subject),
+                unresolved.model_copy(update={"code": AFFECTED_PARTS_UNRESOLVED, "message": message}),
             )
-    return tuple(sorted(_closure(affected, groups))), tuple(findings)
+    return tuple(sorted(_closure(affected, groups))), tuple(findings.values())
 
 
 def reopen(impact: Impact, before: Side | NoSide, after: Side | NoSide, table: StageTable) -> Reopened:

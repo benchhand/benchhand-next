@@ -343,6 +343,24 @@ def test_after_freeze_a_reference_that_names_no_part_makes_every_part_of_its_sid
     assert [(item.code, item.subject) for item in found.findings] == [(AFFECTED_PARTS_UNRESOLVED, subject)]
 
 
+def test_after_freeze_an_unresolved_reference_with_no_changed_part_makes_every_part_affected(
+    lamp_arm: Path,
+) -> None:
+    """The record compared with itself changes no part, so nothing seeds the closure; the reference that names no
+    part still proves no part unrelated, once for the two sides that name it at the same place."""
+    add_unlinked_part(lamp_arm)
+    flow(lamp_arm, frozen=FROZEN)
+    interfaces(lamp_arm, lambda data: data["interfaces"].append(clearance(["@ring-nowhere", "LMP-0002"])))
+    before, after = read_side(lamp_arm), read_side(lamp_arm)
+    impact = compared(lamp_arm, before, after)
+    assert (impact.changed, impact.additions, impact.removals) == ({}, (), ())
+    found = reopened(lamp_arm, impact, before, after)
+    assert found.affected_parts == (*LAMP_PARTS, UNLINKED)
+    assert [(item.code, item.subject) for item in found.findings] == [
+        (AFFECTED_PARTS_UNRESOLVED, "@ring-nowhere")
+    ]
+
+
 # --- the whole change set, never the cut payload (FR-056) -----------------------------------------------------
 
 
