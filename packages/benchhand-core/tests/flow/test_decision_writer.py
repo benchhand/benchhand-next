@@ -35,6 +35,9 @@ DIGEST = "ab" * 32
 DAY = datetime.date(2026, 10, 26).isoformat()
 BODY = "# Press-fit pivot pins\n\n## Context and Problem Statement\n\nEach pin has clearance to every part.\n"
 EDGE = {"from": "layout", "to": "parts"}
+DECLARED = frozenset(
+    {("layout_freeze", "layout", "parts")}
+)  # the one edge the writers of this module's flow declare
 
 
 def design(title: str = "Press-fit pivot pins", **front: Any) -> Decision:
@@ -62,7 +65,7 @@ def gate(**front: Any) -> Decision:
 
 
 def boundary(root: Path, writer: FlowDecisionWriter | None = None) -> WriteBoundary:
-    return WriteBoundary(root, writer or FlowDecisionWriter())
+    return WriteBoundary(root, writer or FlowDecisionWriter(DECLARED))
 
 
 def write(root: Path, decision: Decision, writer: FlowDecisionWriter | None = None) -> WriteOutcome:

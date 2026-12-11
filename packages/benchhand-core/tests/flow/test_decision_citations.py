@@ -75,7 +75,7 @@ def _detail_request() -> Any:
 def test_a_gate_decision_cites_the_acceptance_on_its_own_version(lamp_arm: Path, hybrid: Flow) -> None:
     context = _detail(lamp_arm, hybrid, intervals=_intervals(("DR-004", "v2"), ("DR-007", "v3")))
 
-    written = _front(_write(lamp_arm, decision_for_request(context, _detail_request())))
+    written = _front(_write(lamp_arm, decision_for_request(context, _detail_request()), context.flow))
 
     assert written.accepts_intervals == "DR-007"
     assert written.version == "v3"
@@ -95,7 +95,7 @@ def test_a_gate_decision_cites_the_highest_numbered_acceptance_on_its_version(
 def test_an_acceptance_on_an_earlier_version_is_never_cited(lamp_arm: Path, hybrid: Flow) -> None:
     context = _detail(lamp_arm, hybrid, intervals=_intervals(("DR-004", "v1"), ("DR-006", "v2")))
 
-    written = _front(_write(lamp_arm, decision_for_request(context, _detail_request())))
+    written = _front(_write(lamp_arm, decision_for_request(context, _detail_request()), context.flow))
 
     assert written.accepts_intervals is None
     assert written.version == "v3"  # the decision is still written: the gate's rule refuses the step
@@ -166,7 +166,7 @@ def test_a_gate_whose_own_entry_relaxes_its_mode_cites_the_decision_that_set_it(
     context = _gated(lamp_arm, hybrid, policy, Stage.analysis)
     request = _request(to="critique", version="v3", approval=APPROVAL)
 
-    written = _front(_write(lamp_arm, decision_for_request(context, request)))
+    written = _front(_write(lamp_arm, decision_for_request(context, request), context.flow))
 
     assert written.relaxation == "DR-010"
     expected = Channel.chat if mode == "chat" else Channel.auto
@@ -236,7 +236,9 @@ def test_a_release_approved_under_a_chat_mode_cites_the_decision_that_set_it(
 
     written = _front(
         _write(
-            lamp_arm, decision_for_request(context, _request(to="release", version="v3", approval=APPROVAL))
+            lamp_arm,
+            decision_for_request(context, _request(to="release", version="v3", approval=APPROVAL)),
+            context.flow,
         )
     )
 
@@ -282,7 +284,9 @@ def test_a_key_gates_decision_carries_the_relaxation_and_keeps_the_packet_in_evi
     }
     context = _gated(lamp_arm, hybrid, policy, Stage.analysis, evidence=(PACKET, SECOND_FILE))
 
-    written = _front(_write(lamp_arm, decision_for_request(context, _request(to="critique", version="v3"))))
+    written = _front(
+        _write(lamp_arm, decision_for_request(context, _request(to="critique", version="v3")), context.flow)
+    )
 
     assert written.approval is not None and written.approval.channel is Channel.auto
     assert written.relaxation == "DR-011"

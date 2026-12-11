@@ -23,8 +23,13 @@ A new gate decision is complete when it carries:
 
 The engine fills both from the request and the record; the writer refuses a gate decision that lacks one, or
 that names a transition where there is no edge, with a finding that carries a stable code, the decision file's
-path, the field's JSON pointer and the action that fixes it (FR-044). Whether the transition is one the flow
-declares is the interpreter's check (spec 012, FR-016).
+path, the field's JSON pointer and the action that fixes it (FR-044).
+
+The writer also refuses a gate decision whose gate and transition the loaded flow doesn't declare as an edge, naming
+both, with `decision.transition_undeclared` (FR-016). It takes the flow's edges (`declared_edges`) when it is built.
+A writer built without them knows no edge, so it refuses every gate decision that names a transition. A decision for
+one edge through a gate never stands for another edge through it (FR-017): the gate and both stages must match one
+declared edge.
 
 An update of a decision that exists (`render_update`) applies none of these rules, so a gate decision written in
 the 2.0.0 shape, which has neither field, still takes a retitle or a status change (FR-054, FR-013). The write
@@ -41,6 +46,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.record.decision_schema import GateDecision
 
+from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import KIND_CHANGED
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error, pointer
@@ -55,6 +61,9 @@ _TRANSITION_MISSING = "the gate decision names no transition, and only the relea
 _TRANSITION_ACTION = "Set transition to the declared edge the gate decision approves."
 _TRANSITION_UNDECLARED = "the release decision names a transition, and it sits on no edge"
 _TRANSITION_UNDECLARED_ACTION = "Remove transition from the release decision."
+_EDGE_UNDECLARED_ACTION = (
+    "Set transition to an edge the loaded flow declares through the gate, or record the gate on one."
+)
 _EVIDENCE_DIGEST_MISSING = "the gate decision carries no evidence_sha256"
 _EVIDENCE_DIGEST_ACTION = "Set evidence_sha256 to the evidence assessment's digest at the decision."
 _KIND_CHANGED = "an update keeps the decision's kind, and this one turns a decision into the other kind"
@@ -82,7 +91,25 @@ def _refusal(path: str, code: str, field: str, message: str, action: str) -> Gat
     return GateDecisionError(error(code, path, message, pointer=pointer(field), action=action))
 
 
-def _on_no_edge(front: GateDecision) -> bool:
+DeclaredEdges = frozenset[tuple[str, str, str]]
+"""Each edge of a flow that passes through a gate, as (gate, from stage, to stage)."""
+
+
+def declared_edges(flow: Flow) -> DeclaredEdges:
+    """The edges `flow` declares through a gate. An edge that passes through no gate has no decision."""
+    return frozenset(
+        (edge.gate, edge.from_.value, edge.to.value) for edge in flow.edges if edge.gate is not None
+    )
+
+
+def edge_of(front: GateDecision) -> tuple[str, str, str]:
+    """The (gate, from, to) of a gate decision with a transition; raises `AttributeError` for a transition built
+    around the schema that is not one."""
+    transition = front.transition
+    return front.gate, transition.from_.value, transition.to.value  # type: ignore[union-attr]
+
+
+def on_no_edge(front: GateDecision) -> bool:
     """The release decision: the gate and the stage are both `release`."""
     return front.gate == RELEASE and front.stage == RELEASE
 
@@ -97,15 +124,21 @@ def _transition_missing(path: str, action: str) -> GateDecisionError:
     return _refusal(path, "decision.transition_missing", "transition", _TRANSITION_MISSING, action)
 
 
-def _check_gate_fields(decision: Decision, path: str) -> None:
+def _edge_undeclared(path: str, front: GateDecision) -> GateDecisionError:
+    gate, start, end = edge_of(front)
+    message = f"the loaded flow declares no edge from {start} to {end} through gate {gate}"
+    return _refusal(path, "decision.transition_undeclared", "transition", message, _EDGE_UNDECLARED_ACTION)
+
+
+def _check_gate_fields(decision: Decision, path: str, edges: DeclaredEdges) -> None:
     front = decision.front
     if not isinstance(front, GateDecision):
         return
     if front.evidence_sha256 is None:
         raise _digest_missing(path, _EVIDENCE_DIGEST_ACTION)
-    if front.transition is None and not _on_no_edge(front):
+    if front.transition is None and not on_no_edge(front):
         raise _transition_missing(path, _TRANSITION_ACTION)
-    if front.transition is not None and _on_no_edge(front):
+    if front.transition is not None and on_no_edge(front):
         raise _refusal(
             path,
             "decision.transition_undeclared",
@@ -113,6 +146,8 @@ def _check_gate_fields(decision: Decision, path: str) -> None:
             _TRANSITION_UNDECLARED,
             _TRANSITION_UNDECLARED_ACTION,
         )
+    if front.transition is not None and edge_of(front) not in edges:
+        raise _edge_undeclared(path, front)
 
 
 def check_update(old: Decision, new: Decision, path: str) -> None:
@@ -129,7 +164,7 @@ def check_update(old: Decision, new: Decision, path: str) -> None:
     carried = (before.gate, before.stage, before.version) == (after.gate, after.stage, after.version)
     if after.evidence_sha256 is None and (before.evidence_sha256 is not None or not carried):
         raise _digest_missing(path, _UPDATE_ACTION)
-    if after.transition is None and not _on_no_edge(after) and (before.transition is not None or not carried):
+    if after.transition is None and not on_no_edge(after) and (before.transition is not None or not carried):
         raise _transition_missing(path, _UPDATE_ACTION)
 
 
@@ -137,15 +172,26 @@ def check_update(old: Decision, new: Decision, path: str) -> None:
 class FlowDecisionWriter:
     """The decision writer of the flow engine: the record store's rendering of a new decision file, and, for a
     new gate decision, the transition and the evidence digest the contract leaves optional for a record written
-    before them."""
+    before them. `edges` are the edges of the loaded flow (`declared_edges`); a transition outside them is refused."""
+
+    edges: DeclaredEdges = frozenset()
 
     def render(self, decision: Decision) -> tuple[str, str]:
         path, text = render_new_decision(decision)
-        _check_gate_fields(decision, path)
+        _check_gate_fields(decision, path, self.edges)
         return path, text
 
     def render_update(self, decision: Decision) -> tuple[str, str]:
         return render_new_decision(decision)
 
 
-__all__ = ["RELEASE", "FlowDecisionWriter", "GateDecisionError", "check_update"]
+__all__ = [
+    "RELEASE",
+    "DeclaredEdges",
+    "FlowDecisionWriter",
+    "GateDecisionError",
+    "check_update",
+    "declared_edges",
+    "edge_of",
+    "on_no_edge",
+]

@@ -112,6 +112,11 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
         "step.gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
         "edge": "the `from` and `to` Stage members of the recorded transition",
     },
+    "flow/decision_writer.py:_edge_undeclared": {
+        "gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
+        "start": "the `from` Stage member of the decision's transition",
+        "end": "the `to` Stage member of the decision's transition",
+    },
     "flow/limits.py:_depth_issue": {"MAX_YAML_DEPTH": "a count, the fixed YAML depth"},
     "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
     "flow/limits.py:over_byte_bound": {"MAX_TEXT_BYTES": "a count, the fixed text-read cap"},
@@ -174,6 +179,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     },
     "flow/decision_writer.py:_transition_missing": {
         "'decision.transition_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_writer.py:_edge_undeclared": {
+        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
     },
     "flow/decision_writer.py:_check_gate_fields": {
         "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"

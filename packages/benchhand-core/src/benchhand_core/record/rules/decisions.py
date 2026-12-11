@@ -18,9 +18,10 @@ from typing import Any
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import AcceptanceScope, Channel, GateDecision
 
+from benchhand_core.flow.decision_writer import DeclaredEdges, edge_of, on_no_edge
 from benchhand_core.flow.policy import GateMode, effective_gate_mode, undeclared_gates
 from benchhand_core.record import documents
-from benchhand_core.record.finding import Finding, error, info, pointer
+from benchhand_core.record.finding import Finding, error, info, pointer, warning
 from benchhand_core.record.model import Decision, Policy, Product, as_json
 from benchhand_core.record.store import RecordRead
 
@@ -277,12 +278,37 @@ def _auto_findings(decision: Decision, front: GateDecision) -> Finding | None:
 GateModes = Callable[[str], GateMode]
 
 
+def _transition_finding(decision: Decision, front: GateDecision, edges: DeclaredEdges) -> Finding | None:
+    """The finding for a gate decision's transition (FR-016, FR-017, FR-063): an error when the loaded flow doesn't
+    declare the decision's gate on that edge, so a decision for one edge through a gate never stands for another;
+    a warning for a gate on an edge with no transition, which authorises none. The release decision has none."""
+    path = documents.decision_path(decision.file_name)
+    if front.transition is None:
+        if on_no_edge(front):
+            return None
+        message = f"{decision.id} approves gate {front.gate} with no transition, so it authorises no edge"
+        return warning(
+            "decision.transition_missing", path, message, pointer="/transition", subject=decision.id
+        )
+    gate, start, end = edge_of(front)
+    if (gate, start, end) in edges:
+        return None
+    message = f"{decision.id} names the edge {start} to {end} through gate {gate}, which the loaded flow doesn't declare"
+    return error("decision.transition_undeclared", path, message, pointer="/transition", subject=decision.id)
+
+
 def _gate_findings(
-    decision: Decision, front: GateDecision, decisions: dict[str, Decision], modes: GateModes | None
+    decision: Decision,
+    front: GateDecision,
+    decisions: dict[str, Decision],
+    modes: GateModes | None,
+    edges: DeclaredEdges,
 ) -> Iterator[Finding]:
-    """The citations of a gate decision, and its approval. An approved gate whose resolved requirement is the user's
+    """The transition of a gate decision, its citations and its approval. An approved gate whose resolved requirement is the user's
     approval records one. The requirement is the decision writer's own (`GateMode.needs_approval`): an agent-owned
     step or an auto mode needs none. With no `modes` no gate's mode is known, and only the auto findings are made."""
+    if (finding := _transition_finding(decision, front, edges)) is not None:
+        yield finding
     for field in CITATIONS:
         yield from _citations(decision, front, field, decisions)
     if (finding := _auto_findings(decision, front)) is not None:
@@ -301,14 +327,16 @@ def _unreadable_decision(decision: Decision) -> Finding:
     return error("decision.reference", path, message, subject=decision.id)
 
 
-def _judged(decision: Decision, decisions: dict[str, Decision], modes: GateModes | None) -> list[Finding]:
+def _judged(
+    decision: Decision, decisions: dict[str, Decision], modes: GateModes | None, edges: DeclaredEdges
+) -> list[Finding]:
     """The findings of one gate decision. Reading it may raise when it was built around the schema: that is one
     `decision.reference` finding for this decision, and the next is judged."""
     front = decision.front
     if not isinstance(front, GateDecision):
         return []
     try:
-        return list(_gate_findings(decision, front, decisions, modes))
+        return list(_gate_findings(decision, front, decisions, modes, edges))
     except UNREADABLE:
         return [_unreadable_decision(decision)]
 
@@ -329,13 +357,17 @@ def _gate_modes(policy: Policy | None, asks_user: Mapping[str, bool]) -> GateMod
     return mode
 
 
-def check(read: RecordRead, asks_user: Mapping[str, bool] | None = None) -> list[Finding]:
+def check(
+    read: RecordRead, asks_user: Mapping[str, bool] | None = None, edges: DeclaredEdges | None = None
+) -> list[Finding]:
     """The decision references and approvals. With design/policy.yaml past a work bound no gate's mode is known, and
     no default stands in for it: the gate-approval check is named as skipped on the policy. `asks_user` is the loaded
     flow's `asks_user` per gate (`flow.policy.asks_user_by_gate`); a gate it doesn't name asks. A policy with an entry
     for a gate that map doesn't name, or any entry when no map is given, is no policy: the decision writer refuses it,
-    so it exempts nothing here either."""
+    so it exempts nothing here either. `edges` are the loaded flow's edges through a gate (`declared_edges`); with none
+    given no edge is declared, so every gate decision that names a transition is `decision.transition_undeclared`."""
     asks = asks_user or {}
+    declared = edges or frozenset()
     findings = [
         finding
         for path, document in _cited(read)
@@ -353,5 +385,5 @@ def check(read: RecordRead, asks_user: Mapping[str, bool] | None = None) -> list
         message = f"{GATE_APPROVAL_CHECK} skipped: {documents.POLICY.path} is past a work bound, so no gate's mode is known"
         findings.append(info("record.check_skipped", documents.POLICY.path, message))
     for decision in read.decisions.values():
-        findings.extend(_judged(decision, read.decisions, modes))
+        findings.extend(_judged(decision, read.decisions, modes, declared))
     return findings

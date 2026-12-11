@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from benchhand_core.flow.decision_writer import DeclaredEdges
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordMissingError, RecordTransactionError
 from benchhand_core.record.finding import Finding, info
@@ -119,10 +120,11 @@ def _at_legacy(finding: Finding) -> Finding:
 
 @dataclass(frozen=True)
 class _FlowInputs:
-    """What the record rules read from the loaded flow: each document's stage and each gate's `asks_user`."""
+    """What the record rules read from the loaded flow: each document's stage, each gate's `asks_user` and its declared edges."""
 
     stage_outputs: StageOutputs | None
     asks_user: Mapping[str, bool] | None
+    edges: DeclaredEdges | None
 
 
 def validate(
@@ -130,6 +132,7 @@ def validate(
     *,
     stage_outputs: StageOutputs | None = None,
     asks_user: Mapping[str, bool] | None = None,
+    edges: DeclaredEdges | None = None,
     legacy_record: bool = False,
 ) -> list[Finding]:
     """Every finding on the record of the project at `root`; an error blocks, a warning or info never does.
@@ -143,9 +146,12 @@ def validate(
     an approval through channel auto passes only where the gate's resolved approval requirement says none (FR-009).
     A gate the map doesn't name asks.
 
+    `edges` are the edges the loaded flow declares through a gate (`flow.decision_writer.declared_edges`): a gate
+    decision whose gate and transition match none is an error (FR-016, FR-017). With none given no edge is declared.
+
     `legacy_record` is the record-migration flag, decided at the edge: with it on, the sealed history under hw/ is
     read, and a project with no design/ has its prototype record under hw/ read where it lies."""
-    flow = _FlowInputs(stage_outputs, asks_user)
+    flow = _FlowInputs(stage_outputs, asks_user, edges)
     if (root / documents.DESIGN).is_dir():
         return _validated(root, read_record(root), flow, legacy_record)
     legacy = ProjectLayout(root, legacy_record=legacy_record).legacy_root
@@ -168,7 +174,7 @@ def _validated(
     if unsettled:  # an open, interrupted or changing transaction: the record is not judged, and never valid
         return [finding for found in unsettled for finding in found.findings()]
     findings = stage_documents.check(read, flow.stage_outputs)
-    findings.extend(decisions.check(read, flow.asks_user))
+    findings.extend(decisions.check(read, flow.asks_user, flow.edges))
     if not from_legacy:
         findings.extend(policy_scope.check(root, read))
     findings.extend(_part_rules(read))
