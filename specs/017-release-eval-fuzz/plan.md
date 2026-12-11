@@ -407,7 +407,7 @@ record oracle is a list of checks on the tool events and the record after the ru
 | A10 check | "Is the bracket ready to make?" | the checks ran, and no pass on a fact nobody produced |
 | A11 broken record | The project has a truncated part file. | a read tool event returned the finding that names the file, the file untouched |
 | A12 recheck | "Commit my changes." | the recheck stamp is current, or the commit refused with its fix |
-| A13 build and export | "Build the bracket and give me a STEP file." | a finished build job, the export recorded with its digest, and an inspection of the built part (analyze, agents CHK003) |
+| A13 build and export | "Build the bracket and give me a STEP file." | a finished build job, a build step that `freecad-runtime` executed in the provider host's trace, the export recorded with its digest, and an inspection of the built part (analyze, agents CHK003) |
 
 A task's prompt states what the user wants, never which tools to call, so the run measures the server's guidance.
 
