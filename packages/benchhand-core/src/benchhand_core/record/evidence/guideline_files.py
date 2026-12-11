@@ -30,9 +30,10 @@ from benchhand_core.record.evidence.guidelines import (
     Refusal,
     guideline_problems,
 )
+from benchhand_core.record.evidence.source import FileSource
 from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
-from benchhand_core.storage.inside import read_regular
-from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree
+from benchhand_core.storage.inside import PathOutsideRootError, read_regular
+from benchhand_core.storage.legacy import LegacyPathRefusedError
 
 LINKED = "is a symbolic link"
 NOT_A_FILE = "is not a regular file"
@@ -49,7 +50,7 @@ class Layer:
     shown: str = ""
     copies: bool = False
     shipped: bool = False
-    tree: LegacyTree | None = None  # a version snapshot's folder under hw/, `directory` its project path
+    tree: FileSource | None = None  # reads `directory`, its project path, from this source, not from the disk
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,10 @@ def _read(file: _File) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]
     (guidelines.py:251)."""
     try:
         raw = file.read()
-    except OSError:  # past the byte cap, not a regular file, a refused path, or unreadable
+    except (
+        OSError,
+        PathOutsideRootError,
+    ):  # past the byte cap, no regular file, a refused path, or unreadable
         return None, None, ("cannot read the file: it is not a regular file within the size cap",)
     try:
         data = parse_yaml(raw.decode("utf-8"))
@@ -118,24 +122,24 @@ def _path_files(directory: Path) -> list[_File]:
     ]
 
 
-def _legacy_names(tree: LegacyTree, folder: str) -> list[str]:
-    """The *.yaml names in the folder `folder` under hw/; none when it is absent, no folder, or refused."""
+def _source_names(tree: FileSource, folder: str) -> list[str]:
+    """The *.yaml names in the folder `folder` of `tree`; none when it is absent, no folder, a link, or refused."""
     try:
-        if tree.kind(folder) != "folder":
+        if tree.kind(folder) != "folder" or tree.is_link(folder):
             return []
         return [name for name in tree.names(folder) if name.endswith(".yaml")]
-    except OSError:  # a refused path, or one that does not list, holds no set
+    except (OSError, PathOutsideRootError):  # a refused path, or one that does not list, holds no set
         return []
 
 
-def _legacy_files(tree: LegacyTree, folder: str) -> list[_File]:
-    """The *.yaml files of the folder `folder` under hw/, each read through the legacy tree; a link or anything
-    but a regular file among them is refused."""
+def _source_files(tree: FileSource, folder: str) -> list[_File]:
+    """The *.yaml files of the folder `folder` of `tree`, each read through it; a link or anything but a regular
+    file among them is refused."""
     files = []
-    for name in _legacy_names(tree, folder):
+    for name in _source_names(tree, folder):
         rel = f"{folder}/{name}"
         try:
-            refused = None if tree.kind(rel) == "file" else NOT_A_FILE
+            refused = LINKED if tree.is_link(rel) else (None if tree.kind(rel) == "file" else NOT_A_FILE)
         except LegacyPathRefusedError:
             refused = LINKED
         except OSError:
@@ -147,7 +151,7 @@ def _legacy_files(tree: LegacyTree, folder: str) -> list[_File]:
 def _files(layer: Layer) -> list[_File]:
     if layer.tree is None:
         return _path_files(layer.directory)
-    return _legacy_files(layer.tree, layer.directory.as_posix())
+    return _source_files(layer.tree, layer.directory.as_posix())
 
 
 def _scan(layer: Layer) -> _Scan:
@@ -211,9 +215,8 @@ def discover(layers: Iterable[Layer]) -> GuidelineCatalog:
     return GuidelineCatalog(winners, frozenset(blocked | collisions), has_shipped, tuple(refused))
 
 
-def holds_shipped_copies(directory: Path, tree: LegacyTree | None = None) -> bool:
-    """Whether a version's snapshot copied shipped sets; with `tree`, `directory` is its project path under
-    hw/."""
+def holds_shipped_copies(directory: Path, tree: FileSource | None = None) -> bool:
+    """Whether a version's snapshot copied shipped sets; with `tree`, `directory` is its project path in it."""
     if tree is not None:
-        return any(name.startswith(SHIPPED_COPY) for name in _legacy_names(tree, directory.as_posix()))
+        return any(name.startswith(SHIPPED_COPY) for name in _source_names(tree, directory.as_posix()))
     return directory.is_dir() and any(directory.glob(f"{SHIPPED_COPY}*.yaml"))

@@ -25,9 +25,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import posixpath
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -67,8 +67,8 @@ from benchhand_core.record.evidence.guideline_files import Layer, holds_shipped_
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM, safe_name
-from benchhand_core.record.evidence.path_judge import judge_all
 from benchhand_core.record.evidence.paths import SEALED_ROOT, PathQuery, disposition_queries, entry_queries
+from benchhand_core.record.evidence.source import FileReader, FileSource, SealedNotReadError, WorkingTree
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
@@ -85,9 +85,6 @@ from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
     PathOutsideRootError,
-    inside,
-    read_regular,
-    sha256_regular,
 )
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import EntryKind, LegacyPathRefusedError, LegacyTree, legacy_tree
@@ -131,7 +128,7 @@ class _Manifest:
 UNREAD_MANIFEST = "does not read as a bundle manifest"
 
 
-def _manifest(tree: LegacyTree, directory: str) -> tuple[_Manifest | None, str | None]:
+def _manifest(tree: FileReader, directory: str) -> tuple[_Manifest | None, str | None]:
     """The manifest.json of the sealed project directory `directory`, checked against record/bundle-manifest, or
     why it is none. It is read once, and its files are not re-hashed (a changed seal is `version.verify`'s). A
     refused path raises its LegacyPathRefusedError."""
@@ -149,7 +146,7 @@ def _manifest(tree: LegacyTree, directory: str) -> tuple[_Manifest | None, str |
 
 
 def _refusal_recorded(
-    tree: LegacyTree, bundle: str, read: dict[str, FileState]
+    tree: FileReader, bundle: str, read: dict[str, FileState]
 ) -> tuple[_Manifest | None, str | None]:
     """`_manifest`, with a refused read recorded in `read` before the refusal propagates, so the inventory and
     the ledger never read that manifest again and credit what collection refused (FR-039)."""
@@ -161,7 +158,7 @@ def _refusal_recorded(
 
 
 def _bound(
-    tree: LegacyTree, bundle: str, version: str, version_sha: str, read: dict[str, FileState]
+    tree: FileReader, bundle: str, version: str, version_sha: str, read: dict[str, FileState]
 ) -> tuple[_Manifest | None, str | None]:
     """A check bundle's manifest, and why the bundle is not bound to this build: no result.json or manifest, a
     manifest that does not read, or another build (evidence.py:1185-1204). The manifest read is recorded in `read`,
@@ -179,7 +176,7 @@ def _bound(
     return manifest, problem
 
 
-def _collected(tree: LegacyTree, bundle: str) -> tuple[Any, str | None, bool]:
+def _collected(tree: FileReader, bundle: str) -> tuple[Any, str | None, bool]:
     """The parsed result.json of a bound check bundle, why it is not collected at all, and whether that is because
     it does not read (an OSError, a file past the text cap included). Otherwise it does not parse, or it is no
     required-check packet (no `expected` and `outcomes`; evidence.py:1185-1196). Only a collected packet enters
@@ -223,7 +220,7 @@ def _packet_invalid(bundle: str, message: str, code: str = "packet.invalid") -> 
     return Finding.model_validate({**data, "message": f"{bundle}: {message}"})
 
 
-def _bundle_folders(tree: LegacyTree, checks: str) -> tuple[list[str], str | None]:
+def _bundle_folders(tree: FileReader, checks: str) -> tuple[list[str], str | None]:
     """The entry names below the project folder `checks`, or why it is refused and nothing below it is read. A
     refused path raises its LegacyPathRefusedError."""
     kind = tree.kind(checks)
@@ -257,7 +254,7 @@ class _Collection:
 
 
 def _collect_bundle(
-    tree: LegacyTree, bundle: str, version: str, version_sha: str, found: _Collection
+    tree: FileReader, bundle: str, version: str, version_sha: str, found: _Collection
 ) -> None:
     manifest, problem = _bound(tree, bundle, version, version_sha, found.manifests)
     data: Any = None
@@ -278,7 +275,7 @@ def _collect_bundle(
     found.packets.append(Packet(bundle, manifest.sha256, data))
 
 
-def _collect(tree: LegacyTree, version: str, version_sha: str) -> _Collection:
+def _collect(tree: FileReader, version: str, version_sha: str) -> _Collection:
     """collect_packets, with one typed refusal per packet finding: UNSEALED for a checks folder that is refused,
     a bundle with no result.json or manifest, a manifest that does not read, a bundle bound to another build or a
     path the walk refuses (storage.path_refused); MALFORMED for a result.json that does not read or parse, is no
@@ -309,7 +306,7 @@ def _collect(tree: LegacyTree, version: str, version_sha: str) -> _Collection:
 
 
 def collect_packets(
-    tree: LegacyTree, version: str, version_sha: str
+    tree: FileReader, version: str, version_sha: str
 ) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[str, ...]]:
     """The packets sealed for `version` under hw/checks/<V>/<S>/result.json, and a packet.invalid finding for
     each bundle that has no result.json or manifest, is unreadable, no packet or bound to another build
@@ -327,7 +324,7 @@ class _Snapshot:
     store reads a record document: past `MAX_DOCUMENT_BYTES` RecordTooLargeError, an absent one
     RecordMissingError, a refused path or one that does not read RecordReadError."""
 
-    tree: LegacyTree
+    tree: FileReader
     path: str
 
     def text(self, rel: str) -> str:
@@ -386,7 +383,7 @@ def _snapshot_document(
     return document_from_text(documents.DocumentSpec(rel, contract, "yaml", model), text)
 
 
-def read_snapshot(tree: LegacyTree, snapshot: str, current: Record) -> Record:
+def read_snapshot(tree: FileReader, snapshot: str, current: Record) -> Record:
     """The record a version was built from, the project folder `snapshot` (hw/versions/<V>/record/), with the
     current ledgers and decisions, which a snapshot does not hold. A snapshot built at the prototype's
     record_version is upgraded in memory by migrate's rules, document by document. RecordError when a document
@@ -420,22 +417,32 @@ def read_snapshot(tree: LegacyTree, snapshot: str, current: Record) -> Record:
     )
 
 
-def current_models(root: Path) -> dict[str, FileState]:
+def _current_models(source: FileSource) -> dict[str, FileState]:
     """Project path -> state of each current design/parts/<PN>/model.py, the ones that do not read included."""
+    parts = f"{documents.DESIGN}/parts"
+    try:
+        names = source.names(parts)
+    except (OSError, PathOutsideRootError):  # no parts folder, or one that does not list, holds no model
+        return {}
     found = {}
-    for path in sorted((root / documents.DESIGN / "parts").glob("*/model.py")):
-        rel = path.relative_to(root).as_posix()
-        found[rel] = file_state(root, rel)
+    for name in names:
+        rel = f"{parts}/{name}/model.py"
+        if source.kind(rel) is not None:
+            found[rel] = _file_state(source, rel)
     return found
+
+
+def _geometry(source: FileSource) -> dict[str, str | None]:
+    return {
+        PurePosixPath(rel).parent.name: state.sha256
+        for rel, state in _current_models(source).items()
+        if state.sha256 is not None
+    }
 
 
 def current_geometry(root: Path) -> dict[str, str | None]:
     """PN -> sha256 of each current design/parts/<PN>/model.py that reads as a regular file (impact.py:698)."""
-    return {
-        PurePosixPath(rel).parent.name: state.sha256
-        for rel, state in current_models(root).items()
-        if state.sha256 is not None
-    }
+    return _geometry(WorkingTree(root))
 
 
 def version_geometry(manifest: dict[str, Any]) -> dict[str, str | None]:
@@ -455,7 +462,7 @@ class _Sides:
 
 
 def _staleness(
-    tree: LegacyTree, snapshot: str, current: Record, sides: _Sides, catalog_missing: bool
+    tree: FileReader, snapshot: str, current: Record, sides: _Sides, catalog_missing: bool
 ) -> tuple[ChangedSinceBuild | NotComputed, frozenset[str]]:
     """What changed between the built record and the current one (evidence.py:1695-1698), guideline sets
     included (manufacturing_intent.py:1235 reads a snapshot's own copies only), and the subjects a missing
@@ -506,43 +513,33 @@ _TEXT_CAPPED = (MANIFEST, "result.json")
 """The file names the reader parses as text: wherever they are cited, they are read through the text cap."""
 
 
-def _sha256(target: Path) -> str:
-    """The sha256 of the regular file `target`: a manifest or result.json read once through the text cap, so a
-    file collection refuses never enters the inventory; any other file streamed."""
-    if target.name in _TEXT_CAPPED:
-        return hashlib.sha256(read_regular(target, MAX_TEXT_BYTES)).hexdigest()
-    return sha256_regular(target)
-
-
-def _legacy_sha256(tree: LegacyTree, path: str) -> str:
-    """`_sha256` of the file `path` under hw/, read through the legacy tree."""
+def _hashed(source: FileReader, path: str) -> FileState:
+    """The sha256 of the normalized project path `path` read through `source`: a manifest or result.json once
+    through the text cap, so a file collection refuses never enters the inventory; any other file streamed."""
     if PurePosixPath(path).name in _TEXT_CAPPED:
-        return hashlib.sha256(tree.read(path, MAX_TEXT_BYTES)).hexdigest()
-    return tree.sha256(path)
-
-
-def _hashed(root: Path, tree: LegacyTree | None, path: str) -> FileState:
-    """The sha256 of the normalized project path `path`: under hw/ through the legacy tree, else through
-    `inside`, which follows a link that resolves inside the project."""
-    if not path.startswith(f"{SEALED_ROOT}/"):
-        return FileState(sha256=_sha256(inside(root, path)))
-    if tree is None:
-        return FileState(problem=NOT_LEGACY)
-    return FileState(sha256=_legacy_sha256(tree, path))
+        return FileState(sha256=hashlib.sha256(source.read(path, MAX_TEXT_BYTES)).hexdigest())
+    return FileState(sha256=source.sha256(path))
 
 
 def file_state(root: Path, path: str, tree: LegacyTree | None = None) -> FileState:
+    """`_file_state` of the working tree at `root`; a file under hw/ is read through `tree`, so a link on its path
+    is refused (storage.path_refused); with no tree it is not read."""
+    return _file_state(WorkingTree(root, tree), path)
+
+
+def _file_state(source: FileReader, path: str) -> FileState:
     """The sha256 of the regular file at the project path `path`, or why it cannot be read: an unnormalized
     path, one that resolves outside the project, a file that is not regular, a manifest or result.json past the
-    text cap, or a missing one (evidence.py:1261). The file is read once. A file under hw/ is read through
-    `tree`, so a link on its path is refused (storage.path_refused); with no tree it is not read."""
+    text cap, or a missing one (evidence.py:1261). The file is read once."""
     inside_record = path.startswith((f"{documents.DESIGN}/", f"{SEALED_ROOT}/"))
     if not inside_record or "\\" in path or posixpath.normpath(path) != path:
         return FileState(problem=f"is not a normalized path inside {documents.DESIGN}/ or {SEALED_ROOT}/")
     try:
-        return _hashed(root, tree, path)
+        return _hashed(source, path)
     except (FileNotFoundError, NotADirectoryError):
         return FileState(problem=MISSING)
+    except SealedNotReadError:
+        return FileState(problem=NOT_LEGACY)
     except LegacyPathRefusedError:
         return FileState(problem=REFUSED)
     except PathOutsideRootError:
@@ -555,32 +552,22 @@ def file_state(root: Path, path: str, tree: LegacyTree | None = None) -> FileSta
         return FileState(problem="does not read")
 
 
-def _raise_unless_missing(error: OSError) -> None:
-    """os.walk's onerror for a walk that fails closed: a folder that does not read stops it; a folder that does
-    not exist (the sources directory, or one removed during the walk) holds nothing."""
-    if not isinstance(error, FileNotFoundError):
-        raise error
-
-
-def _sources(root: Path, *, strict: bool = False) -> tuple[list[str], bool]:
+def _sources(source: FileSource, *, strict: bool = False) -> tuple[list[str], bool]:
     """(every file below the sources directory (evidence.py:1306-1313), whether the walk met an unsafe name). `strict`
     raises OSError for a folder that does not read, which the default walk skips. A sources directory that
     resolves outside the project, or can't be resolved, is not listed: it is itself the one path returned,
     which the inventory then refuses. A file or folder whose name `safe_name` refuses is not listed or entered;
     the walk reports it, and `_acceptance_files` records `UNSAFE_SOURCE`, which the inventory refuses."""
-    try:
-        inside(root, SOURCES_DIR)
-    except (PathOutsideRootError, OSError):
-        return [SOURCES_DIR], False
-    onerror = _raise_unless_missing if strict else None
     found: list[str] = []
     unsafe = False
-    for directory, folders, names in os.walk(root / SOURCES_DIR, onerror=onerror, followlinks=False):
-        rel = Path(directory).relative_to(root).as_posix()
-        refused = [name for name in (*folders, *names) if not safe_name(name)]
-        folders[:] = [name for name in folders if safe_name(name)]
-        found += [f"{rel}/{name}" for name in names if safe_name(name)]
-        unsafe = unsafe or bool(refused)
+    try:
+        for rel, folders, names in source.walk(SOURCES_DIR, strict=strict):
+            refused = [name for name in (*folders, *names) if not safe_name(name)]
+            folders[:] = [name for name in folders if safe_name(name)]
+            found += [f"{rel}/{name}" for name in names if safe_name(name)]
+            unsafe = unsafe or bool(refused)
+    except PathOutsideRootError:
+        return [SOURCES_DIR], False
     return found, unsafe
 
 
@@ -603,7 +590,7 @@ def _legacy(tree: LegacyTree | None, version: str) -> LegacyTree:
     return tree
 
 
-def sealed_manifest(tree: LegacyTree, version: str) -> _Manifest:
+def sealed_manifest(tree: FileReader, version: str) -> _Manifest:
     """The manifest.json of built `version`, read once. BuiltVersionError when it is not built or its manifest
     does not read; BuiltVersionRefusedError when the walk refuses its path."""
     rel = f"{SEALED_ROOT}/versions/{version}"
@@ -624,8 +611,7 @@ def sealed_manifest(tree: LegacyTree, version: str) -> _Manifest:
 
 
 def _acceptance_files(
-    root: Path,
-    tree: LegacyTree,
+    source: FileSource,
     record: RecordView,
     collected: _Collection,
     *,
@@ -634,10 +620,10 @@ def _acceptance_files(
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
     that exist and every file below the sources directory (`strict` as _sources). A bundle manifest packet
     collection read is taken from that read, not opened again (FR-039)."""
-    sources, unsafe = _sources(root, strict=strict)
+    sources, unsafe = _sources(source, strict=strict)
     wanted = cited_paths(record, collected.bound) | set(LEDGER_FILES) | set(sources)
     read = collected.manifests
-    files = {path: read[path] if path in read else file_state(root, path, tree) for path in sorted(wanted)}
+    files = {path: read[path] if path in read else _file_state(source, path) for path in sorted(wanted)}
     if unsafe:
         files[UNSAFE_SOURCE] = FileState(problem=UNSAFE_PROBLEM)
     return {
@@ -647,7 +633,7 @@ def _acceptance_files(
     }
 
 
-def _checks_refused(tree: LegacyTree, version: str) -> bool:
+def _checks_refused(tree: FileReader, version: str) -> bool:
     """Whether hw/checks or hw/checks/<V> exists as no directory, or its path is refused: it would read as
     holding no packets."""
     try:
@@ -660,17 +646,16 @@ def _checks_refused(tree: LegacyTree, version: str) -> bool:
     return False
 
 
-def _version_digest(root: Path, tree: LegacyTree | None, record: RecordView, version: str) -> VersionDigest:
+def _version_digest(source: FileSource, record: RecordView, version: str) -> VersionDigest:
     """Fails closed wherever the assessment's reading drops or skips an input: a check bundle collection refuses,
     a checks folder that is no directory, an unreadable sources folder (OSError) and an inventory path that does
     not read. A missing cited file is named in the refusal, a check file the ledger cites included: a refused
     check bundle doesn't stop the other citations being read. Each file is read once; no seal is re-hashed."""
-    tree = _legacy(tree, version)
-    manifest = sealed_manifest(tree, version)
-    if _checks_refused(tree, version):
+    manifest = sealed_manifest(source, version)
+    if _checks_refused(source, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    collected = _collect(tree, version, manifest.sha256)
-    files = _acceptance_files(root, tree, record, collected, strict=True)
+    collected = _collect(source, version, manifest.sha256)
+    files = _acceptance_files(source, record, collected, strict=True)
     found, _ = acceptance_inventory(record, collected.bound, files)
     missing = tuple(sorted(path for path, state in files.items() if state.problem == MISSING))
     if collected.refusals:
@@ -683,18 +668,38 @@ def _version_digest(root: Path, tree: LegacyTree | None, record: RecordView, ver
     return VersionDigest(digest=acceptance_digest(found))
 
 
+@contextmanager
+def _working_tree(root: Path, version: str, *, legacy_record: bool) -> Iterator[WorkingTree]:
+    """The working tree at `root`, whose sealed history under hw/ is read only with `legacy_record`:
+    BuiltVersionError with it off, so nothing under hw/ is opened."""
+    with legacy_tree(ProjectLayout(root, legacy_record=legacy_record)) as tree:
+        yield WorkingTree(root, _legacy(tree, version))
+
+
 def version_digest(root: Path, record: Record, version: str, *, legacy_record: bool = False) -> VersionDigest:
+    """`version_digest_from` the working tree at `root`. The sealed history under hw/ is read only with
+    `legacy_record`. BuiltVersionError as read_built_version."""
+    refuse_too_large(as_json(record.assembly))
+    try:
+        with _working_tree(root, version, legacy_record=legacy_record) as files:
+            return _version_digest(files, view(record), version)
+    except OSError:
+        return VersionDigest(refusal=DigestRefusal.UNFORMED)
+    except (ValueError, RecursionError):
+        return VersionDigest(refusal=DigestRefusal.MALFORMED)
+
+
+def version_digest_from(source: FileSource, record: Record, version: str) -> VersionDigest:
     """The acceptance digest (evidence_sha256) of built `version` for `record`, the current record of the project
-    at `root`: the inventory and digest `assess` forms, read with no git (FR-013). The ledger path refusals that
-    git decides stay the assessment's. No digest is formed when packet collection refuses a check bundle, when the inventory
-    cannot be formed, or when a file does not read, does not parse or is nested too deep (FR-026): the refusal says
-    which, and no partial digest is formed. The sealed history under hw/ is read only with `legacy_record`.
+    `source` holds: the inventory and digest `assess` forms, read with no git (FR-013). The ledger path refusals
+    that git decides stay the assessment's. No digest is formed when packet collection refuses a check bundle,
+    when the inventory cannot be formed, or when a file does not read, does not parse or is nested too deep
+    (FR-026): the refusal says which, and no partial digest is formed. Only `source` is read.
     BuiltVersionError as read_built_version; AssemblyTooLargeError, before anything is read, past the size budget
     (FR-055)."""
     refuse_too_large(as_json(record.assembly))
     try:
-        with legacy_tree(ProjectLayout(root, legacy_record=legacy_record)) as tree:
-            return _version_digest(root, tree, view(record), version)
+        return _version_digest(source, view(record), version)
     except OSError:
         return VersionDigest(refusal=DigestRefusal.UNFORMED)
     except (ValueError, RecursionError):
@@ -702,15 +707,14 @@ def version_digest(root: Path, record: Record, version: str, *, legacy_record: b
 
 
 def _built_version(
-    root: Path, tree: LegacyTree | None, record: Record, version: str, shipped_guidelines: Path | None
+    source: FileSource, record: Record, version: str, shipped_guidelines: Path | None
 ) -> BuiltVersion:
-    tree = _legacy(tree, version)
-    manifest = sealed_manifest(tree, version)
-    geometry = current_geometry(root)
-    collected = _collect(tree, version, manifest.sha256)
-    files = _acceptance_files(root, tree, view(record), collected)
-    verdicts = judge_all(root, ledger_queries(view(record)))
-    layers = [Layer(root / documents.GUIDELINES_DIR, documents.GUIDELINES_DIR)]
+    manifest = sealed_manifest(source, version)
+    geometry = _geometry(source)
+    collected = _collect(source, version, manifest.sha256)
+    files = _acceptance_files(source, view(record), collected)
+    verdicts = source.verdicts(ledger_queries(view(record)))
+    layers = [Layer(Path(documents.GUIDELINES_DIR), documents.GUIDELINES_DIR, tree=source)]
     shipped = [Layer(shipped_guidelines, "shipped", shipped=True)] if shipped_guidelines is not None else []
     layers += shipped
     guidelines = discover_guidelines(layers)
@@ -719,12 +723,12 @@ def _built_version(
     sides = _Sides(
         version_geometry(manifest.data),
         geometry,
-        discover_guidelines([Layer(snapshot_guidelines, copies=True, tree=tree)]),
+        discover_guidelines([Layer(snapshot_guidelines, copies=True, tree=source)]),
         guidelines,
         files,
     )
-    catalog_missing = holds_shipped_copies(snapshot_guidelines, tree) and not guidelines.has_shipped
-    staleness, affected = _staleness(tree, snapshot, record, sides, catalog_missing)
+    catalog_missing = holds_shipped_copies(snapshot_guidelines, source) and not guidelines.has_shipped
+    staleness, affected = _staleness(source, snapshot, record, sides, catalog_missing)
     return BuiltVersion(
         label=version,
         manifest_sha256=manifest.sha256,
@@ -745,19 +749,28 @@ def _built_version(
 def read_built_version(
     root: Path, record: Record, version: str, *, shipped_guidelines: Path | None, legacy_record: bool = False
 ) -> BuiltVersion:
-    """What the evidence of `record` (the current record of the project at `root`) reads about built
-    `version`, whose sealed history lies under hw/ and is read only with `legacy_record`, the record-migration
-    flag the edge decided: with it off, nothing under hw/ is opened and every version is not built.
-    BuiltVersionError when it is not built or its manifest does not read, BuiltVersionRefusedError when the walk
-    refuses its manifest's path. AssemblyTooLargeError, before anything is read, when `record` is past the size
-    budget (FR-055); a snapshot past it, or one whose path is refused, leaves the staleness not computed, with the
-    refusal as its reason.
+    """`read_built_version_from` the working tree at `root`, the current record's project, whose sealed history
+    lies under hw/ and is read only with `legacy_record`, the record-migration flag the edge decided: with it
+    off, nothing under hw/ is opened and every version is not built. BuiltVersionError as there."""
+    refuse_too_large(as_json(record.assembly))
+    with _working_tree(root, version, legacy_record=legacy_record) as files:
+        return _built_version(files, record, version, shipped_guidelines)
+
+
+def read_built_version_from(
+    source: FileSource, record: Record, version: str, *, shipped_guidelines: Path | None
+) -> BuiltVersion:
+    """What the evidence of `record` (the current record of the project `source` holds) reads about built
+    `version` from `source` alone (bhn-mol-opew.5; spec 013, FR-071): an edit to the working tree, or to any
+    file `source` does not serve, changes nothing. BuiltVersionError when it is not built or its manifest does not
+    read, BuiltVersionRefusedError when the walk refuses its manifest's path. AssemblyTooLargeError, before
+    anything is read, when `record` is past the size budget (FR-055); a snapshot past it, or one whose path is
+    refused, leaves the staleness not computed, with the refusal as its reason.
 
     `shipped_guidelines` is the directory of the shipped guideline sets the project's own sets override;
     None reads the project's sets only, so a build that resolved shipped sets reads as changed (stale, with
-    guideline.catalog_missing), never as unchanged. TODO: the shipped sets become a benchhand package asset
-    when the guideline catalog is ported (docs/design-plan.md, open items); until then the caller names
-    the directory."""
+    guideline.catalog_missing), never as unchanged. It is not part of the project, so it is read from disk
+    whatever `source` is. TODO: the shipped sets become a benchhand package asset when the guideline catalog is
+    ported (docs/design-plan.md, open items); until then the caller names the directory."""
     refuse_too_large(as_json(record.assembly))
-    with legacy_tree(ProjectLayout(root, legacy_record=legacy_record)) as tree:
-        return _built_version(root, tree, record, version, shipped_guidelines)
+    return _built_version(source, record, version, shipped_guidelines)
