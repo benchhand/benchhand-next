@@ -495,10 +495,14 @@ basis is cleared and it has no finding of severity error. A consumer reads that 
 | absent | present | none, or doesn't count | not cleared | `part.envelope_missing` (error), and the STEP's error if any | no |
 | absent | absent | none, or doesn't count | not cleared | both errors, and the STEP's error if any | no |
 
-A `model.py` or a STEP artifact that resolves outside the record root, or is not a regular file, gives `record.path_refused` (error, FR-080)
-and isn't read. The envelope then counts as absent, or the STEP doesn't count. The check settles the STEP first.
-When the STEP counts, the basis needs no envelope, so `model.py` isn't opened and can give no finding: the first
-row's "none" holds whatever `model.py` is.
+A STEP artifact that resolves outside the record root gives `record.path_refused` (error, FR-080), and one that is
+missing or is not a regular file gives `part.step_missing`; the STEP doesn't count. A `model.py` that is not a regular
+file is no envelope: it counts as absent, with no finding of its own and without blocking. The check settles the
+STEP first. When the STEP counts, the basis needs no envelope, so `model.py` isn't looked at and can give no finding:
+the first row's "none" holds whatever `model.py` is. _Superseded by bhn-uoc5._
+
+History: a `model.py` or a STEP artifact that resolved outside the record root, or was not a regular file, gave
+`record.path_refused` and wasn't read.
 
 **Supplier calibration (User Story 3)**
 
