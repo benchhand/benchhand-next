@@ -262,7 +262,8 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   headless, confirms that it lists only benchhand's tools, and resumes a session with a reply. A host that fails
   the resume marks its gate tasks `blocked` (spec FR-021). Every launch and resume reapplies the benchhand-only
   configuration with file and shell tools and project hooks off, from fixed argv (FR-022). Each host gets only its
-  own model credential, and the server an environment with none; the log keeps named fields only (FR-047).
+  own model credential, and the server an environment with none. Raw host streams go to a scratch file only, and the
+  log keeps named fields (FR-047).
 - **R13 Inventory sources.** Decision: spec items come from the headings and bullet ids (`### User Story`,
   numbered `**Given**` lines under Acceptance Scenarios, bullets under Edge Cases, `**FR-NNN**`, `**SC-NNN**`). A
   "Superseded by" item keeps its current text, and its "History:" part is cut before the digest. Register items

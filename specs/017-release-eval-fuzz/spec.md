@@ -618,7 +618,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 **Resilience of the harness (analyze, security review)**
 
 - **FR-047**: The agent harness MUST pass each host only its own credentials, and start the MCP server with an
-  environment that holds none. It MUST keep from host output only the named fields of the ordered log (FR-021).
+  environment that holds none. It MUST write raw host stdout and stderr only to a file under the run's scratch root,
+  never to live diagnostics or the round report, and keep only the named fields of the ordered log (FR-021).
   A host whose evidence can't be read that way MUST mark its runs `blocked`. The nightly and candidate smoke jobs
   MUST hold no model, provider or release secret, read access only, and no persisted checkout credential.
   (Source: SEC-001, SEC-007.)
