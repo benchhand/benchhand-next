@@ -217,6 +217,8 @@ UNREADABLE = [
     pytest.param(7, id="int"),
     pytest.param({}, id="dict"),
     pytest.param(PolicyScope.model_construct(before=GOOD, after=None), id="after None"),
+    pytest.param(PolicyScope.model_construct(before=GOOD), id="after not set"),
+    pytest.param(PolicyScope.model_construct(after=GOOD), id="before not set"),
     pytest.param(PolicyScope.model_construct(before=GOOD, after=[]), id="after list"),
     pytest.param(PolicyScope.model_construct(before=7, after=GOOD), id="before int"),
     pytest.param(PolicyScope.model_construct(before=GOOD, after="AB" * 32), id="after not lowercase hex"),
@@ -233,8 +235,18 @@ def test_a_scope_that_cannot_be_read_is_one_finding_and_no_hand_edit_verdict(
     (finding,) = _scoped_with(lamp_arm, {only: policy})
 
     assert (finding.code, finding.subject, finding.pointer) == ("decision.policy_scope", only, "/policy")
-    assert "unreadable" in finding.message
+    assert "cannot be read" in finding.message
     assert finding.path != POLICY
+
+
+@pytest.mark.parametrize("policy", UNREADABLE)
+def test_no_policy_file_means_no_scope_is_scanned_even_when_one_cannot_be_read(
+    lamp_arm: Path, legacy: Flow, policy: Any
+) -> None:
+    only = _set(lamp_arm, legacy, RigorChange(Rigor.regulated, "Regulated."))
+    (lamp_arm / POLICY).unlink()
+
+    assert _scoped_with(lamp_arm, {only: policy}) == []
 
 
 @pytest.mark.parametrize("policy", UNREADABLE)

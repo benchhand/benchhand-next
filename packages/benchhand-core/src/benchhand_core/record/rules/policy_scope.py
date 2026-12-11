@@ -36,6 +36,12 @@ from benchhand_core.record.model import Decision
 from benchhand_core.record.store import RecordRead
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+UNREADABLE = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    KeyError,
+)  # what reading a scope built around the schema raises
 
 
 @dataclass(frozen=True)
@@ -49,22 +55,27 @@ class _PolicyDecision:
 
 def _readable(scope: object) -> PolicyScope | None:
     """`scope`, when it is the generated `PolicyScope` and both its digests are 64 lowercase hex characters. A
-    record read through the schema always is; a value built around it may not be."""
+    record read through the schema always is; a value built around it may not, and may raise when read."""
     if not isinstance(scope, PolicyScope):
         return None
-    digests = (scope.before, scope.after)
-    return scope if all(isinstance(it, str) and _DIGEST.fullmatch(it) for it in digests) else None
+    return scope if all(_DIGEST.fullmatch(digest) for digest in (scope.before, scope.after)) else None
+
+
+def _policy_decision(decision: Decision) -> _PolicyDecision | None:
+    """The approving design decision that carries a `policy` value, or None for any other. Reading it may raise when
+    it was built around the schema: its scope is then one that can't be read, and the next decision is judged."""
+    try:
+        front = decision.front
+        if not isinstance(front, DesignDecision) or front.policy is None or not decision.approves:
+            return None
+        return _PolicyDecision(decision, _readable(front.policy))
+    except UNREADABLE:
+        return _PolicyDecision(decision, None)
 
 
 def _policy_decisions(read: RecordRead) -> list[_PolicyDecision]:
     """The approving design decisions that carry a `policy` value, by decision number."""
-    found = [
-        _PolicyDecision(decision, _readable(decision.front.policy))
-        for decision in read.decisions.values()
-        if isinstance(decision.front, DesignDecision)
-        and decision.front.policy is not None
-        and decision.approves
-    ]
+    found = [item for decision in read.decisions.values() if (item := _policy_decision(decision)) is not None]
     return sorted(found, key=lambda item: item.decision.id)
 
 
@@ -80,9 +91,7 @@ def _file_sha256(root: Path) -> str | None:
 
 def _unreadable(found: _PolicyDecision) -> Finding:
     decision = found.decision
-    message = (
-        f"{decision.id} carries a policy scope unreadable as a before and after sha256; it names no change"
-    )
+    message = f"{decision.id}'s policy scope cannot be read as a before and after sha256; it names no change"
     return error(
         "decision.policy_scope",
         documents.decision_path(decision.file_name),
@@ -127,8 +136,10 @@ def check(root: Path, read: RecordRead) -> list[Finding]:
     if documents.POLICY.path in read.refused_paths:
         return []
     now = _file_sha256(root)
+    if now is None:
+        return []
     decisions = _policy_decisions(read)
-    if now is None or not decisions:
+    if not decisions:
         return []
     unreadable = [_unreadable(found) for found in decisions if found.scope is None]
     return [*unreadable, *_chain(decisions), *_current(now, decisions[-1])]
