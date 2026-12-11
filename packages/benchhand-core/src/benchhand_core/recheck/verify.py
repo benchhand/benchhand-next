@@ -1,0 +1,294 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Recheck verify: whether the recheck stamp, ``.benchhand/recheck.json``, still binds the record it judges (spec
+013, FR-034 to FR-038, FR-048, FR-052, FR-060, FR-061, FR-063, FR-064, FR-072, FR-073, FR-077, FR-079; research
+R11).
+
+``verify`` reads one ``RecheckGit`` snapshot: the index tree in staged mode, HEAD's tree in committed mode. It
+reads the flow (``flow.stage`` and ``flow.recheck_from``) from that tree's ``design/product.yaml``, and the
+baseline's threshold from the baseline commit's, never from the working tree. The stamp itself is tool state
+outside the record, so it is read from its file. The record files that changed are the paths whose blob id
+differs between the stamp's manifest and the tree: added, edited and deleted. Neither the files' bytes nor their
+``sha256`` are read.
+
+The checks, in this order:
+
+- FR-063: the threshold. A judged ``recheck_from`` later than the baseline's is ``recheck.threshold_raised``, and
+  one that is missing or unknown is ``recheck.threshold_missing``. A baseline product record that can't be
+  read, or has no known ``recheck_from``, is ``recheck.baseline_unreadable``. With no baseline commit or no
+  product record in it there is no baseline, so no raise to check. The earlier of the two thresholds decides
+  whether the stage is at or after it, so a raise never exempts the change that makes it.
+- FR-034, FR-060: in staged mode, an untracked file the record folder doesn't ignore is
+  ``recheck.stray_file``. Committed mode never reads the working tree.
+- At or after the threshold a recheck is required, and then a missing stamp is ``recheck.stamp_missing``, a stamp
+  below the threshold, or neither at ``flow.stage`` nor the stage before it, is ``recheck.stamp_stage``, and a
+  stamp whose manifest differs from the tree is ``recheck.stamp_stale``, which lists the changed paths in sorted
+  order up to ``RECHECK_MAX_CHANGED_INPUTS`` and counts the rest (FR-052). Below the threshold none of these
+  three is emitted, because they depend on it.
+
+A failing verdict is the payload with status ``fail`` and its findings. A result with no verdict is one finding:
+``recheck.snapshot_moved`` and ``recheck.no_target`` (a committed verify of an unborn HEAD) are refusals;
+``recheck.malformed`` (a stamp or a product record that can't be read), ``recheck.read_limit``,
+``recheck.snapshot_unavailable`` and ``recheck.git_unavailable`` are errors (FR-064). Each finding has severity
+``error`` and a fixed message: none quotes Git's output or an OS error's text."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.recheck.verify_schema import (
+    BenchhandRecheckVerifyVerdictProvisional as RecheckVerdict,
+)
+from benchhand_contracts.models.recheck.verify_schema import RecheckMode, RecheckStatus
+from benchhand_contracts.models.record.common_schema import Stage
+
+from benchhand_core.recheck import limits
+from benchhand_core.recheck.git import READ_LIMIT, GitRefusal, RecheckGit, Snapshot, TrackedFile
+from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp
+from benchhand_core.record import documents
+from benchhand_core.record.finding import Severity
+from benchhand_core.record.formats import parse_yaml
+from benchhand_core.storage.inside import FileOverCapError, inside, read_regular
+
+__all__ = [
+    "BASELINE_UNREADABLE",
+    "MALFORMED",
+    "NO_TARGET",
+    "STAMP_MISSING",
+    "STAMP_STAGE",
+    "STAMP_STALE",
+    "THRESHOLD_MISSING",
+    "THRESHOLD_RAISED",
+    "RecheckMode",
+    "RecheckVerdict",
+    "verify",
+]
+
+STAMP_MISSING = "recheck.stamp_missing"
+STAMP_STALE = "recheck.stamp_stale"
+STAMP_STAGE = "recheck.stamp_stage"
+THRESHOLD_MISSING = "recheck.threshold_missing"
+THRESHOLD_RAISED = "recheck.threshold_raised"
+BASELINE_UNREADABLE = "recheck.baseline_unreadable"
+NO_TARGET = "recheck.no_target"
+MALFORMED = "recheck.malformed"
+
+_SUBJECT = "recheck"
+_ORDER = {stage: position for position, stage in enumerate(Stage)}
+_STAGE_NAMES = frozenset(stage.value for stage in Stage)
+_RERUN = "Run the recheck again, then stamp it with recheck.stamp"
+
+
+class _Stop(Exception):
+    """Ends a verify with its one finding and no verdict."""
+
+    def __init__(self, finding: Finding) -> None:
+        super().__init__(finding.code)
+        self.finding = finding
+
+
+@dataclass(frozen=True)
+class _Flow:
+    stage: Stage
+    recheck_from: Stage | None
+
+
+def verify(root: Path, mode: RecheckMode) -> RecheckVerdict | Finding:
+    """The verdict on the project at ``root`` in ``mode``, or the one finding that gives no verdict. It reads
+    Git and the stamp file and changes nothing."""
+    try:
+        return _verdict(root, mode)
+    except _Stop as stop:
+        return stop.finding
+
+
+def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
+    git = RecheckGit(root)
+    snapshot = _snapshot(git, mode)
+    judged = _judged_flow(git, snapshot)
+    findings: list[Finding] = []
+    baseline = _baseline_threshold(git, snapshot.baseline_commit, findings)
+    threshold = _threshold(judged, baseline, findings)
+    if snapshot.stray_files:
+        findings.append(_stray(snapshot.stray_files))
+    required = threshold is not None and _ORDER[judged.stage] >= _ORDER[threshold]
+    changes: dict[str, str] = {}
+    if required:
+        changes = _stamp_findings(root, snapshot.files, judged.stage, threshold, findings)
+    shown = list(changes)[: limits.RECHECK_MAX_CHANGED_INPUTS]
+    return RecheckVerdict.model_validate(
+        {
+            "mode": mode,
+            "required": required,
+            "status": _status(findings, required=required),
+            "changed_inputs": shown,
+            "changed_inputs_omitted": len(changes) - len(shown),
+            "findings": [finding.to_wire() for finding in findings],
+        }
+    )
+
+
+def _status(findings: list[Finding], *, required: bool) -> RecheckStatus:
+    if findings:
+        return RecheckStatus.fail
+    return RecheckStatus.pass_ if required else RecheckStatus.not_required
+
+
+def _snapshot(git: RecheckGit, mode: RecheckMode) -> Snapshot:
+    captured = (
+        git.capture_committed(documents.DESIGN)
+        if mode is RecheckMode.committed
+        else git.capture_staged(documents.DESIGN)
+    )
+    if isinstance(captured, GitRefusal):
+        raise _Stop(captured.finding())
+    if captured.tree is None:
+        message = "HEAD has no commit yet, so there is no committed record to judge; commit it, or verify the staged one"
+        raise _Stop(_finding(NO_TARGET, message))
+    return captured
+
+
+def _read(git: RecheckGit, file: TrackedFile) -> bytes:
+    data = git.read(file)
+    if isinstance(data, GitRefusal):
+        raise _Stop(data.finding())
+    return data
+
+
+def _flow_of(data: bytes) -> _Flow | None:
+    """The flow of a product record's bytes, None when they hold none. This is the one boundary of that read:
+    any failure to parse the record or to find its stage means the record is unreadable (fail closed). A
+    ``recheck_from`` that is missing or names no stage is None in the flow."""
+    try:
+        flow = parse_yaml(data.decode())["flow"]
+        threshold = flow.get("recheck_from")
+        return _Flow(Stage(flow["stage"]), Stage(threshold) if threshold in _STAGE_NAMES else None)
+    except Exception:  # noqa: BLE001 - any failure to read the flow refuses (fail closed)
+        return None
+
+
+def _judged_flow(git: RecheckGit, snapshot: Snapshot) -> _Flow:
+    file = next((file for file in snapshot.files if file.path == documents.PRODUCT.path), None)
+    flow = None if file is None else _flow_of(_read(git, file))
+    if flow is None:
+        message = f"{documents.PRODUCT.path} in the judged tree can't be read as a record with a flow stage"
+        raise _Stop(_finding(MALFORMED, message, path=documents.PRODUCT.path))
+    return flow
+
+
+def _baseline_threshold(git: RecheckGit, commit: str | None, findings: list[Finding]) -> Stage | None:
+    """The baseline commit's ``recheck_from``. None means no baseline: no commit, or no product record in it.
+    A product record that is there and can't give a threshold adds ``recheck.baseline_unreadable``."""
+    if commit is None:
+        return None
+    file = git.file_at(commit, documents.PRODUCT.path)
+    if isinstance(file, GitRefusal):
+        raise _Stop(file.finding())
+    if file is None:
+        return None
+    flow = _flow_of(_read(git, file))
+    if flow is None or flow.recheck_from is None:
+        message = (
+            f"{documents.PRODUCT.path} of the baseline commit has no readable flow.recheck_from to compare"
+        )
+        findings.append(_finding(BASELINE_UNREADABLE, message, path=documents.PRODUCT.path))
+        return None
+    return flow.recheck_from
+
+
+def _threshold(judged: _Flow, baseline: Stage | None, findings: list[Finding]) -> Stage | None:
+    """The earlier of the judged and the baseline threshold, and the findings of FR-063's threshold checks."""
+    if judged.recheck_from is None:
+        message = "flow.recheck_from is missing or names no stage"
+        findings.append(_finding(THRESHOLD_MISSING, message, path=documents.PRODUCT.path))
+    elif baseline is not None and _ORDER[judged.recheck_from] > _ORDER[baseline]:
+        message = f"flow.recheck_from {judged.recheck_from} is later than the baseline's {baseline}"
+        findings.append(_finding(THRESHOLD_RAISED, message, path=documents.PRODUCT.path))
+    known = [stage for stage in (judged.recheck_from, baseline) if stage is not None]
+    return min(known, key=_ORDER.__getitem__, default=None)
+
+
+def _stray(paths: tuple[str, ...]) -> Finding:
+    message = f"{len(paths)} untracked file(s) under {documents.DESIGN}/, first {sorted(paths)[0]}; add or ignore them"
+    return _finding(STRAY_FILE, message)
+
+
+def _stamp_findings(
+    root: Path, files: tuple[TrackedFile, ...], stage: Stage, threshold: Stage | None, findings: list[Finding]
+) -> dict[str, str]:
+    """Add the stamp's findings to ``findings``; the changed paths of a stale stamp, each with how it changed."""
+    stamp = _read_stamp(root)
+    if stamp is None:
+        message = f"there is no recheck stamp at {STAMP_PATH}, and a recheck is required at stage {stage}"
+        findings.append(
+            _finding(STAMP_MISSING, message, path=STAMP_PATH, action="Stamp the record with recheck.stamp")
+        )
+        return {}
+    wrong_stage = _stage_finding(stamp.stage, stage, threshold)
+    if wrong_stage is not None:
+        findings.append(wrong_stage)
+    changes = _changes(stamp, files)
+    if changes:
+        findings.append(_stale(changes))
+    return changes
+
+
+def _read_stamp(root: Path) -> RecheckStamp | None:
+    """The stamp file, None when there is none. A file that can't be read or isn't a stamp is ``recheck.malformed``
+    and one past ``RECHECK_MAX_FILE_BYTES`` is ``recheck.read_limit``."""
+    try:
+        data = read_regular(inside(root, STAMP_PATH), limits.RECHECK_MAX_FILE_BYTES)
+    except FileNotFoundError:
+        return None
+    except FileOverCapError:
+        message = "The recheck stamp is larger than the read limit RECHECK_MAX_FILE_BYTES allows."
+        raise _Stop(GitRefusal(READ_LIMIT, message).finding()) from None
+    except (OSError, ValueError):
+        raise _Stop(_finding(MALFORMED, "the recheck stamp can't be read", path=STAMP_PATH)) from None
+    try:
+        return RecheckStamp.model_validate_json(data)
+    except ValueError:
+        raise _Stop(_finding(MALFORMED, "the recheck stamp is not a valid stamp", path=STAMP_PATH)) from None
+
+
+def _stage_finding(stamped: Stage, stage: Stage, threshold: Stage | None) -> Finding | None:
+    """The stamp's stage must be ``flow.stage`` or the stage before it (the gate just passed), and not below the
+    threshold."""
+    behind = _ORDER[stage] - _ORDER[stamped]
+    if threshold is not None and _ORDER[stamped] < _ORDER[threshold]:
+        message = f"the stamp's stage {stamped} is below flow.recheck_from {threshold}"
+    elif behind not in (0, 1):
+        message = f"the stamp's stage {stamped} is neither flow.stage {stage} nor the stage before it"
+    else:
+        return None
+    return _finding(STAMP_STAGE, message, path=STAMP_PATH, action=_RERUN)
+
+
+def _changes(stamp: RecheckStamp, files: tuple[TrackedFile, ...]) -> dict[str, str]:
+    """Each path whose blob id differs between the stamp's manifest and the tree, with how it differs, sorted by
+    path. The whole manifest is compared; the cut at ``RECHECK_MAX_CHANGED_INPUTS`` shortens the finding only."""
+    stamped = {path: entry.blob for path, entry in stamp.manifest.items()}
+    current = {file.path: file.blob for file in files}
+    changes = {path: "added" for path in current.keys() - stamped.keys()}
+    changes |= {path: "deleted" for path in stamped.keys() - current.keys()}
+    changes |= {path: "edited" for path in current.keys() & stamped.keys() if current[path] != stamped[path]}
+    return dict(sorted(changes.items()))
+
+
+def _stale(changes: dict[str, str]) -> Finding:
+    shown = list(changes.items())[: limits.RECHECK_MAX_CHANGED_INPUTS]
+    listed = ", ".join(f"{kind} {path}" for path, kind in shown)
+    more = f", and {len(changes) - len(shown)} more" if len(changes) > len(shown) else ""
+    message = f"the recheck stamp predates {len(changes)} record file(s): {listed}{more}"
+    return _finding(STAMP_STALE, message, path=STAMP_PATH, action=_RERUN)
+
+
+def _finding(code: str, message: str, *, path: str | None = None, action: str | None = None) -> Finding:
+    fields: dict[str, Any] = {"code": code, "severity": Severity.error, "message": message}
+    fields |= {"path": path} if path is not None else {"subject": _SUBJECT}
+    return Finding.model_validate(fields | ({"action": action} if action is not None else {}))
