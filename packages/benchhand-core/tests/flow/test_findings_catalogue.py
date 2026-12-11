@@ -412,6 +412,43 @@ def test_the_catalogue_holds_every_flow_code_and_nothing_defines_one_elsewhere()
     assert missing_codes(_trees(), catalogue) == []
 
 
+RECORD_RULES = "benchhand-core/src/benchhand_core/record/rules/"
+SPEC_012 = PACKAGES.parent / "specs" / "012-decisions-approvals" / "spec.md"
+CITATION_CODES = {
+    "decision.reference": "record/rules/decisions.py",
+    "decision.not_approving": "record/rules/decisions.py",
+    "decision.intervals_version": "record/rules/decisions.py",
+    "decision.policy_scope": "record/rules/policy_scope.py",
+}
+
+
+def _literal_sites(code: str) -> set[str]:
+    """The source files that hold `code` as a whole string literal."""
+    return {
+        name
+        for name, tree in _trees().items()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and node.value == code
+    }
+
+
+@pytest.mark.parametrize("code", sorted(CITATION_CODES))
+def test_the_decision_citation_codes_are_record_rule_codes_the_spec_catalogues(code: str) -> None:
+    """Spec 012 FR-072 lists the codes; they are `decision.*` codes, no flow code, so the flow catalogue holds none
+    and the record rules emit them."""
+    sites = _literal_sites(code)
+
+    assert CODE.fullmatch(code) and not is_flow_code(code)
+    assert f"benchhand-core/src/benchhand_core/{CITATION_CODES[code]}" in sites
+    assert f"`{code}`" in SPEC_012.read_text(encoding="utf-8")
+    assert code not in _catalogue_constants(_parse(CATALOGUE)).values()
+
+
+@pytest.mark.parametrize("code", ["decision.intervals_version", "decision.policy_scope"])
+def test_the_new_decision_citation_codes_are_emitted_from_the_record_rules_only(code: str) -> None:
+    assert {name for name in _literal_sites(code) if not name.startswith(RECORD_RULES)} == set()
+
+
 def test_no_flow_code_is_assembled_at_run_time() -> None:
     faults = [f"{name}: {fault}" for name, tree in _trees().items() for fault in built_codes(tree)]
     assert faults == []

@@ -33,6 +33,7 @@ from benchhand_core.record.rules import (
     evidence_cells,
     interfaces,
     nesting,
+    policy_scope,
     role_checks,
     stage_documents,
     trials,
@@ -168,6 +169,8 @@ def _validated(
         return [finding for found in unsettled for finding in found.findings()]
     findings = stage_documents.check(read, flow.stage_outputs)
     findings.extend(decisions.check(read, flow.asks_user))
+    if not from_legacy:
+        findings.extend(policy_scope.check(root, read))
     findings.extend(_part_rules(read))
     if read.matrix is not None:
         findings.extend(_verification(root, read.matrix, read.requirements, legacy_record))

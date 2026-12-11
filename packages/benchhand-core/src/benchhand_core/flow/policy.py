@@ -34,7 +34,8 @@ every list's messages, each once, in the order first given, and holds only when 
 `standard` no rigor list runs.
 
 `PolicyService.set` makes one change, writes one decision record for it through the write boundary and its
-`DecisionWriter`, with design/policy.yaml as the commit's effect (FR-030, FR-061). `benchhand policy set` is its only
+`DecisionWriter`, with design/policy.yaml as the commit's effect (FR-030, FR-061). The decision's `policy` scope holds
+the sha256 of the file before and after the change, which Validate checks (spec 012, FR-052). `benchhand policy set` is its only
 caller outside tests (spec 009). The change refuses what the load would refuse, and writes nothing then. It makes
 the change on the bytes its write session read, which the commit checks again (FR-061).
 
@@ -52,6 +53,7 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import errno
+import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -60,7 +62,7 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.flow.activation_schema import GatePolicyFacts
-from benchhand_contracts.models.record.decision_schema import DesignDecision, Status1
+from benchhand_contracts.models.record.decision_schema import DesignDecision, PolicyScope, Status1
 from benchhand_contracts.models.record.policy_schema import Mode, Rigor
 
 from benchhand_core.flow.boundary import (
@@ -421,10 +423,21 @@ def _body(change: PolicyChange) -> str:
     return "\n\n".join(lines) + "\n\n" + _BODY_QUOTE + quoted + "\n"
 
 
-def _decision(change: PolicyChange, today: datetime.date) -> Decision:
-    """The design decision that holds `change`. The write boundary gives it its id."""
+def _sha256(raw: bytes | None) -> str:
+    """The sha256 of `raw`, the bytes of design/policy.yaml; an absent file hashes as empty bytes (FR-052)."""
+    return hashlib.sha256(raw or b"").hexdigest()
+
+
+def _decision(change: PolicyChange, today: datetime.date, scope: PolicyScope) -> Decision:
+    """The design decision that holds `change`, with the sha256 pair of the policy file before and after it as its
+    `policy` scope (FR-052). The write boundary gives it its id."""
     front = DesignDecision(
-        id="DR-001", kind="design", title=_title(change), date=today.isoformat(), status=Status1.accepted
+        id="DR-001",
+        kind="design",
+        title=_title(change),
+        date=today.isoformat(),
+        status=Status1.accepted,
+        policy=scope,
     )
     return Decision(slug=_SLUG, front=front, body=_body(change))
 
@@ -603,7 +616,8 @@ class PolicyService:
         changed, findings = _read(text.encode("utf-8"), declared)
         if findings:  # the contract's own check of the new text, after the change's checks passed
             return PolicyChangeOutcome(None, None, _capped(findings, self.limits))
-        written = session.commit(_decision(change, today), {POLICY: text})
+        scope = PolicyScope(before=_sha256(session.state.files[POLICY]), after=_sha256(text.encode("utf-8")))
+        written = session.commit(_decision(change, today, scope), {POLICY: text})
         if not written.written:
             return PolicyChangeOutcome(None, None, written.findings, written)
         effective = _effective(declared, changed, self.mode_override)
