@@ -84,12 +84,13 @@ MATERIAL_PROPERTIES: dict[str, tuple[str, ...]] = {
     "refractive_index": ("ratio",),
 }
 # Mechanical properties change with temperature, so they resolve only at the operating temperature when it is
-# known. Temperatures themselves (heat deflection, glass transition) do not.
+# known. Temperatures themselves (heat deflection, glass transition) do not. The fu/fy ratio and the elongations
+# are tested at a temperature too (selection.py:81 at reference_commit 412b5d9).
 TEMPERATURE_QUALIFIED = frozenset(
     name
     for name, dimensions in MATERIAL_PROPERTIES.items()
     if {"stress", "energy_per_area", "energy_per_length"} & set(dimensions)
-) | {"elongation_at_yield", "elongation_at_break"}
+) | {"fu_fy_ratio", "elongation_at_yield", "elongation_at_break"}
 # The material form whose properties describe a part shaped by a route kind; other kinds take stock.
 FORM_OF_KIND = {
     "fdm": materials_schema.Form.printed,
