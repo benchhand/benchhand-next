@@ -360,10 +360,11 @@ def _auto(context: RequestContext, gate: str) -> tuple[Approval, str]:
 
 
 def _relaxation(context: RequestContext, gate: str) -> str | None:
-    """The decision that set the gate's mode, when the mode is not `ask` and the step asks (FR-051). A gate the
-    policy doesn't hold, an agent-owned step and a mode that cites no decision give None."""
+    """The decision that set the gate's mode, whenever the resolved mode is not `ask` (FR-051): on a step that asks,
+    an agent-owned step and the release alike. It changes who must approve in no case. A gate the policy doesn't
+    hold and a mode that cites no decision give None."""
     found = None if context.policy is None else context.policy.gates.get(gate)
-    if found is None or not found.asks_user or found.mode is Mode.ask:
+    if found is None or found.mode is Mode.ask:
         return None
     return found.decision
 
@@ -414,6 +415,7 @@ def _release(context: RequestContext, request: TransitionRequest) -> Decision:
         stage=RELEASE,
         version=request.version,
         evidence=list(context.evidence) or None,
+        relaxation=_relaxation(context, RELEASE),
         approval=approval,
         body="Approved by the user.",
     )

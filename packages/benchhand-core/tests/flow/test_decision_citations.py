@@ -39,6 +39,7 @@ from .test_decision_request import (
     _front,
     _load,
     _policy,
+    _refused,
     _request,
     _write,
     _write_policy,
@@ -205,16 +206,52 @@ def test_no_policy_file_cites_no_relaxation(lamp_arm: Path, hybrid: Flow) -> Non
     assert front.relaxation is None
 
 
-def test_an_agent_owned_step_under_a_relaxed_default_cites_no_relaxation(
+def test_an_agent_owned_step_under_a_relaxed_default_cites_the_decision_that_set_the_mode(
     lamp_arm: Path, hybrid: Flow
 ) -> None:
-    """The mode applies only to a human step that asks (spec 001, FR-074), so nothing was relaxed."""
+    """The citation follows the resolved mode on every path; the step still needs no approval (FR-051, FR-074)."""
     context = _gated(lamp_arm, hybrid, {"default": "auto", "decision": "DR-012"}, Stage.detail)
+    assert context.policy is not None and context.policy.mode("detail").mode is Mode.auto
 
     front = _front(decision_for_request(context, _request(to="bom", version="v3")))
 
     assert front.approval is not None and front.approval.by == "the flow profile marks the step agent-owned"
-    assert front.relaxation is None
+    assert front.relaxation == "DR-012"
+
+
+def test_an_agent_owned_step_under_an_ask_default_cites_no_relaxation(lamp_arm: Path, hybrid: Flow) -> None:
+    context = _detail(lamp_arm, hybrid)
+
+    assert _front(decision_for_request(context, _request(to="bom", version="v3"))).relaxation is None
+
+
+def test_a_release_approved_under_a_chat_mode_cites_the_decision_that_set_it(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    policy = {"gates": {"release": {"mode": "chat", "decision": "DR-013"}}}
+    _write_policy(lamp_arm, {"policy_version": 1} | policy)
+    loaded = _policy(lamp_arm, hybrid)
+    assert loaded.mode("release").mode is Mode.chat
+    context = RequestContext(hybrid, loaded, Stage.release, [], DIGEST, DAY)
+
+    written = _front(
+        _write(
+            lamp_arm, decision_for_request(context, _request(to="release", version="v3", approval=APPROVAL))
+        )
+    )
+
+    assert written.gate == "release" and written.relaxation == "DR-013"
+    assert written.approval is not None and written.approval.channel is Channel.chat
+
+
+def test_a_release_still_needs_the_approval_under_a_chat_mode(lamp_arm: Path, hybrid: Flow) -> None:
+    policy = {"gates": {"release": {"mode": "chat", "decision": "DR-013"}}}
+    _write_policy(lamp_arm, {"policy_version": 1} | policy)
+    context = RequestContext(hybrid, _policy(lamp_arm, hybrid), Stage.release, [], DIGEST, DAY)
+
+    refusal = _refused(lamp_arm, context, _request(to="release", version="v3"))
+
+    assert refusal.finding.code == "decision.approval_missing"
 
 
 def test_a_relaxed_mode_that_cites_no_decision_leaves_the_relaxation_absent(
