@@ -56,8 +56,9 @@ crash-class signature and the oracles get unit tests under `tools/eval/tests/`, 
 
 **Target Platform**: macOS arm64 and Linux x86_64, the platforms of the install smoke in the design plan. The round
 runs on the owner's Mac. Supplemental Linux checks come from CI's `tests` job in `ci.yml`, on the checkout at the
-exact tag, in the run that `release-candidate.yml` makes on the tag and in the nightly schedule run. They are
-distinct from the installed-wheel round evidence; each shard uploads its JUnit XML as `junit-shard-<N>` (B8). F5
+exact tag, in the run that `release-candidate.yml` makes on the tag. That run is the Linux evidence for the
+candidate. The nightly schedule run tests wheels built from `main`, and is early warning only, never candidate
+evidence. Both are distinct from the installed-wheel round evidence; each shard uploads its JUnit XML as `junit-shard-<N>` (B8). F5
 and F6 need both, because case-insensitive names and lock behaviour differ between them, and a missing Linux
 result for either on the tag's run is `unrun`.
 
@@ -195,14 +196,18 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   and gets a strategy in `tests/fuzz/conftest.py` built from the same schema. Each cell is its own test, on a seeded
   fixture project per tool or path. An oracle failure is recorded with its example and the cell goes on, so a
   first failure doesn't end the cell's budget; the shrink to a minimal input runs afterwards from the recorded
-  example. The target counts only the examples that ran through an oracle check (spec FR-028).
+  example. The target counts only the examples checked against every oracle that applies; an example with an applicable
+  check left unobserved is `incomplete` (spec FR-028).
 - **R2 Where the system under test runs.** Decision: pytest and `hypothesis` are installed into the candidate's
   fresh environment beside the wheels, and the suites run from a scratch copy of `tests/eval/` and `tests/fuzz/`.
   F1 calls the in-process debug entry (spec 014 FR-019) for 90% of its examples, and a long-lived stdio session for
   the rest, restarted after a crash. Rationale: one process start per example would cost about a second, and the
   budget of F1 alone would take days. The stdio share still covers framing and the transport.
-- **R3 The installed-build guard.** Decision: `tests/eval/conftest.py` and `tests/fuzz/conftest.py` fail the
-  session when any `benchhand*` module's `__file__` lies outside the environment's `site-packages`, and clear
+- **R3 The installed-build guard.** Decision: in an installed-wheel run (the round, the candidate workflow and the
+  nightly run), `tests/eval/conftest.py` and `tests/fuzz/conftest.py` fail the session when any `benchhand*`
+  module's `__file__` lies outside the environment's `site-packages`. The PR shards and the exact-tag checkout job
+  test the checkout and skip the guard. The guard turns on when `BENCHHAND_EVAL_INSTALLED=1` is set; the round, the
+  candidate workflow and the nightly job set it. In an installed-wheel run the conftests also clear
   `PYTHONPATH` and `VIRTUAL_ENV` as `tests/_rc_wheels.py` does (FR-002).
 - **R4 The harness version.** Decision: the round runs the harness of the candidate's own tag, so a round is
   reproducible from the tag alone. When that harness has a bug, the lead may run a later harness commit, and the
@@ -410,9 +415,10 @@ A nightly failure is a finding draft for the lead, and no failing nightly blocks
 2. The review lane, of another model family, checks each finding: that its retained evidence shows the failure (a
    replay that passes doesn't discard it; spec, edge cases), that
    its severity follows FR-036, and that it isn't a harness fault. It writes its verdict into the draft.
-3. The lead files each confirmed finding as a bead: labels `release:0.3.0` and `rc.N+1`, parent the next
-   candidate's cut bead, the reproducer's corpus path, and the source item ids. A harness fault becomes a bead on
-   the harness instead, with the same labels.
+3. The lead files each confirmed finding as a bead with the reproducer's corpus path and the source item ids.
+   When the round isn't clean, the bead takes the labels `release:0.3.0` and `rc.N+1` and the next candidate's cut
+   bead as its parent. When the round is clean, an accepted P2 or P3 goes to the release backlog without the
+   `release:0.3.0` label (FR-038). A harness fault becomes a bead on the harness instead, labelled the same way.
 4. The lead writes each bead id back into the round report. A P2 that the owner accepts carries the owner's words
    and date there (FR-040).
 5. Each fix lands with its regression test (FR-039): the corpus file for a fuzz finding, a case for an eval finding.
@@ -464,6 +470,7 @@ Each step is one or more beads under the implement step, sized for one lane. All
 | B6 | the simple suite and the four journeys | B2, B3 |
 | B7 | the agent tasks and `run-host.sh` | B3 |
 | B8 | `report.py`, `findings.py`, `just eval-round`, the CI and nightly wiring with the `junit-shard-<N>` artifacts, the `eval_smoke` marker and its trusted command | B4 to B7 |
+| B9 | amend `docs/release/candidates.md`: from rc.10, reviewed fixes merge while sign-off is pending, and sign-off gates the next tag and the stable promotion | none |
 
 The spec 014 MCP server may not be on `main` when B4 and B6 start. F1's in-process half and the CLI cases do not
 need it, and the stdio half and the MCP cases are written against spec 014. A candidate without it fails the

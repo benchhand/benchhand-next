@@ -61,3 +61,8 @@ SPDX-License-Identifier: MPL-2.0
   - Linux CI is supplemental evidence (Target Platform).
   - F7 runs per tool family.
   The three items stay ticked.
+- Critique delta 2 (2026-12-11) found three more, and the lead closed them:
+  - the filing guide's step 3 splits clean-round findings;
+  - R1 counts only examples checked against every oracle that applies;
+  - R3's guard covers installed-wheel runs only, and the nightly job is early warning, not candidate evidence.
+  The release-doc amendment is build step B9.
