@@ -162,7 +162,7 @@ class Tool:
 
     @property
     def envelope_artifact(self) -> tuple[str, str] | None:
-        """(path below hw/, sha256) of the solid a known envelope cites, else None: a name has no geometry."""
+        """(path below design/, sha256) of the solid a known envelope cites, else None: a name has no geometry."""
         if not isinstance(self.envelope, Mapping) or self.envelope.get("status") != "known":
             return None
         for source in self.envelope.get("sources") or ():
@@ -1494,8 +1494,8 @@ def validator_findings(
 # --------------------------------------------------------------------------- direction frame (FR-028)
 
 DIRECTION_FRAME = "assembly.direction_frame"
-# STUB(bhn-05iz): spec 009's limit registry gives the axis tolerance: the largest distance of a unit direction
-# from a unit axis still read as along that axis (research R14).
+# A fixed bound, not a setting: the largest distance of a unit direction from a unit axis still read as along that
+# axis (research R14).
 AXIS_TOLERANCE = 1e-6
 _UNIT_AXES: tuple[Vec, ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
