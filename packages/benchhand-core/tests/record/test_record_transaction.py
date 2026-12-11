@@ -32,7 +32,7 @@ from typing import Any
 import pytest
 from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
-from benchhand_core.flow.decisions import RecordStoreDecisionWriter
+from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordTransactionError
 from benchhand_core.record.model import as_json
@@ -817,7 +817,7 @@ def boundary_write(root: Path, text: str) -> tuple[WriteOutcome, dict[str, bytes
     refuses, such as a settle that meets a live record writer, read nothing: its refusal is the outcome."""
     with contextlib.ExitStack() as stack:
         try:
-            session = stack.enter_context(WriteBoundary(root, RecordStoreDecisionWriter()).write([PRODUCT]))
+            session = stack.enter_context(WriteBoundary(root, FlowDecisionWriter()).write([PRODUCT]))
         except RecordError as refused:
             findings = tuple(refused.findings())
             return WriteOutcome(None, findings), {}, [finding.code for finding in findings]
@@ -972,7 +972,7 @@ import dataclasses, fcntl, json, sys
 from pathlib import Path
 
 from benchhand_core.flow.boundary import WriteBoundary
-from benchhand_core.flow.decisions import RecordStoreDecisionWriter
+from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record import documents, store
 
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
@@ -1005,7 +1005,7 @@ while sys.stdin.readline() == "go\n":  # one turn per line; the parent closes th
             mine = dataclasses.replace(source, slug=slug, front=source.front.model_copy(update={"id": key}))
             transaction.write(*store.render_new_decision(mine))
     else:
-        with WriteBoundary(root, RecordStoreDecisionWriter()).write([product]) as session:
+        with WriteBoundary(root, FlowDecisionWriter()).write([product]) as session:
             print("held", flush=True)
             assert sys.stdin.readline() == "proceed\n"
             text = session.state.files[product].decode() + f"# {slug}\n"

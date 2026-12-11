@@ -8,8 +8,8 @@
 A `DecisionWriter` renders a decision the write boundary has given its id: the decision file's path and
 text. It reads no file. The boundary owns every check against the live record: it refuses an id a decision
 file already holds with `flow.write.conflict`, naming the file, both before and after it renders. It puts the
-text into its commit and writes it, so the commit, not the writer, decides which call gets an id. Spec 16's
-decision writer (AP-1) replaces the default through the engine's argument.
+text into its commit and writes it, so the commit, not the writer, decides which call gets an id. The engine's
+argument takes the writer: the flow engine's is `FlowDecisionWriter` (spec 012, AP-1).
 
 `update_decision` changes a decision that exists: its title, its status, and its slug. It is one write boundary
 session, so one record transaction under the project lock. A title change takes the slug of the new title unless
@@ -100,16 +100,25 @@ class DecisionWriter(Protocol):
         """The project-relative path and the text of `decision`'s new file."""
         ...
 
+    def render_update(self, decision: Decision) -> tuple[str, str]:
+        """The project-relative path and the text of the file that replaces an existing decision's, which keeps
+        its id. A rule that only a new decision meets is not applied: a decision written before it still updates."""
+        ...
+
 
 @dataclass(frozen=True)
 class RecordStoreDecisionWriter:
     """The Phase 2 default: the record store's rendering of a new decision file, which checks the front matter
     and the file name and reads no file.
 
-    STUB(bhn-6en6): spec 16's decision writer replaces this default."""
+    `FlowDecisionWriter` (`flow.decision_writer`) is the flow engine's writer: it adds the rules of a new gate
+    decision (spec 012, FR-015, FR-032)."""
 
     def render(self, decision: Decision) -> tuple[str, str]:
         return render_new_decision(decision)
+
+    def render_update(self, decision: Decision) -> tuple[str, str]:
+        return self.render(decision)
 
 
 # --- the update ------------------------------------------------------------------------------------------
