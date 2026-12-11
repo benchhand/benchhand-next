@@ -438,7 +438,7 @@ Reviewed fixes merge to `main` while N's sign-off is pending, and the next tag a
 (lead question Q14). After a clean round, accepted P2 and P3 findings go to the release backlog with no candidate
 cut for them, and the stable release `bhn-bn3w.1` promotes candidate N with no unrelated change.
 
-The round report has these sections: Identity, Plan, Results by suite, Coverage by spec and by kind, Fuzz budgets
+The round report has these sections: Manifest, Plan, Results by suite, Coverage by spec and by kind, Fuzz budgets
 spent, Findings, Accepted findings, Verdict.
 
 ## Build order

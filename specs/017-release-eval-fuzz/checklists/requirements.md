@@ -43,3 +43,9 @@ SPDX-License-Identifier: MPL-2.0
   because they are the boundaries the round runs against. It names no harness library; the plan picks them.
 - No [NEEDS CLARIFICATION] marker: each open choice has a default, recorded under Assumptions and listed for the
   lead with a recommended answer (Q1 to Q16).
+- Critique round 1 (2026-12-11) reopened "Requirements are testable and unambiguous", "Scope is clearly bounded"
+  and "All functional requirements have clear acceptance criteria". The recheck ticked them again. The
+  [release scope](../spec.md#release-scope) is a frozen list. Every case has an independent expectation and an
+  `incomplete` result (FR-034). The loop has one order (FR-044). The exit rules keep agent variation, product
+  checks and safety failures apart (edge cases, FR-040). The budgets and memory caps become fixed numbers when
+  the dry run freezes them before rc.10 (FR-028).

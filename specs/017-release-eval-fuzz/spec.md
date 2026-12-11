@@ -523,7 +523,7 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 
 - **FR-041**: Each candidate from rc.10 on MUST get one full round: every suite, every journey, every agent task
   and every fuzz budget. A round MUST NOT reuse a result of an earlier candidate. (Source: owner, 2026-12-11.)
-- **FR-042**: A round MUST write its report to `docs/phases/rcN-eval-fuzz.md`, with the identity of FR-004, the
+- **FR-042**: A round MUST write its report to `docs/phases/rcN-eval-fuzz.md`, with the manifest of FR-004, the
   coverage table, each finding with its bead, the fuzz budgets spent, and the exit verdict. (Source: cut bead
   `bhn-bn3w.3`.)
 - **FR-043**: A candidate is safe to release only when its round meets all of these:
@@ -583,7 +583,7 @@ it reports its budget unspent.
 - **Fuzz target**: one boundary, its input generator, its oracles and its budget.
 - **Crash class**: the broken oracle, the exception type or finding code, and the innermost benchhand frame or tool.
 - **Finding**: one crash class or failed case, with severity, reproducers, source items and its bead.
-- **Round**: one candidate's full run of every suite, with its identity, results, findings and exit verdict.
+- **Round**: one candidate's full run of every suite, with its manifest, results, findings and exit verdict.
 
 ## Success Criteria *(mandatory)*
 
