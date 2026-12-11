@@ -217,8 +217,8 @@ def known_thickness(value: float) -> dict[str, object]:
 
 
 def test_a_cutting_step_whose_approval_states_a_coating_is_unknown(lamp_arm: Path) -> None:
-    """STUB(bhn-h0b4.speckit.implement.2): the record can't state a stock's coating, so a cutting approval that names
-    a coating is never a pass, even when everything else about it covers the step."""
+    """IR-065: a stock coating the record doesn't state stays unknown, so a cutting approval that names a coating is
+    never a pass, even when everything else about it covers the step."""
     sheet = approval(
         "tst_sheet",
         operations=["cut"],

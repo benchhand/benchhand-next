@@ -13,7 +13,7 @@ namespace Records.ManufacturingSelection;
 /** Whole candidate routes compared together: architecture, per-part material profile and complete route with capabilities, an evaluation of every mandatory requirement, the changes each introduces, cost and lead time at quantity, maintenance, evidence confidence, pros, cons and tradeoffs. A mandatory fail eliminates a candidate and an unknown keeps it conditional; preferences rank only feasible candidates. A final recommendation needs the confirming decision; the selection never writes product records */
 @summary("benchhand material, process and architecture selection (design/manufacturing/selection.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-selection.schema.json")
-@extension("x-version", "1.1.0")
+@extension("x-version", "1.2.0")
 @extension(
   "allOf",
   #[
@@ -214,6 +214,15 @@ model step {
 
   provider?: "local" | "outsourced";
   purchase?: Part.purchase;
+
+  /** The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating ("none" for uncoated stock) */
+  @minProperties(1)
+  stock?: {
+    @extension("x-dimension", "length")
+    thickness?: Common.quantity_fact;
+
+    coating?: Common.text_fact;
+  };
 }
 
 /** Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under design/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it */

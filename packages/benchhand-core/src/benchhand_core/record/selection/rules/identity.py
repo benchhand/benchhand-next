@@ -16,6 +16,7 @@ from typing import Any
 from benchhand_contracts.models.common import quantity_schema
 from benchhand_contracts.models.record import common_schema, part_schema
 from benchhand_contracts.models.record import manufacturing_capabilities_schema as capabilities_schema
+from benchhand_contracts.models.record import manufacturing_selection_schema as selection_schema
 
 from benchhand_core.record import units
 from benchhand_core.record.selection.rules.context import PartView, Step
@@ -125,7 +126,8 @@ def _same_step(operation: part_schema.Operation, step: Step) -> bool:
 def recorded_stock(view: PartView, index: int) -> part_schema.Stock | None:
     """The stock the record's operation at route position `index` cuts, when the candidate is the recorded route
     and the step is that operation: the same capability, the same provider and a stock that names the same
-    material profile. A stock that names no profile has an unknown scope, so it states no stock; neither does a
+    material profile. Any thickness or coating the step itself declares must agree with that stock. A stock
+    that names no profile has an unknown scope, so it states no stock; neither does a
     candidate on another route or a step of another shop: another operation's stock never stands in for it."""
     if not recorded_route(view) or view.part is None or view.part.intent is None:
         return None
@@ -136,14 +138,41 @@ def recorded_stock(view: PartView, index: int) -> part_schema.Stock | None:
     stock = setup.stock if setup is not None else None
     if stock is None or not isinstance(stock.material_profile, str):
         return None
-    return stock if stock.material_profile == view.cpart.material_profile else None
+    if stock.material_profile != view.cpart.material_profile:
+        return None
+    return stock if _declared_stock_agrees(view.cpart.route[index].stock, stock) else None
+
+
+def _same_thickness(declared: object, recorded: object) -> bool:
+    if not isinstance(declared, common_schema.QuantityFact2) or not isinstance(
+        recorded, common_schema.QuantityFact2
+    ):
+        return False
+    return _covers(declared.value, recorded.value) and _covers(recorded.value, declared.value)
+
+
+def _same_coating(declared: object, recorded: object) -> bool:
+    if not isinstance(declared, common_schema.TextFact2) or not isinstance(recorded, common_schema.TextFact2):
+        return False
+    return bool(text_key(declared.value)) and text_key(declared.value) == text_key(recorded.value)
+
+
+def _declared_stock_agrees(declared: selection_schema.Stock | None, recorded: part_schema.Stock) -> bool:
+    """Whether the stock the candidate's step declares is the stock the record states. A step that declares no
+    stock defers to the record; a declared thickness or coating that is unknown, or differs from the record's,
+    leaves the stock the step cuts unknown, so the record's stock never stands in for it."""
+    if declared is None:
+        return True
+    if declared.thickness is not None and not _same_thickness(declared.thickness, recorded.thickness):
+        return False
+    return declared.coating is None or _same_coating(declared.coating, recorded.coating)
 
 
 def stock_coating(stock: part_schema.Stock | None) -> str | None:
-    """The coating of the stock a cutting step cuts, or None when the record states none.
-    # STUB(bhn-h0b4.speckit.implement.2): the contract's setup.stock has no coating field, so the record can't
-    state one and the coating of every stock stays unknown. Read it here once the contract carries it."""
-    return None
+    """The coating of the stock a cutting step cuts, or None when the record states none: an absent coating and
+    one the record states as unknown both stay unknown."""
+    coating = stock.coating if stock is not None else None
+    return coating.value if isinstance(coating, common_schema.TextFact2) else None
 
 
 def _show(quantity: Quantity) -> str:

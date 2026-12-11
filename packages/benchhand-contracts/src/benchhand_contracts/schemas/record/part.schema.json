@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/part.schema.json",
   "title": "benchhand part record (design/parts/<PN>/part.yaml)",
   "description": "One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.",
-  "x-version": "1.5.0",
+  "x-version": "1.6.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -1717,6 +1717,10 @@
             "thickness": {
               "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity_fact"
+            },
+            "coating": {
+              "description": "the stock's coating or film, \"none\" for uncoated stock; a cutting approval must name the same",
+              "$ref": "common.schema.json#/$defs/text_fact"
             },
             "state": {
               "$ref": "common.schema.json#/$defs/text"
