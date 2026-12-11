@@ -216,7 +216,7 @@ def current_read_side(root: Path, read: RecordRead) -> Side | NoSide:
     return replace(found, findings=(*findings, *found.findings), parts=_read_parts(read, findings))
 
 
-def _is_label(version: str) -> bool:
+def is_version_label(version: str) -> bool:
     """Whether `version` is a version label (record/common `version`), which a path may be built from."""
     try:
         Version.model_validate(version)
@@ -312,7 +312,7 @@ def version_side(root: Path, current: Record, version: str, *, legacy_record: bo
 
     STUB(bhn-bhx6m): reads the prototype's version folder through spec 007's `read_snapshot` and
     `version_geometry` until spec 003's sealed-version reader replaces them."""
-    if not _is_label(version):
+    if not is_version_label(version):
         return _not_a_label(version)
     with legacy_tree(ProjectLayout(root, legacy_record=legacy_record)) as tree:
         return _version_side(tree, current, version)

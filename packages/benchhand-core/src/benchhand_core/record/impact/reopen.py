@@ -45,7 +45,7 @@ from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.view import items, mapping
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.impact.compare import Impact
-from benchhand_core.record.impact.sides import NoSide, Side
+from benchhand_core.record.impact.sides import NoSide, Side, is_version_label
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import ASSEMBLY, Occurrence
 from benchhand_core.record.selection.occurrences import INTERFACES, Placement, occurrence_of
@@ -153,12 +153,19 @@ def proposed_recheck_from(
 
 def _under_record_root(path: str) -> tuple[str, ...] | None:
     """The path components of `path` under the current record's root or a sealed version's record folder, or
-    None when it lies under neither."""
-    parts = PurePosixPath(path).parts
+    None when it lies under neither. A path with an empty, `.` or `..` component, or whose version component is
+    no version label, lies under neither (fail closed)."""
+    parts = tuple(path.split("/"))
+    if any(part in ("", ".", "..") for part in parts):
+        return None
     if parts[: len(_CURRENT_ROOT)] == _CURRENT_ROOT:
         return parts[len(_CURRENT_ROOT) :]
     versions = len(_SEALED_VERSIONS)
-    if parts[:versions] == _SEALED_VERSIONS and parts[versions + 1 : versions + 2] == ("record",):
+    if (
+        parts[:versions] == _SEALED_VERSIONS
+        and parts[versions + 1 : versions + 2] == ("record",)
+        and is_version_label(parts[versions])
+    ):
         return parts[versions + 2 :]
     return None
 
@@ -212,6 +219,15 @@ def _named(subjects: Sequence[str]) -> str:
     return f"{len(named)} subject(s)" + (f": {shown}{more}" if named else "")
 
 
+def _finding_path(path: str) -> str:
+    """`path`, or `design` when it is a path a finding cannot hold (an empty, `.` or `..` component, or a
+    backslash): such an input only reaches here when built directly, and its finding must not refuse."""
+    parts = path.split("/")
+    if "\\" in path or any(part in ("", ".", "..") for part in parts):
+        return "design"
+    return path
+
+
 def _incomplete_findings(impact: Impact, window: Mapping[str, Sequence[Stage]]) -> tuple[Finding, ...]:
     """One `recheck.comparison_incomplete` finding on each unread input, naming the subjects it may affect, or
     saying they are unknown, and the stages it opens (FR-070)."""
@@ -219,8 +235,8 @@ def _incomplete_findings(impact: Impact, window: Mapping[str, Sequence[Stage]]) 
     return tuple(
         error(
             COMPARISON_INCOMPLETE,
-            path,
-            f"the comparison is incomplete: {path} could not be read, so it may affect "
+            _finding_path(path),
+            f"the comparison is incomplete: {path!r} could not be read, so it may affect "
             f"{'unknown subjects' if unread[path].subjects_unknown else _named(unread[path].subjects)}, "
             f"and stage(s) {', '.join(stages) or 'none'} need a recheck",
         )

@@ -252,6 +252,21 @@ def test_the_window_reads_a_one_shot_iterable_of_domains_once() -> None:
     assert recheck_window(iter(("geometry",)), Stage.layout, TEST_FLOW) == (Stage.layout,)
 
 
+def test_an_unread_input_a_finding_cannot_hold_widens_and_is_reported_at_design(lamp_arm: Path) -> None:
+    """A directly built unread input whose path a finding refuses (a `..` component) never makes `reopen` raise:
+    the window widens to every stage up to `flow.stage` and its one finding is filed at `design`."""
+    side = read_side(lamp_arm)
+    raw = f"hw/versions/../record/{SELECTION}"
+    impact = in_process(status="incomplete", incomplete=(UnreadInput(raw, ()),))
+
+    found = reopened(lamp_arm, impact, side, side)
+
+    assert found.recheck_stages == UP_TO_LAYOUT
+    incomplete = [f for f in found.findings if f.code == "recheck.comparison_incomplete"]
+    assert [f.path for f in incomplete] == ["design"]
+    assert repr(raw) in incomplete[0].message
+
+
 @pytest.mark.parametrize(
     ("unread", "window"),
     [
@@ -260,14 +275,31 @@ def test_the_window_reads_a_one_shot_iterable_of_domains_once() -> None:
         (f"design/parts/LMP-0001/{SELECTION}", UP_TO_LAYOUT),
         (f"elsewhere/{SELECTION}", UP_TO_LAYOUT),
         (f"{SNAPSHOT}/parts/{SELECTION}", UP_TO_LAYOUT),
+        (f"hw/versions/../record/{SELECTION}", UP_TO_LAYOUT),
+        (f"hw/versions/V1/record/{SELECTION}", UP_TO_LAYOUT),
+        (f"design/./{SELECTION}", UP_TO_LAYOUT),
+        (f"design//{SELECTION}", UP_TO_LAYOUT),
+        (f"design/parts/../{SELECTION}", UP_TO_LAYOUT),
     ],
-    ids=["current", "sealed", "under-a-part", "outside-the-record", "under-the-snapshot-parts"],
+    ids=[
+        "current",
+        "sealed",
+        "under-a-part",
+        "outside-the-record",
+        "under-the-snapshot-parts",
+        "dot-dot-as-the-version",
+        "no-version-label",
+        "dot-component",
+        "empty-component",
+        "dot-dot-under-the-current-root",
+    ],
 )
 def test_only_the_selection_document_itself_opens_the_selection_window(
     lamp_arm: Path, unread: str, window: tuple[Stage, ...]
 ) -> None:
     """The selection window is for the record's own selection document, by its exact path under the current or
-    a sealed record root. Any other path that ends the same way matches no rule and widens."""
+    a sealed record root, with a version label as its version. Any other path that ends the same way, one with an
+    empty, `.` or `..` component among them, matches no rule and widens."""
     side = read_side(lamp_arm)
     impact = in_process(status="incomplete", incomplete=(UnreadInput(unread, ()),))
     assert reopened(lamp_arm, impact, side, side).recheck_stages == window
