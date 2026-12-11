@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import datetime
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.models.flow.activation_schema import CommitmentFacts
+from benchhand_contracts.models.flow.flow_schema import ApprovalScope, ApprovedItem, ApprovedItemKind
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import (
     AcceptanceScope,
@@ -241,12 +243,81 @@ def test_the_approach_and_brief_bind_each_named_item_on_its_own(lamp_arm: Path) 
     assert {name for name in brief if brief[name] != after[name]} == {f"verification:{first.id}"}
 
 
+# Each approved item kind with an id, in a gate decision's scope: the brief's requirements and verification plans,
+# the approach's chosen variant and candidate scores, and the five original kinds, of which only interface is in a
+# basis (spec 012, FR-058 and FR-060).
+# lamp-arm's selection has no candidates yet, so the scope names one the record doesn't hold.
+CANDIDATE = "arm_a"
+SCOPE_KINDS = (
+    "requirement",
+    "verification",
+    "variant",
+    "scores",
+    "concept",
+    "envelope",
+    "interface",
+    "joint",
+    "part",
+)
+
+
+def _approved_scope(record: Record) -> tuple[ApprovalScope, dict[str, str]]:
+    """A scope of one item of each kind, each fingerprint unlike the record's, and those fingerprints by name."""
+    requirement = record.requirements.requirements[0].id  # type: ignore[attr-defined]
+    ids = {"requirement": requirement, "verification": requirement, "variant": "chosen", "scores": CANDIDATE}
+    ids |= {"interface": record.interfaces.interfaces[0].id}  # type: ignore[attr-defined]
+    ids |= {"concept": "C1", "envelope": "LA-0001", "joint": "J1", "part": "LA-0001"}
+    items = [
+        ApprovedItem(
+            kind=ApprovedItemKind(kind), id=ids[kind],
+            fingerprint=hashlib.sha256(f"approved {kind}:{ids[kind]}".encode()).hexdigest(),
+        )
+        for kind in SCOPE_KINDS
+    ]  # fmt: skip
+    return ApprovalScope(items=items), {f"{i.kind.value}:{i.id}": i.fingerprint for i in items}
+
+
+def test_migrate_writes_each_commitment_basis_from_its_gate_decision_scope(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    record = read_evaluation_record(lamp_arm).record
+    assert record is not None
+    scope, approved = _approved_scope(record)
+    save_decision(lamp_arm, _gate("DR-011", "brief", Stage.specify, Status.approved, scope=scope))
+    save_decision(lamp_arm, _gate("DR-012", "layout_freeze", Stage.layout, Status.approved, scope=scope))
+    save_decision(lamp_arm, _gate("DR-013", "layout_freeze", Stage.layout, Status.approved, version="v2"))
+    facts = facts_of(lamp_arm)
+    outcome = migrate(boundary(lamp_arm), hybrid, facts, preview(lamp_arm, hybrid, facts), today=TODAY)
+    assert outcome.written and outcome.findings == ()
+    written = {c["decision"]: c for c in product_flow(lamp_arm)["commitments"]}
+    requirement = record.requirements.requirements[0].id  # type: ignore[attr-defined]
+    interface = record.interfaces.interfaces[0].id  # type: ignore[attr-defined]
+    brief = [f"requirement:{requirement}", f"verification:{requirement}"]
+    approach = ["variant:chosen", f"scores:{CANDIDATE}", f"interface:{interface}"]
+    # A scoped approval stores its scope's fingerprints exactly, none of them the record's; no other kind is in it.
+    assert written["DR-011"]["basis"] == [{"item": name, "sha256": approved[name]} for name in brief]
+    assert written["DR-012"]["basis"] == [{"item": name, "sha256": approved[name]} for name in approach]
+    snapshot = {item.item: item.sha256 for item in (*brief_items(record), *approach_items(record))}
+    assert all(snapshot.get(name) != approved[name] for name in (*brief, *approach))
+    # Only an unscoped legacy approval takes its basis from the version's record.
+    assert written["DR-013"]["basis"] == [item.model_dump(mode="json") for item in approach_items(record)]
+
+
 # Each fact the provider can't supply, by the preview section it leaves not available. A sealed basis that names
-# one file twice isn't a basis (each item once), so it is not available either.
+# one file twice isn't a basis (each item once), so it is not available either, and nor is a gate decision's scope
+# that names a candidate by an id no basis item takes (`scope`, the scope of an added approach approval).
 UNAVAILABLE = {
     "no snapshot": ("commitments", {"snapshot": None}),
     "no sealed files": ("commitments", {"sealed": None}),
     "a sealed file twice": ("commitments", {"sealed": (*SEALED, *SEALED)}),
+    "a scope item no basis takes": (
+        "commitments",
+        {
+            "scope": ApprovalScope(
+                items=[ApprovedItem(kind=ApprovedItemKind.scores, id="C-A", fingerprint="b" * 64)]
+            )
+        },
+    ),
     "no states": ("states", {"states": False}),
     "no failed versions": ("failed_versions", {"failed": None}),
     "no expected checks": ("expected_checks", {"expected": None}),
@@ -258,8 +329,14 @@ def test_a_section_the_facts_cant_supply_is_not_available_and_migrate_refuses(
     legacy: Path, hybrid: Flow, case: str
 ) -> None:
     section, fields = UNAVAILABLE[case]
+    fields = dict(fields)
+    scope = fields.pop("scope", None)
+    if scope is not None:
+        save_decision(
+            legacy, _gate("DR-018", "layout_freeze", Stage.layout, Status.approved, "v2", scope=scope)
+        )
     facts = facts_of(legacy, **fields)
-    shown = preview(legacy, hybrid, facts)
+    shown = preview(legacy, hybrid, facts)  # it raises for none of them
     assert getattr(shown, section) is NOT_AVAILABLE  # never an empty list
     assert shown.status is PreviewStatus.incomplete
     assert SECTION_NOT_AVAILABLE in {finding.code for finding in shown.findings}
