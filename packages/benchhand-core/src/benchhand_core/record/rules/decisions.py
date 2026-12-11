@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Decision references: every cited DR-### has a readable record, a freeze, change or flow profile cites an
-approving decision, and an approved gate records its approval unless its resolved approval requirement says none (an agent-owned step, or
-design/policy.yaml setting its gate to auto).
+approving decision, and an approved gate records its approval unless its resolved approval requirement says none
+(an agent-owned step, or design/policy.yaml setting its gate to auto).
 
 `unknown_decision` is the one rule for a verification.csv row's decision id, which validate and the evidence
 assessment both call (FR-008)."""
