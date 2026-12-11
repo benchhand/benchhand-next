@@ -32,12 +32,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any, Literal, NamedTuple
 
 from benchhand_contracts.models.record.common_schema import Pn, Stage
 from pydantic import ValidationError
 
 from benchhand_core.record import documents
+from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.view import items, mapping
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.impact.compare import Impact
@@ -52,7 +54,13 @@ AFFECTED_PARTS_UNRESOLVED = "impact.affected_parts_unresolved"
 NAMED_SUBJECTS = 20
 # The stages in flow order, as the record's Common.stage lists them.
 STAGES: tuple[Stage, ...] = tuple(Stage)
-_SELECTION_INPUT = f"{documents.MANUFACTURING_DIR}/selection.yaml".removeprefix(f"{documents.DESIGN}/")
+# The selection document's path components under a record root, and the path components of the record roots: the
+# current record's design/ and the record/ folder of a sealed version (record/impact/sides.py).
+_SELECTION_INPUT = (
+    PurePosixPath(f"{documents.MANUFACTURING_DIR}/selection.yaml").relative_to(documents.DESIGN).parts
+)
+_CURRENT_ROOT = PurePosixPath(documents.DESIGN).parts
+_SEALED_VERSIONS = PurePosixPath(SEALED_ROOT, "versions").parts
 
 
 @dataclass(frozen=True)
@@ -93,19 +101,22 @@ class Reopened:
 
 
 def _up_to(stage: Stage) -> tuple[Stage, ...]:
-    """The stages at or before `stage`, in flow order."""
-    return STAGES[: STAGES.index(stage) + 1]
+    """The stages at or before `stage`, in flow order, or every stage for a stage name that is not in STAGES
+    (fail closed)."""
+    return STAGES[: STAGES.index(stage) + 1] if stage in STAGES else STAGES
 
 
 def _unnamed(domains: Iterable[str], table: StageTable) -> set[str]:
-    """The domains of `domains` that no stage's `recheck_domains` names."""
-    return set(domains) - set().union(*table.recheck_domains.values())
+    """The domains of `domains` that no stage of STAGES names in its `recheck_domains`. A domain only a stage
+    name outside STAGES names reopens no stage, so it counts as unnamed (fail closed)."""
+    named = (table.recheck_domains.get(stage, frozenset()) for stage in STAGES)
+    return set(domains) - set().union(*named)
 
 
 def reopened_stages(domains: Iterable[str], flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
     """Each stage at or before `flow_stage` whose `recheck_domains` names one of `domains`, in flow order. A later
     stage reopens nothing, because its checks haven't run (FR-058)."""
-    changed = set(domains)
+    changed = frozenset(domains)
     reopened = {
         stage for stage in _up_to(flow_stage) if table.recheck_domains.get(stage, frozenset()) & changed
     }
@@ -119,9 +130,10 @@ def reopened_stages(domains: Iterable[str], flow_stage: Stage, table: StageTable
 def recheck_window(domains: Iterable[str], flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
     """The stages a change of `domains` puts in the recheck window, in flow order: the stages it reopens, or every
     stage at or before `flow_stage` when one of `domains` is named by no stage (fail closed)."""
-    if _unnamed(domains, table):
+    changed = tuple(domains)
+    if _unnamed(changed, table):
         return _up_to(flow_stage)
-    return reopened_stages(domains, flow_stage, table)
+    return reopened_stages(changed, flow_stage, table)
 
 
 def proposed_recheck_from(
@@ -136,6 +148,24 @@ def proposed_recheck_from(
     return min(candidates, key=STAGES.index)
 
 
+def _under_record_root(path: str) -> tuple[str, ...] | None:
+    """The path components of `path` under the current record's root or a sealed version's record folder, or
+    None when it lies under neither."""
+    parts = PurePosixPath(path).parts
+    if parts[: len(_CURRENT_ROOT)] == _CURRENT_ROOT:
+        return parts[len(_CURRENT_ROOT) :]
+    versions = len(_SEALED_VERSIONS)
+    if parts[:versions] == _SEALED_VERSIONS and parts[versions + 1 : versions + 2] == ("record",):
+        return parts[versions + 2 :]
+    return None
+
+
+def _is_selection(path: str) -> bool:
+    """Whether `path` is exactly the selection document of the current record or of a sealed version. Any other
+    path matches no rule, so its window widens (fail closed)."""
+    return _under_record_root(path) == _SELECTION_INPUT
+
+
 def _selection_only(impact: Impact, before: Side | NoSide, after: Side | NoSide) -> bool:
     """Whether the selection document is the only input left unread and both sides were read, so that every
     fingerprint was compared and only the selection was not (FR-070, FR-076)."""
@@ -143,8 +173,16 @@ def _selection_only(impact: Impact, before: Side | NoSide, after: Side | NoSide)
         isinstance(before, Side)
         and isinstance(after, Side)
         and bool(impact.incomplete)
-        and all(unread.input.endswith(_SELECTION_INPUT) for unread in impact.incomplete)
+        and all(_is_selection(unread.input) for unread in impact.incomplete)
     )
+
+
+def _selection_window(flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
+    """The stages whose gate reads the selection, or every stage at or before `flow_stage` when one of them is a
+    stage name that is not in STAGES (fail closed)."""
+    if not table.selection_stages <= set(STAGES):
+        return _up_to(flow_stage)
+    return tuple(stage for stage in STAGES if stage in table.selection_stages)
 
 
 def _unread_window(
@@ -158,7 +196,7 @@ def _unread_window(
         return {}
     stages = _up_to(flow_stage)
     if _selection_only(impact, before, after):
-        stages = tuple(stage for stage in STAGES if stage in table.selection_stages)
+        stages = _selection_window(flow_stage, table)
     return {unread.input: stages for unread in impact.incomplete} or {"": stages}
 
 

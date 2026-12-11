@@ -20,8 +20,9 @@ Ported from the prototype's tests/test_impact.py (reference commit 412b5d9):
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from benchhand_contracts.models.record.common_schema import Stage
@@ -42,6 +43,7 @@ from benchhand_core.record.impact.reopen import (
     TEST_FLOW,
     Reopened,
     proposed_recheck_from,
+    recheck_window,
     reopen,
     reopened_stages,
 )
@@ -227,6 +229,53 @@ def test_a_domain_no_stage_names_reopens_the_first_stage_and_widens_the_window(l
     assert "occurrences" in impact.changed["LMP-0011"]
     assert found.proposed_recheck_from == Stage.ground
     assert found.recheck_stages == (Stage.ground, Stage.intent, Stage.specify, Stage.concept, Stage.layout)
+
+
+NOWHERE = cast("Stage", "nowhere")
+
+
+def test_a_stage_name_outside_the_flow_widens_the_window_and_never_raises() -> None:
+    """A flow.stage that is no stage counts every stage as at or before it, and a domain that only such a stage
+    names reopens the first stage, so the window widens to every stage at or before flow.stage."""
+    assert recheck_window(("occurrences",), NOWHERE, TEST_FLOW) == tuple(Stage)
+    assert recheck_window(("lot",), NOWHERE, TEST_FLOW) == (Stage.release,)
+    table = replace(
+        TEST_FLOW, recheck_domains={**TEST_FLOW.recheck_domains, NOWHERE: frozenset({"occurrences"})}
+    )
+    assert reopened_stages(("occurrences",), Stage.layout, table) == (Stage.ground,)
+    assert recheck_window(("occurrences",), Stage.layout, table) == UP_TO_LAYOUT
+
+
+def test_the_window_reads_a_one_shot_iterable_of_domains_once() -> None:
+    assert recheck_window(iter(("geometry",)), Stage.layout, TEST_FLOW) == (Stage.layout,)
+
+
+@pytest.mark.parametrize(
+    ("unread", "window"),
+    [
+        (f"design/{SELECTION}", (Stage.layout,)),
+        (f"{SNAPSHOT}/{SELECTION}", (Stage.layout,)),
+        (f"design/parts/LMP-0001/{SELECTION}", UP_TO_LAYOUT),
+        (f"elsewhere/{SELECTION}", UP_TO_LAYOUT),
+        (f"{SNAPSHOT}/parts/{SELECTION}", UP_TO_LAYOUT),
+    ],
+    ids=["current", "sealed", "under-a-part", "outside-the-record", "under-the-snapshot-parts"],
+)
+def test_only_the_selection_document_itself_opens_the_selection_window(
+    lamp_arm: Path, unread: str, window: tuple[Stage, ...]
+) -> None:
+    """The selection window is for the record's own selection document, by its exact path under the current or
+    a sealed record root. Any other path that ends the same way matches no rule and widens."""
+    side = read_side(lamp_arm)
+    impact = in_process(status="incomplete", incomplete=(UnreadInput(unread, ()),))
+    assert reopened(lamp_arm, impact, side, side).recheck_stages == window
+
+
+def test_a_selection_stage_outside_the_flow_widens_the_selection_window(lamp_arm: Path) -> None:
+    side = read_side(lamp_arm)
+    impact = in_process(status="incomplete", incomplete=(UnreadInput(f"design/{SELECTION}", ()),))
+    table = replace(TEST_FLOW, selection_stages=frozenset({NOWHERE}))
+    assert reopen(impact, side, side, table).recheck_stages == UP_TO_LAYOUT
 
 
 # --- the change set (FR-027, FR-057) --------------------------------------------------------------------------
