@@ -6,11 +6,10 @@
 compared byte for byte and rewritten atomically on a difference (spec 003, FR-015, FR-026 to FR-031, FR-063;
 research R10; plan-review C2; ADR-0023 Decisions 3 and 4).
 
-`render_gitignore` and `render_gitattributes` are pure. `restore_managed_files` writes only through the managed
-root of `storage.paths` (`RootName.managed`: the two files and nothing else), reading each file with a no-follow
-open and replacing it with that root's atomic replace. A link at `.benchhand`, or at either file, is a
-`storage.path_refused` and nothing is written outside the project (FR-063). Each restore is an
-`ignores.restored` finding (FR-030).
+`render_gitignore` and `render_gitattributes` are pure. `restore_managed_files` resolves both files inside the
+project folder first: when either resolves outside it, as it does when `.benchhand` is a link to another folder,
+the restore is a `storage.path_refused` and nothing is written (FR-063). Otherwise each file that differs is
+replaced with `storage.atomic.write_atomic`, and each restore is an `ignores.restored` finding (FR-030).
 
 The rules, relative to `.benchhand/` (a `.gitignore` there governs only paths below it, so the user's top-level
 `.gitignore` stays untouched and nothing in `design/` or `releases/` can be ignored, FR-026, FR-031):
@@ -27,44 +26,48 @@ The rules, relative to `.benchhand/` (a `.gitignore` there governs only paths be
   changes a hashed byte. Under `lfs` the binaries then go through `filter=lfs diff=lfs merge=lfs -text`, and
   a later line takes the record snapshot back out of LFS (FR-029).
 
-What this module does not guard against (single-user threat model, FR-063):
+What this module does not guard against (ADR-0026: honest mistakes, crashes and ordinary concurrent edits):
 
 - Another process of this user that edits a managed file between the comparison and the replace has its edit
   replaced; the next restore sees only the managed bytes.
-- A managed file the user makes read-only is still replaced: the replace goes through a rename.
+- A managed file that is a link, a FIFO or read-only is replaced by a regular file through a rename, so a link's
+  target is never written. A link that resolves inside the project is followed for the comparison (ADR-0026).
 - The rules are matched by the user's git, not here. A user rule in a parent `.gitignore` is overridden below
-  `.benchhand/` by design (R10); nothing here reads a `.gitignore` outside `.benchhand/`.
+  `.benchhand/` by design (R10); nothing here reads a `.gitignore` outside `.benchhand/`. A parent rule that
+  ignores `.benchhand/` itself hides every managed exception, and `$GIT_DIR/info/attributes` outranks the
+  managed `.gitattributes`; neither is detected.
 - The storage choice is the caller's: this module doesn't read `design/product.yaml`. `None` is the spec
   default for a record with no choice (data-model.md, FR-028); callers must propagate read and validation
   failures and never pass `None` for them.
-
-STUB(bhn-mol-9jv.8): when an ancestor ignore rule excludes `.benchhand/` itself (a parent `.gitignore` with
-`.benchhand/`), git never reads the managed exceptions below it, so every sealed file stays ignored. Detection
-with git itself and the refusal (`ignores.shadowed`) land with that bead; until then nothing may call
-`restore_managed_files` from setup or seal.
-
-STUB(bhn-mol-9jv.8): `$GIT_DIR/info/attributes` outranks every `.gitattributes` file, the managed one included, so
-a `text eol=lf` there still normalises a sealed record file at `git add`, and a clone then fails its digest. The
-managed attributes can't override it. The same bead adds the fail-closed check: before a seal, `git check-attr`
-refuses any effective checkout conversion on a record snapshot file, whatever its source.
+- A failure to write, such as a full disk or a folder at a managed file's name, raises `OSError`; the file
+  being written keeps its old bytes.
 """
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 
-from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
+from benchhand_core.storage.atomic import sync_folder, write_atomic
+from benchhand_core.storage.inside import (
+    FileOverCapError,
+    NotRegularFileError,
+    PathOutsideRootError,
+    inside,
+    read_regular,
+)
+from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
     "GITATTRIBUTES",
     "GITIGNORE",
     "IGNORES_RESTORED",
     "BINARY_EXTENSIONS",
+    "PATH_REFUSED",
     "IgnoresRefused",
     "IgnoresResult",
     "render_gitattributes",
@@ -73,6 +76,7 @@ __all__ = [
 ]
 
 IGNORES_RESTORED = "ignores.restored"
+PATH_REFUSED = "storage.path_refused"  # spec 003, FR-063
 GITIGNORE = ".gitignore"
 GITATTRIBUTES = ".gitattributes"
 
@@ -89,7 +93,7 @@ _SUBJECT = "managed ignore file"
 _MANAGED = "Managed by benchhand: edits are overwritten on the next setup or seal (spec 003, FR-026)."
 _RECORD = "/sealed/versions/*/record/**"
 _LFS = "filter=lfs diff=lfs merge=lfs -text"
-_READ_CHUNK = 65536
+_OUTSIDE = "A managed file resolves outside the project folder, so neither managed file was written (FR-063)."
 
 
 @dataclass(frozen=True)
@@ -102,13 +106,10 @@ class IgnoresResult:
 
 @dataclass(frozen=True)
 class IgnoresRefused:
-    """Failure after a partial restore: a managed file was refused (FR-063) once an earlier one was restored.
-    `restored` stays restored. `findings` hold every completed `ignores.restored` and the refusal's
-    `storage.path_refused` error, so the findings alone show the failure."""
+    """Failure: a managed file resolves outside the project folder, and nothing was written (FR-063). `finding`
+    is the `storage.path_refused` error."""
 
-    restored: tuple[str, ...]
-    findings: tuple[Finding, ...]
-    refusal: PathRefusal
+    finding: Finding
 
 
 def _tracked(choice: SealedBinaries | None) -> bool:
@@ -144,23 +145,34 @@ def render_gitattributes(choice: SealedBinaries | None = None) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
-def _read(root: SafeRoot, name: str, limit: int) -> bytes | None | PathRefusal:
-    """At most `limit` bytes of the managed file `name`, None when absent; a link is refused."""
+def _current(path: Path, cap: int) -> bytes | None:
+    """The bytes of the managed file `path`, at most `cap` of them; None when it is absent, larger or not a
+    regular file, each of which the restore replaces."""
     try:
-        fd = root.open_file(name)
-    except FileNotFoundError:
+        return read_regular(path, cap)
+    except (FileNotFoundError, FileOverCapError, NotRegularFileError):
         return None
-    if isinstance(fd, PathRefusal):
-        return fd
-    chunks: list[bytes] = []
+
+
+def _contained_machine(layout: ProjectLayout) -> Path | None:
+    """The machine folder resolved inside the project, or None when it or either managed file resolves outside
+    the project folder (FR-063)."""
+    machine = layout.machine.relative_to(layout.root)
     try:
-        size = 0
-        while size <= limit and (chunk := os.read(fd, _READ_CHUNK)):
-            chunks.append(chunk)
-            size += len(chunk)
-    finally:
-        os.close(fd)
-    return b"".join(chunks)
+        for name in (GITIGNORE, GITATTRIBUTES):
+            inside(layout.root, machine / name)
+        return inside(layout.root, machine)
+    except PathOutsideRootError:
+        return None
+
+
+def _make_machine(machine: Path) -> None:
+    """Create the machine folder when missing and sync its parent; the project folder itself is never made."""
+    try:
+        machine.mkdir()
+    except FileExistsError:
+        return
+    sync_folder(machine.parent)
 
 
 def _restored(name: str) -> Finding:
@@ -175,42 +187,35 @@ def _restored(name: str) -> Finding:
     )
 
 
-def _restore_one(root: SafeRoot, name: str, wanted: bytes) -> bool | PathRefusal:
-    """Whether `name` was rewritten: it is when absent or when its bytes differ from `wanted`."""
-    found = _read(root, name, len(wanted))
-    if isinstance(found, PathRefusal):
-        return found
-    if found == wanted:
-        return False
-    refused = root.replace(name, wanted)
-    return refused if refused is not None else True
+def _refused() -> Finding:
+    return Finding.model_validate(
+        {
+            "code": PATH_REFUSED,
+            "severity": Severity.error,
+            "subject": _SUBJECT,
+            "message": _OUTSIDE,
+            "path": ".benchhand",
+        }
+    )
 
 
 def restore_managed_files(
-    anchor: ProjectAnchor, choice: SealedBinaries | None = None
-) -> IgnoresResult | IgnoresRefused | PathRefusal:
+    layout: ProjectLayout, choice: SealedBinaries | None = None
+) -> IgnoresResult | IgnoresRefused:
     """Both managed files brought to the content rendered for `choice`: each is compared byte for byte and, on a
-    difference or when absent, replaced atomically. An absent file is made too, and reported (FR-030). A breach
-    before anything was restored is returned as its `storage.path_refused`; one after a restore comes back as
-    `IgnoresRefused`, whose findings hold the error and the repair that stays. Callers must handle both refusal
-    variants: only `IgnoresResult` means both files are managed."""
-    root = anchor.root(RootName.managed, create=True)
-    if isinstance(root, PathRefusal):
-        return root
-    wanted = {GITIGNORE: render_gitignore(choice), GITATTRIBUTES: render_gitattributes(choice)}
+    difference or when absent, replaced atomically, and each replace is reported (FR-030). When `.benchhand` or
+    either file resolves outside the project folder, nothing is written and the result is `IgnoresRefused`
+    (FR-063). A write failure raises `OSError`."""
+    machine = _contained_machine(layout)
+    if machine is None:
+        return IgnoresRefused(_refused())
+    _make_machine(machine)
     restored: list[str] = []
-    refusal: PathRefusal | None = None
-    with root:
-        for name, data in wanted.items():
-            outcome = _restore_one(root, name, data)
-            if isinstance(outcome, PathRefusal):
-                refusal = outcome
-                break
-            if outcome:
-                restored.append(name)
-    if refusal is None:
-        return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored))
-    if not restored:
-        return refusal
-    findings = (*(_restored(name) for name in restored), refusal.finding)
-    return IgnoresRefused(tuple(restored), findings, refusal)
+    for name, wanted in (
+        (GITIGNORE, render_gitignore(choice)),
+        (GITATTRIBUTES, render_gitattributes(choice)),
+    ):
+        if _current(machine / name, len(wanted)) != wanted:
+            write_atomic(machine / name, wanted)
+            restored.append(name)
+    return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored))

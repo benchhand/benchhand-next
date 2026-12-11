@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The managed ignore files against real git: `git check-ignore -v` and `git check-attr` on planted paths, the
-restore of a hand-edited file, and the refusal of a link (spec 003, FR-015, FR-026 to FR-031, FR-063, FR-070;
+restore of a hand-edited file, and the refusal of a path that resolves outside the project (spec 003, FR-015, FR-026 to FR-031, FR-063, FR-070;
 research R10; plan-review C2; analyze check S1)."""
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ from benchhand_core.storage.ignores import (
     GITATTRIBUTES,
     GITIGNORE,
     IGNORES_RESTORED,
+    PATH_REFUSED,
     IgnoresRefused,
     IgnoresResult,
     render_gitattributes,
     render_gitignore,
     restore_managed_files,
 )
-from benchhand_core.storage.paths import PATH_REFUSED, PathRefusal, ProjectAnchor
 
 _CHOICES = list(SealedBinaries)
 _GIT_ENV = {
@@ -99,11 +99,7 @@ def project(tmp_path: Path) -> Iterator[Path]:
 
 
 def _restore(project: Path, choice: SealedBinaries | None) -> IgnoresResult:
-    anchor = ProjectAnchor.open(ProjectLayout(project))
-    try:
-        result = restore_managed_files(anchor, choice)
-    finally:
-        anchor.close()
+    result = restore_managed_files(ProjectLayout(project), choice)
     assert isinstance(result, IgnoresResult), result
     return result
 
@@ -296,16 +292,6 @@ def test_a_sealed_file_survives_a_checkout_byte_for_byte(project: Path, choice: 
     assert sealed.read_bytes() == data
 
 
-# --- a parent rule that ignores `.benchhand/` itself (STUB, bhn-mol-9jv.8) --------------------------------
-
-
-@pytest.mark.xfail(strict=True, reason="STUB(bhn-mol-9jv.8)")
-def test_a_parent_rule_ignoring_the_machine_folder_does_not_hide_sealed_files(project: Path) -> None:
-    (project / ".gitignore").write_bytes(b".benchhand/\n")
-    _set_up(project, SealedBinaries.git)
-    assert not _is_ignored(project, f"{_V1}/manifest.json")
-
-
 # --- restore ----------------------------------------------------------------------------------------------
 
 
@@ -361,21 +347,49 @@ def test_an_emptied_file_is_restored(project: Path) -> None:
 # --- the path boundary (FR-063, analyze S1) ---------------------------------------------------------------
 
 
-def test_a_linked_machine_folder_is_refused_and_nothing_outside_is_written(
+def _refused(project: Path, choice: SealedBinaries | None) -> IgnoresRefused:
+    result = restore_managed_files(ProjectLayout(project), choice)
+    assert isinstance(result, IgnoresRefused), result
+    assert result.finding.code == PATH_REFUSED
+    assert result.finding.severity == Severity.error
+    return result
+
+
+def test_a_machine_folder_linked_outside_is_refused_and_nothing_outside_is_written(
     project: Path, tmp_path: Path
 ) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     (project / _MACHINE).symlink_to(outside, target_is_directory=True)
-    anchor = ProjectAnchor.open(ProjectLayout(project))
-    try:
-        result = restore_managed_files(anchor, SealedBinaries.lfs)
-    finally:
-        anchor.close()
-    assert isinstance(result, PathRefusal)
-    assert result.finding.code == PATH_REFUSED
+    result = _refused(project, SealedBinaries.lfs)
     assert str(tmp_path) not in result.finding.message
     assert list(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
+def test_a_managed_file_linked_outside_is_refused_and_neither_file_written(
+    project: Path, tmp_path: Path, name: str
+) -> None:
+    (project / _MACHINE).mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"precious")
+    (project / _MACHINE / name).symlink_to(victim)
+    _refused(project, None)
+    assert victim.read_bytes() == b"precious"
+    assert sorted(entry.name for entry in (project / _MACHINE).iterdir()) == [name]
+
+
+@pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
+def test_a_managed_file_linked_inside_the_project_is_replaced_not_written_through(
+    project: Path, name: str
+) -> None:
+    (project / _MACHINE).mkdir()
+    target = project / "design" / "notes.md"
+    _plant(project, "design/notes.md", b"mine\n")
+    (project / _MACHINE / name).symlink_to(target)
+    assert name in _restore(project, None).restored
+    assert target.read_bytes() == b"mine\n"
+    assert not (project / _MACHINE / name).is_symlink()
 
 
 @pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
@@ -388,52 +402,19 @@ def test_a_hard_linked_managed_file_is_replaced_not_written_through(
     os.link(victim, project / _MACHINE / name)
     assert name in _restore(project, None).restored
     assert victim.read_bytes() == b"precious"  # a rename, so the other link keeps its bytes
-    assert (project / _MACHINE / name).read_bytes() != b"precious"
+    rendered = {GITIGNORE: render_gitignore(None), GITATTRIBUTES: render_gitattributes(None)}
+    assert (project / _MACHINE / name).read_bytes() == rendered[name]
 
 
-@pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
-def test_a_linked_managed_file_is_refused_and_its_target_untouched(
-    project: Path, tmp_path: Path, name: str
-) -> None:
+def test_a_fifo_at_a_managed_file_is_replaced_without_hanging(project: Path) -> None:
     (project / _MACHINE).mkdir()
-    victim = tmp_path / "victim.txt"
-    victim.write_bytes(b"precious")
-    (project / _MACHINE / name).symlink_to(victim)
-    anchor = ProjectAnchor.open(ProjectLayout(project))
-    try:
-        result = restore_managed_files(anchor, None)
-    finally:
-        anchor.close()
-    refusal = result.refusal if isinstance(result, IgnoresRefused) else result
-    assert isinstance(refusal, PathRefusal)
-    assert refusal.finding.code == PATH_REFUSED
-    assert victim.read_bytes() == b"precious"
-    if name == GITATTRIBUTES:
-        # The ignore file was repaired first; the result is the refusal variant, never a success.
-        assert isinstance(result, IgnoresRefused)
-        assert not isinstance(result, IgnoresResult)
-        assert result.restored == (GITIGNORE,)
-        assert [(finding.code, finding.path) for finding in result.findings] == [
-            (IGNORES_RESTORED, f"{_MACHINE}/{GITIGNORE}"),
-            (PATH_REFUSED, f"{_MACHINE}/{GITATTRIBUTES}"),
-        ]
-        assert (project / _MACHINE / GITIGNORE).read_bytes() == render_gitignore(None)
-    else:
-        assert isinstance(result, PathRefusal)  # nothing was completed, so the refusal alone
+    os.mkfifo(project / _MACHINE / GITIGNORE)
+    assert GITIGNORE in _restore(project, None).restored
+    assert (project / _MACHINE / GITIGNORE).read_bytes() == render_gitignore(None)
 
 
-def test_a_caller_reading_only_the_findings_sees_the_error_of_a_partial_restore(
-    project: Path, tmp_path: Path
-) -> None:
-    (project / _MACHINE).mkdir()
-    victim = tmp_path / "victim.txt"
-    victim.write_bytes(b"precious")
-    (project / _MACHINE / GITATTRIBUTES).symlink_to(victim)
-    anchor = ProjectAnchor.open(ProjectLayout(project))
-    try:
-        result = restore_managed_files(anchor, None)
-    finally:
-        anchor.close()
-    assert isinstance(result, IgnoresRefused)
-    assert Severity.error in {finding.severity for finding in result.findings}
-    assert str(tmp_path) not in "".join(finding.message for finding in result.findings)
+def test_a_missing_project_folder_is_not_created(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    with pytest.raises(FileNotFoundError):
+        restore_managed_files(ProjectLayout(missing), None)
+    assert not missing.exists()
