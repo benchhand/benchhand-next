@@ -57,9 +57,11 @@ from benchhand_core.flow.facts import FactReader
 from benchhand_core.flow.findings import PROFILE_CHECK_UNAVAILABLE
 from benchhand_core.flow.gates import (
     DerivedGate,
+    Edge,
     decided_gates,
     effective_gate_decisions,
     gate_states,
+    judged_on,
     previous_human_gate,
 )
 from benchhand_core.flow.merge import gate_requirements
@@ -285,10 +287,14 @@ def gate_activation(
     gate_id: str,
     sealed: SealedVersion | None = None,
     request: TransitionRequest | None = None,
+    edge: Edge | None = None,
 ) -> GateActivation:
     """What a requirement of `gate_id` sees, on `sealed` when the step is on a version. `request` is the human
-    step's approval; the other steps have none."""
+    step's approval; the other steps have none. `edge` is the transition through the gate the step judges: in
+    `gates`, the gate reads approved only by a decision for `edge`, and by none when it is None for a gate on an
+    edge (FR-017)."""
     derived = next(gate for gate in context.gates if gate.id == gate_id)
+    judged = tuple(judged_on(gate, edge) if gate.id == gate_id else gate for gate in context.gates)
     label = sealed.version.label if sealed is not None else None
     light = context.facts.light_reviews(label) if label is not None else None
     provisional = _provisional(context.flow, context.record, gate_id, label)
@@ -302,7 +308,7 @@ def gate_activation(
         answer=answer_facts(request, provisional) if request is not None else None,
         provisional=provisional,
         decisions=_decision_facts(context.record),
-        gates=gate_states(context.gates),
+        gates=gate_states(judged),
         record=record_facts(context.record, context.facts),
         # STUB(bhn-bdbzh): the commitment states and the unconfirmed decisions (FR-069).
         unconfirmed_decisions=UnconfirmedDecisions(items=[]),
@@ -318,8 +324,8 @@ def edge_activation(record: Record, facts: FactReader) -> EdgeActivation:
 
 def _full_step_holds(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: SealedVersion) -> bool:
     """Whether every requirement of `gate`'s full step holds on `sealed`: one that gives anything but true, or
-    whose evaluation fails, doesn't (fail closed)."""
-    data = bindings(gate_activation(context, gate.id, sealed))
+    whose evaluation fails, doesn't (fail closed). The step judges the edge of `gate`'s provisional decision."""
+    data = bindings(gate_activation(context, gate.id, sealed, edge=gate.transition))
     for requirement in gate_requirements(context.flow, gate.id, "full"):
         try:
             if cel.eval(requirement.program, data) is not True:
