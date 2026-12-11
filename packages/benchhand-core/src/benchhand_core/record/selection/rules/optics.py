@@ -19,7 +19,7 @@ from benchhand_contracts.models.record import manufacturing_materials_schema as 
 from benchhand_core.record.evidence.obligations import ADDITIVE_KINDS
 from benchhand_core.record.selection.rules.bounds import verdict
 from benchhand_core.record.selection.rules.constraints import shaping_kind
-from benchhand_core.record.selection.rules.context import Context, PartView
+from benchhand_core.record.selection.rules.context import Context, PartView, Step
 from benchhand_core.record.selection.rules.identity import recorded_route
 from benchhand_core.record.selection.rules.results import SEE_THROUGH, Judged, Outcome, constraint_result
 
@@ -59,19 +59,30 @@ def _additive(view: PartView) -> list[str]:
     return sorted({step.kind.root for step in view.cpart.route} & ADDITIVE_KINDS)
 
 
+def _same_provider(operation: part_schema.Operation, step: Step) -> bool:
+    """Whether the record's operation and the candidate's step name the same provider, or both name none. One that
+    names a provider where the other names none, or another one, is another shop's item."""
+    if operation.provider is None or step.provider is None:
+        return operation.provider is None and step.provider is None
+    return operation.provider.value == step.provider.value
+
+
 def _purchase(view: PartView) -> Purchase | None:
     """The purchase criteria of the bought item: the candidate step's own when it carries any, for a declared or a
-    proposed part. Only a step with none falls back to the part record's, and only on the record's own route; a
-    purchased alternative never borrows the recorded item's grade."""
+    proposed part. Only a step with none falls back to the part record's, and only on the record's own route and
+    from the same provider (or both naming none); a purchased alternative never borrows the recorded item's
+    grade."""
     own = next((s.purchase for s in view.cpart.route if s.purchase is not None), None)
     if own is not None or view.cpart.proposed is not None or not recorded_route(view):
         return own
     intent = view.part.intent if view.part is not None else None
     if intent is None or not isinstance(intent.route, part_schema.Route):
         return None
-    return next(
-        (op.purchase for op in intent.route.root if op.kind.root == "purchased" and op.purchase), None
-    )
+    recorded = next((op for op in intent.route.root if op.kind.root == "purchased" and op.purchase), None)
+    bought = next((s for s in view.cpart.route if s.kind.root == "purchased"), None)
+    if recorded is None or bought is None or not _same_provider(recorded, bought):
+        return None
+    return recorded.purchase
 
 
 def _purchase_gaps(purchase: Purchase | None, *, proposed: bool) -> list[str]:
@@ -98,16 +109,15 @@ def _evidence_kinds(sources: Iterable[common_schema.Source]) -> set[str]:
 
 
 def _transparency_of(prop: materials_schema.Property) -> tuple[str, Outcome] | None:
-    """A sourced light transmission or haze of the stock against its transparency bound: the property name and
-    whether the value establishes (pass) or contradicts (fail) transparency. None for any other property or a
-    value no datasheet, supplier or test source backs."""
+    """A light transmission or haze the stock states, against its transparency bound: the property name and
+    whether the value establishes (pass) or contradicts (fail) transparency, or is inconclusive (unknown, which
+    includes a value no datasheet, supplier or test source backs). None for any other property, or a reading
+    that states no value."""
     bound = TRANSPARENCY_BOUNDS.get(prop.name)
-    if (
-        bound is None
-        or not isinstance(prop.value, common_schema.QuantityFact2)
-        or not _evidence_kinds(prop.value.sources) & SOURCE_KINDS
-    ):
+    if bound is None or not isinstance(prop.value, common_schema.QuantityFact2):
         return None
+    if not _evidence_kinds(prop.value.sources) & SOURCE_KINDS:
+        return prop.name, Outcome.unknown
     operator, limit = bound
     bounded = common_schema.Criterion(
         property=prop.name,
@@ -120,9 +130,10 @@ def _transparency_of(prop: materials_schema.Property) -> tuple[str, Outcome] | N
 
 
 def _stock_gaps(ctx: Context, view: PartView) -> list[str]:
-    """What the stock's material profile leaves out: a grade that identifies it, and sourced optical values that
-    establish transparency. A value that contradicts transparency is not credited and one that straddles its bound
-    does not establish it."""
+    """What the stock's material profile leaves out: a grade that identifies it, and optical readings that
+    establish transparency. Transparency needs every stated light transmission and haze to establish it, each
+    backed by a datasheet, supplier or test source: one that contradicts it, straddles its bound or has no
+    source leaves it unknown, however many others pass."""
     material = view.cpart.material_profile
     profile = ctx.materials.get(material) if isinstance(material, str) else None
     if profile is None:
@@ -132,12 +143,16 @@ def _stock_gaps(ctx: Context, view: PartView) -> list[str]:
         gaps.append("the stock's grade profile is not identified")
     judged = [found for found in map(_transparency_of, profile.properties) if found is not None]
     contradicting = sorted({name for name, outcome in judged if outcome is Outcome.fail})
+    inconclusive = sorted({name for name, outcome in judged if outcome is Outcome.unknown})
     if not judged:
         gaps.append("no datasheet, supplier or test source backs a light transmission or haze of the stock")
-    elif contradicting:
+    if contradicting:
         gaps.append(f"the sourced {', '.join(contradicting)} of the stock contradicts transparency")
-    elif not any(outcome is Outcome.pass_ for _, outcome in judged):
-        gaps.append("no sourced light transmission or haze of the stock establishes transparency")
+    if inconclusive:
+        gaps.append(
+            f"the {', '.join(inconclusive)} of the stock does not establish transparency "
+            "(it straddles the bound or has no datasheet, supplier or test source)"
+        )
     return gaps
 
 

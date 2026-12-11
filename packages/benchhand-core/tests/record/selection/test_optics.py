@@ -42,6 +42,7 @@ from .support import (
     requirement,
     results,
     set_part,
+    source,
     step,
     write_record,
 )
@@ -60,6 +61,11 @@ PURCHASE = {
 
 def transmission(value: float) -> list[dict[str, Any]]:
     return [prop("light_transmission", quantity(value, "percent"), temperature=None)]
+
+
+def unsourced(found: dict[str, Any]) -> dict[str, Any]:
+    """`found`, a property, with a user-declared source: not a datasheet, supplier or test one."""
+    return found | {"value": found["value"] | {"sources": [source()]}}
 
 
 def window_candidates() -> Fixture:
@@ -105,12 +111,11 @@ def make_transparent(
     return edit
 
 
-def buy_window(purchase: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+def buy_window(purchase: dict[str, Any], provider: str | None = None) -> Callable[[dict[str, Any]], None]:
     def edit(data: dict[str, Any]) -> None:
         data["intent"]["material_profile"] = "tst_clear_bar"
-        data["intent"]["route"] = [
-            {"id": "buy", "kind": "purchased", "title": "Buy the window", "purchase": purchase}
-        ]
+        bought = {"id": "buy", "kind": "purchased", "title": "Buy the window", "purchase": purchase}
+        data["intent"]["route"] = [bought | ({"provider": provider} if provider is not None else {})]
 
     return edit
 
@@ -209,7 +214,7 @@ def test_recorded_purchase_criteria_make_a_purchased_window_feasible(
         (
             [prop("light_transmission", {"lower": 70, "upper": 90, "units": "percent"}, temperature=None)],
             Outcome.unknown,
-            "no sourced light transmission or haze of the stock establishes transparency",
+            "light_transmission of the stock does not establish transparency",
         ),
         ([prop("haze", quantity(2, "percent"), temperature=None)], Outcome.pass_, ""),
         ([prop("haze", quantity(40, "percent"), temperature=None)], Outcome.unknown, "contradicts"),
@@ -220,6 +225,32 @@ def test_recorded_purchase_criteria_make_a_purchased_window_feasible(
             ],
             Outcome.unknown,
             "contradicts",
+        ),
+        # A passing haze does not make up for a transmission that straddles its bound.
+        (
+            [
+                prop("haze", quantity(2, "percent"), temperature=None),
+                prop("light_transmission", {"lower": 70, "upper": 90, "units": "percent"}, temperature=None),
+            ],
+            Outcome.unknown,
+            "light_transmission of the stock does not establish transparency",
+        ),
+        # Nor does it make up for a stated reading that no datasheet, supplier or test source backs.
+        (
+            [
+                prop("haze", quantity(2, "percent"), temperature=None),
+                unsourced(prop("light_transmission", quantity(92, "percent"), temperature=None)),
+            ],
+            Outcome.unknown,
+            "light_transmission of the stock does not establish transparency",
+        ),
+        (
+            [
+                prop("haze", quantity(2, "percent"), temperature=None),
+                prop("light_transmission", quantity(92, "percent"), temperature=None),
+            ],
+            Outcome.pass_,
+            "",
         ),
         ([prop("density", quantity(1.2, "g_cm3"), temperature=None)], Outcome.unknown, "no datasheet"),
     ],
@@ -277,6 +308,33 @@ def test_a_purchased_alternative_is_judged_on_its_own_criteria_not_the_recorded_
     set_part(lamp_arm, FIRST_PART, make_transparent(buy_window(PURCHASE)))
 
     bought = entry(judgement(lamp_arm), FIRST_PART, name)
+
+    assert [e.outcome for e in results(bought, "see_through")] == [expected]
+
+
+@pytest.mark.parametrize(
+    "recorded, stated, expected",
+    [
+        (None, None, Outcome.pass_),
+        ("local", "local", Outcome.pass_),
+        ("local", "outsourced", Outcome.unknown),
+        ("local", None, Outcome.unknown),
+        (None, "outsourced", Outcome.unknown),
+    ],
+)
+def test_a_purchased_step_borrows_the_recorded_grade_only_from_the_same_provider(
+    lamp_arm: Path, recorded: str | None, stated: str | None, expected: Outcome
+) -> None:
+    """The step states no criteria of its own. Another stated provider, or one side naming a provider and the
+    other not, is another supplier's item: it does not borrow the recorded item's grade."""
+    fixture = window_candidates()
+    fixture.candidates = [
+        candidate("bought", [cpart(FIRST_PART, "tst_clear_bar", step("purchased", None, stated))])
+    ]
+    write_record(lamp_arm, fixture)
+    set_part(lamp_arm, FIRST_PART, make_transparent(buy_window(PURCHASE, recorded)))
+
+    bought = entry(judgement(lamp_arm), FIRST_PART, "bought")
 
     assert [e.outcome for e in results(bought, "see_through")] == [expected]
 
