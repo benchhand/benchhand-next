@@ -66,7 +66,12 @@ def _packaged_flow_bytes() -> bytes:
 
 
 def shipped_stage_outputs() -> StageOutputs:
-    """The stage-output map of the shipped flow, `flow/data/flow.yaml`.
+    """The stage-output map of the shipped flow (`shipped_flow`)."""
+    return stage_outputs(shipped_flow())
+
+
+def shipped_flow() -> Flow:
+    """The shipped flow, `flow/data/flow.yaml`.
 
     The shipped file is parsed and checked against the published flow schema, then built into the generated
     flow model; it isn't run through `load_flow`, which needs the CEL host and the rule lists of spec 002
@@ -92,7 +97,7 @@ def shipped_stage_outputs() -> StageOutputs:
     if not isinstance(data, dict) or violations(FLOW_SCHEMA, data):
         raise FlowUnreadableError(CONTRACT)
     try:
-        return stage_outputs(Flow.model_validate(data))
+        return Flow.model_validate(data)
     except ValidationError as failure:
         raise FlowUnreadableError(CONTRACT) from failure
 

@@ -228,6 +228,35 @@ def test_migrating_a_record_version_3_record_is_a_no_op_that_still_validates(tmp
     assert migrate(root).refusals  # a broken record_version 3 record is reported, not called fine
 
 
+def test_a_current_record_with_a_decision_on_a_packaged_edge_validates_against_the_packaged_edges(
+    tmp_path: Path,
+) -> None:
+    # Spec 012, FR-016: the dry run validates the copy against the packaged flow's edges as well as its stage
+    # outputs, so a gate decision for its layout to parts edge is no undeclared transition.
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    _write_changes(root, migrate(root))
+    front = {
+        "id": "DR-021",
+        "kind": "gate",
+        "title": "Layout freeze of v3",
+        "date": "2026-12-11",
+        "status": "approved",
+        "gate": "layout_freeze",
+        "stage": "layout",
+        "version": "v3",
+        "transition": {"from": "layout", "to": "parts"},
+        "evidence_sha256": "ab" * 32,
+        "approval": {"channel": "chat", "by": "the user", "quote": "Yes, freeze the layout."},
+    }
+    text = f"---\n{yaml.safe_dump(front, sort_keys=False)}---\n\n# Layout freeze of v3\n"
+    (root / "hw" / "decisions" / "DR-021-layout-freeze-of-v3.md").write_text(text, encoding="utf-8")
+
+    result = migrate(root)
+
+    assert result.status == MigrationStatus.current
+    assert _codes(result.remaining) == []
+
+
 def test_prototype_pr_319_record_version_1_migrates_as_version_2(tmp_path: Path) -> None:
     root = _copy(LAMP_ARM_HW, tmp_path)
     product = root / "hw" / "product.yaml"
