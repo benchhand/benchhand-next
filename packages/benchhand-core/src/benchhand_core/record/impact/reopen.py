@@ -48,6 +48,8 @@ from benchhand_core.record.selection.occurrences import INTERFACES, Placement, o
 
 COMPARISON_INCOMPLETE = "recheck.comparison_incomplete"
 AFFECTED_PARTS_UNRESOLVED = "impact.affected_parts_unresolved"
+# The most subjects a `recheck.comparison_incomplete` finding names; it gives the count of the rest.
+NAMED_SUBJECTS = 20
 # The stages in flow order, as the record's Common.stage lists them.
 STAGES: tuple[Stage, ...] = tuple(Stage)
 _SELECTION_INPUT = f"{documents.MANUFACTURING_DIR}/selection.yaml".removeprefix(f"{documents.DESIGN}/")
@@ -160,15 +162,24 @@ def _unread_window(
     return {unread.input: stages for unread in impact.incomplete} or {"": stages}
 
 
+def _named(subjects: Sequence[str]) -> str:
+    """The count of `subjects` and the first NAMED_SUBJECTS of them in sorted order, with how many more."""
+    named = sorted(subjects)
+    shown = ", ".join(named[:NAMED_SUBJECTS])
+    more = f" and {len(named) - NAMED_SUBJECTS} more" if len(named) > NAMED_SUBJECTS else ""
+    return f"{len(named)} subject(s)" + (f": {shown}{more}" if named else "")
+
+
 def _incomplete_findings(impact: Impact, window: Mapping[str, Sequence[Stage]]) -> tuple[Finding, ...]:
-    """One `recheck.comparison_incomplete` finding on each unread input, naming the stages it opens."""
-    subjects = {unread.input: len(unread.subjects) for unread in impact.incomplete}
+    """One `recheck.comparison_incomplete` finding on each unread input, naming the subjects it may affect and
+    the stages it opens (FR-070)."""
+    subjects = {unread.input: unread.subjects for unread in impact.incomplete}
     return tuple(
         error(
             COMPARISON_INCOMPLETE,
             path,
-            f"the comparison is incomplete: {path} could not be read, so it may affect {subjects[path]} "
-            f"subject(s) and stage(s) {', '.join(stages) or 'none'} need a recheck",
+            f"the comparison is incomplete: {path} could not be read, so it may affect {_named(subjects[path])}, "
+            f"and stage(s) {', '.join(stages) or 'none'} need a recheck",
         )
         for path, stages in window.items()
         if path

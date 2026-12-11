@@ -25,12 +25,14 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.impact.compare import Impact, SelectionComparison, UnreadInput, payload
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
 from benchhand_core.record.impact.reopen import (
     AFFECTED_PARTS_UNRESOLVED,
     COMPARISON_INCOMPLETE,
+    NAMED_SUBJECTS,
     TEST_FLOW,
     Reopened,
     proposed_recheck_from,
@@ -47,6 +49,7 @@ from .test_compare import (
     SELECTION,
     Change,
     assembly,
+    built_with_ledger,
     clearance,
     compared,
     current_record,
@@ -462,3 +465,42 @@ def test_an_unread_input_other_than_the_selection_opens_every_stage_at_or_before
     window = tuple(Stage)[: tuple(Stage).index(Stage.analysis) + 1]
     assert (found.proposed_recheck_from, found.recheck_stages) == (None, window)
     assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, unread)]
+
+
+def test_a_refused_guideline_gives_an_incomplete_verdict_with_its_window_and_names_its_subjects(
+    lamp_arm: Path,
+) -> None:
+    """FR-070 end to end: a guideline file of the current record that doesn't read leaves no current side. The
+    window holds the stages that name `source`, and every other stage, because the current flow state was not
+    read. No evidence carries forward, and the finding names the first NAMED_SUBJECTS subjects it may affect and
+    the count of the rest. The subjects are every subject of the earlier side, wider than the guideline's
+    profile, which fails closed."""
+    flow(lamp_arm, stage="analysis", recheck_from="analysis")
+    built_with_ledger(lamp_arm)
+    record = load_record(lamp_arm)
+    readable = compared(lamp_arm, sealed_v1(lamp_arm, record), current_record(lamp_arm))
+    assert readable.carry_forward != ()
+    guideline = f"{documents.GUIDELINES_DIR}/fdm.yaml"
+    (lamp_arm / guideline).parent.mkdir(parents=True, exist_ok=True)
+    (lamp_arm / guideline).write_text("status: [not, a, status\n", encoding="utf-8")
+    current = current_read_side(lamp_arm, read_record(lamp_arm))
+    assert isinstance(current, NoSide)
+    earlier = sealed_v1(lamp_arm, record)
+    impact = compared(lamp_arm, earlier, current)
+    shown = payload(impact, reopened(lamp_arm, impact, earlier, current))
+    assert shown.status.value == shown.recheck.status.value == "incomplete"
+    stages = [stage.value for stage in shown.recheck.stages]
+    assert stages == [stage.value for stage in Stage]
+    assert {stage.value for stage, domains in TEST_FLOW.recheck_domains.items() if "source" in domains} <= {
+        *stages
+    }
+    assert impact.carry_forward == () and shown.carry_forward == []
+    (unread,) = impact.incomplete
+    assert unread.input == guideline
+    assert set(LAMP_PARTS) <= set(unread.subjects)
+    assert len(unread.subjects) > NAMED_SUBJECTS
+    (finding,) = [found for found in shown.findings if found.code == COMPARISON_INCOMPLETE]
+    assert finding.path == guideline
+    named = ", ".join(sorted(unread.subjects)[:NAMED_SUBJECTS])
+    rest = len(unread.subjects) - NAMED_SUBJECTS
+    assert f"{len(unread.subjects)} subject(s): {named} and {rest} more," in finding.message
