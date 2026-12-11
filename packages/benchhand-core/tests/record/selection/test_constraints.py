@@ -573,3 +573,15 @@ def test_an_interface_end_that_names_no_part_does_not_take_its_requirement_off_t
     link_interface(lamp_arm, ("@ring-gone", "LMP-0003"), ["REQ-001"])
 
     assert ring_outcomes(lamp_arm) == ([Outcome.unknown], Status13.conditional)
+
+
+@pytest.mark.parametrize("end", ["LMP-9999", "base_sub"], ids=["stale part number", "assembly name"])
+def test_a_bare_interface_end_that_is_no_part_does_not_take_its_requirement_off_the_product(
+    lamp_arm: Path, end: str
+) -> None:
+    """IF-001 ends at a bare name the record holds no part for, a stale part number or an assembly name. That
+    end establishes no part, so the requirement stays on the product and the ring candidate still evaluates it."""
+    write_record(lamp_arm, ring_cover(requirement("REQ-001", acceptance=[WEAR])))
+    link_interface(lamp_arm, (end, "LMP-0003"), ["REQ-001"])
+
+    assert ring_outcomes(lamp_arm) == ([Outcome.unknown], Status13.conditional)

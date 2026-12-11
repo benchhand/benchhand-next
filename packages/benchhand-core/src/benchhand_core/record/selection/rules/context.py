@@ -107,11 +107,12 @@ def _interface_requirements(record: Record) -> dict[str, frozenset[str]]:
     return {i.id: frozenset(interface_links(i)) for i in record.interfaces.interfaces}
 
 
-def _end_part(placed: Placement, ref: str) -> str | None:
-    """The part an interface end names: a part number as written, an `@occurrence` through the placement. None
-    when an occurrence resolves to no part."""
+def _end_part(record: Record, placed: Placement, ref: str) -> str | None:
+    """The part an interface end names: a part number the record holds, an `@occurrence` through the placement.
+    None when the end establishes no part: an occurrence that resolves to none, or a bare name that is no part of
+    the record, such as a stale part number or an assembly name."""
     if not ref.startswith("@"):
-        return ref
+        return ref if ref in record.parts else None
     found = occurrence_of(placed, ref, pointer("interfaces"), path=documents.INTERFACES.path)
     return found.pn if isinstance(found, Occurrence) else None
 
@@ -124,7 +125,7 @@ def _part_requirements(record: Record, placed: Placement) -> tuple[dict[str, fro
     found = {pn: part_links(part, loads) for pn, part in record.parts.items()}
     linked: set[str] = set().union(*found.values())
     for interface in record.interfaces.interfaces:
-        ends = [_end_part(placed, ref) for ref in interface_ends(interface)]
+        ends = [_end_part(record, placed, ref) for ref in interface_ends(interface)]
         links = interface_links(interface)
         for pn in ends:
             if pn is not None:
