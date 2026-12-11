@@ -379,7 +379,7 @@ def test_a_missing_record_gives_one_finding_and_no_report(tmp_path: Path) -> Non
     assert (finding.code, finding.path) == ("record.missing", "design")
 
 
-def test_a_candidate_on_an_undeclared_material_profile_is_never_final(lamp_arm: Path) -> None:
+def test_a_candidate_on_an_undeclared_material_profile_is_conditional(lamp_arm: Path) -> None:
     """`test_selection.py` lines 573 to 582, the invalid half: the prototype refused the record. The contract
     lets a candidate name any profile id, so the profile it names but the record lacks is an unproduced fact."""
     fixture = bracket(machined("machined", FIRST_PART, "pass"))
@@ -432,7 +432,7 @@ def rule_outputs(report: SelectionAssessment) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("field", sorted(OUTSIDE_SCOPE))
-def test_a_field_outside_the_digest_scope_changes_no_rule_output(lamp_arm: Path, field: str) -> None:
+def test_a_field_outside_the_selection_inputs_changes_no_rule_output(lamp_arm: Path, field: str) -> None:
     """FR-067's rules layer: input_sha256, use_case, the decisions and each recommendation stay as they were."""
     write_record(
         lamp_arm,
