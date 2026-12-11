@@ -24,6 +24,7 @@ from benchhand_contracts.models.record import (
     manufacturing_materials_schema as materials_schema,
 )
 
+from benchhand_core.record.evidence.scope import shipped
 from benchhand_core.record.selection.rules.bounds import verdict
 from benchhand_core.record.selection.rules.constraints import shaping_kind
 from benchhand_core.record.selection.rules.context import Context, MaterialProfile, PartView
@@ -77,9 +78,6 @@ TEMPERATURE_QUALIFIED = frozenset(
     for name, dimensions in MATERIAL_PROPERTIES.items()
     if {"stress", "energy_per_area", "energy_per_length"} & set(dimensions)
 ) | {"elongation_at_yield", "elongation_at_break"}
-ALLOWABLE_SERVICES = frozenset(
-    {common_schema.ServiceClass.production, common_schema.ServiceClass.safety_critical}
-)
 # The material form whose properties describe a part shaped by a route kind; other kinds take stock.
 FORM_OF_KIND = {
     "fdm": materials_schema.Form.printed,
@@ -111,18 +109,30 @@ class Computed:
     source: common_schema.Source | None = None
 
 
+def needs_allowable(use_case: product_schema.UseCase) -> bool:
+    """Whether a release of the use case's service class needs design allowables for stress properties: the
+    service-class table (spec 007, FR-033) gives a class that resolves every obligation and permits no unvalidated
+    trial. An unknown class asks nothing of the profile, which leaves the use case incomplete; a refused table gives
+    no policy, so a known class then asks for the allowable."""
+    service = use_case.service_class
+    if isinstance(service, common_schema.FactUnknown):
+        return False
+    table = shipped()
+    policy = table.policy(service.value.value)
+    if policy is None:
+        return table.table is None
+    return policy.families == "all" and not policy.trial
+
+
 def terms(ctx: Context, view: PartView, name: str) -> Terms:
     """The conditions property `name` of the candidate part resolves under."""
     use_case = ctx.record.product.use_case
-    service = use_case.service_class
     stated = use_case.environment.temperature
     temperature = stated.value if isinstance(stated, common_schema.QuantityFact2) else None
     return Terms(
         form=FORM_OF_KIND.get(shaping_kind(view) or ""),
         temperature=temperature if name in TEMPERATURE_QUALIFIED else None,
-        allowable=isinstance(service, product_schema.ServiceClass)
-        and service.value in ALLOWABLE_SERVICES
-        and "stress" in MATERIAL_PROPERTIES[name],
+        allowable="stress" in MATERIAL_PROPERTIES[name] and needs_allowable(use_case),
     )
 
 

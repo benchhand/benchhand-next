@@ -24,6 +24,8 @@ from benchhand_contracts.models.record.selection_assessment_schema import (
     SelectionCandidate,
     Status13,
 )
+from benchhand_core.record.evidence.scope import ScopeTable
+from benchhand_core.record.selection.rules import quality
 
 from .support import (
     FIRST_PART,
@@ -237,6 +239,41 @@ def test_typical_values_cannot_pass_production_service(
 
     assert outcome is expected
     assert said in reason
+
+
+def test_a_refused_service_class_table_asks_for_the_allowable_of_a_known_class(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table gives no policy then, so the profile is held to the stricter reading, as every obligation is."""
+    monkeypatch.setattr(quality, "shipped", lambda: ScopeTable(None))
+    profile = grade_material("tst_alloy_i", "wrought", [prop("yield_strength", quantity(300, "MPa"))])
+    write_record(
+        lamp_arm,
+        Fixture(
+            requirements=[
+                requirement(
+                    "REQ-001",
+                    subjects=[{"PN": FIRST_PART}],
+                    acceptance=[criterion("yield_strength", ">=", 100, "MPa")],
+                )
+            ],
+            materials=[profile],
+            capabilities=[
+                capability("tst_mill", "cnc", [approval("tst_alloy_i", operations=["machine"])], "outsourced")
+            ],
+            candidates=[
+                candidate(
+                    "machined", [cpart(FIRST_PART, "tst_alloy_i", step("cnc", "tst_mill", "outsourced"))]
+                )
+            ],
+        ),
+    )
+    set_use_case(lamp_arm, service_class="working_prototype")
+
+    outcome, reason = outcome_of(entry(judgement(lamp_arm), FIRST_PART, "machined"))
+
+    assert outcome is Outcome.unknown
+    assert "needs a justified design allowable" in reason
 
 
 def test_a_typical_value_that_fails_fails_a_production_requirement_too(lamp_arm: Path) -> None:
