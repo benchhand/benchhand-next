@@ -88,6 +88,20 @@ def test_a_requirement_covered_only_by_a_rejected_alternative_is_open(lamp_arm: 
     assert open_requirements(rules_context(lamp_arm), decision(found, FIRST_PART)) == ["REQ-002"]
 
 
+def test_with_every_alternative_eliminated_every_requirement_is_open(lamp_arm: Path) -> None:
+    """Both alternatives fail REQ-001, so none is chosen; REQ-002 passed only for a rejected alternative and is
+    open too, not reported as closed."""
+    fixture = alternatives()
+    fixture.candidates[1]["evaluations"] = [evaluation("REQ-001", "fail", WEAR)]
+    write_record(lamp_arm, fixture)
+    found = judgement(lamp_arm)
+    ctx = rules_context(lamp_arm)
+
+    assert [c.status.value for c in decision(found, FIRST_PART).candidates] == ["eliminated"] * 2
+    assert chosen(ctx, decision(found, FIRST_PART)) is None
+    assert open_requirements(ctx, decision(found, FIRST_PART)) == ["REQ-001", "REQ-002"]
+
+
 def test_a_requirement_the_chosen_alternative_has_evidence_for_is_not_open(lamp_arm: Path) -> None:
     write_record(lamp_arm, alternatives(chosen_flatness=True))
     found = judgement(lamp_arm)

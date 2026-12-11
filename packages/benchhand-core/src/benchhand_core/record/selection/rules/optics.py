@@ -12,15 +12,25 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from benchhand_contracts.models.common import quantity_schema
 from benchhand_contracts.models.record import common_schema, part_schema
+from benchhand_contracts.models.record import manufacturing_materials_schema as materials_schema
 
 from benchhand_core.record.evidence.obligations import ADDITIVE_KINDS
+from benchhand_core.record.selection.rules.bounds import verdict
 from benchhand_core.record.selection.rules.constraints import shaping_kind
 from benchhand_core.record.selection.rules.context import Context, PartView
+from benchhand_core.record.selection.rules.identity import recorded_route
 from benchhand_core.record.selection.rules.results import SEE_THROUGH, Judged, Outcome, constraint_result
 
 OPTICAL = "optical"
 SOURCE_KINDS = frozenset({"datasheet", "supplier", "test"})
+# STUB(bhn-bo0sr-opt): neither the prototype nor spec 013 states when a sourced value establishes transparency.
+# Stock is transparent when its light transmission is at least 80 % and its haze at most 10 %.
+TRANSPARENCY_BOUNDS = {
+    "light_transmission": (common_schema.Operator.field__, 80),
+    "haze": (common_schema.Operator.field___1, 10),
+}
 Purchase = part_schema.Purchase1 | part_schema.Purchase2
 
 
@@ -50,10 +60,12 @@ def _additive(view: PartView) -> list[str]:
 
 
 def _purchase(view: PartView) -> Purchase | None:
-    """The purchase criteria of the bought item: the candidate step's own for a proposed part, else the part
-    record's."""
-    if view.cpart.proposed is not None:
-        return next((s.purchase for s in view.cpart.route if s.purchase is not None), None)
+    """The purchase criteria of the bought item: the candidate step's own when it carries any, for a declared or a
+    proposed part. Only a step with none falls back to the part record's, and only on the record's own route; a
+    purchased alternative never borrows the recorded item's grade."""
+    own = next((s.purchase for s in view.cpart.route if s.purchase is not None), None)
+    if own is not None or view.cpart.proposed is not None or not recorded_route(view):
+        return own
     intent = view.part.intent if view.part is not None else None
     if intent is None or not isinstance(intent.route, part_schema.Route):
         return None
@@ -85,8 +97,32 @@ def _evidence_kinds(sources: Iterable[common_schema.Source]) -> set[str]:
     return {source.kind.value for source in sources}
 
 
+def _transparency_of(prop: materials_schema.Property) -> tuple[str, Outcome] | None:
+    """A sourced light transmission or haze of the stock against its transparency bound: the property name and
+    whether the value establishes (pass) or contradicts (fail) transparency. None for any other property or a
+    value no datasheet, supplier or test source backs."""
+    bound = TRANSPARENCY_BOUNDS.get(prop.name)
+    if (
+        bound is None
+        or not isinstance(prop.value, common_schema.QuantityFact2)
+        or not _evidence_kinds(prop.value.sources) & SOURCE_KINDS
+    ):
+        return None
+    operator, limit = bound
+    bounded = common_schema.Criterion(
+        property=prop.name,
+        operator=operator,
+        value=limit,
+        units=common_schema.Units(quantity_schema.Units.percent),
+        source=prop.value.sources[0],
+    )
+    return prop.name, verdict(prop.value.value, bounded)[0]
+
+
 def _stock_gaps(ctx: Context, view: PartView) -> list[str]:
-    """What the stock's material profile leaves out: a grade that identifies it, and a sourced optical grade."""
+    """What the stock's material profile leaves out: a grade that identifies it, and sourced optical values that
+    establish transparency. A value that contradicts transparency is not credited and one that straddles its bound
+    does not establish it."""
     material = view.cpart.material_profile
     profile = ctx.materials.get(material) if isinstance(material, str) else None
     if profile is None:
@@ -94,14 +130,14 @@ def _stock_gaps(ctx: Context, view: PartView) -> list[str]:
     gaps = []
     if profile.level.value != "grade" or not isinstance(profile.grade, common_schema.TextFact2):
         gaps.append("the stock's grade profile is not identified")
-    sourced = any(
-        isinstance(prop.value, common_schema.QuantityFact2)
-        and prop.name in ("light_transmission", "haze")
-        and _evidence_kinds(prop.value.sources) & SOURCE_KINDS
-        for prop in profile.properties
-    )
-    if not sourced:
+    judged = [found for found in map(_transparency_of, profile.properties) if found is not None]
+    contradicting = sorted({name for name, outcome in judged if outcome is Outcome.fail})
+    if not judged:
         gaps.append("no datasheet, supplier or test source backs a light transmission or haze of the stock")
+    elif contradicting:
+        gaps.append(f"the sourced {', '.join(contradicting)} of the stock contradicts transparency")
+    elif not any(outcome is Outcome.pass_ for _, outcome in judged):
+        gaps.append("no sourced light transmission or haze of the stock establishes transparency")
     return gaps
 
 

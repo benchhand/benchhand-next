@@ -51,10 +51,18 @@ def unselected(ctx: Context, decisions: Sequence[Decision]) -> list[str]:
 
 def open_requirements(ctx: Context, decision: Decision) -> list[str]:
     """The requirements the chosen candidate does not meet or has no evidence for, sorted. Only its own results
-    count: a rejected alternative's pass leaves the requirement open."""
+    count: a rejected alternative's pass leaves the requirement open. With no candidate chosen, every requirement a
+    candidate of the decision is judged against is open."""
     found = chosen(ctx, decision)
     if found is None:
-        return []
+        return sorted(
+            {
+                e.subject.id
+                for candidate in decision.candidates
+                for e in candidate.evaluations
+                if e.subject.kind is assessment.Kind.requirement
+            }
+        )
     return sorted(
         {
             e.subject.id

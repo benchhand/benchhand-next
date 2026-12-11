@@ -107,6 +107,7 @@ def make_transparent(
 
 def buy_window(purchase: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
     def edit(data: dict[str, Any]) -> None:
+        data["intent"]["material_profile"] = "tst_clear_bar"
         data["intent"]["route"] = [
             {"id": "buy", "kind": "purchased", "title": "Buy the window", "purchase": purchase}
         ]
@@ -189,6 +190,95 @@ def test_recorded_purchase_criteria_make_a_purchased_window_feasible(
 
     assert [e.outcome for e in results(bought, "see_through")] == [expected]
     assert bought.status is (Status13.final if expected is Outcome.pass_ else Status13.conditional)
+
+
+@pytest.mark.parametrize(
+    "stock, expected, said",
+    [
+        ([prop("light_transmission", quantity(92, "percent"), temperature=None)], Outcome.pass_, ""),
+        (
+            [prop("light_transmission", quantity(0, "percent"), temperature=None)],
+            Outcome.unknown,
+            "contradicts",
+        ),
+        (
+            [prop("light_transmission", quantity(50, "percent"), temperature=None)],
+            Outcome.unknown,
+            "contradicts",
+        ),
+        (
+            [prop("light_transmission", {"lower": 70, "upper": 90, "units": "percent"}, temperature=None)],
+            Outcome.unknown,
+            "no sourced light transmission or haze of the stock establishes transparency",
+        ),
+        ([prop("haze", quantity(2, "percent"), temperature=None)], Outcome.pass_, ""),
+        ([prop("haze", quantity(40, "percent"), temperature=None)], Outcome.unknown, "contradicts"),
+        (
+            [
+                prop("light_transmission", quantity(92, "percent"), temperature=None),
+                prop("haze", quantity(40, "percent"), temperature=None),
+            ],
+            Outcome.unknown,
+            "contradicts",
+        ),
+        ([prop("density", quantity(1.2, "g_cm3"), temperature=None)], Outcome.unknown, "no datasheet"),
+    ],
+)
+def test_sourced_optical_values_support_see_through_only_when_they_establish_transparency(
+    lamp_arm: Path, stock: list[dict[str, Any]], expected: Outcome, said: str
+) -> None:
+    """A sourced number is not proof: stock with 0 % light transmission is not transparent stock."""
+    fixture = window_candidates()
+    fixture.materials[2] = grade_material("tst_clear_bar", "wrought", stock)
+    write_record(lamp_arm, fixture)
+    set_part(lamp_arm, FIRST_PART, make_transparent())
+
+    machined = entry(judgement(lamp_arm), FIRST_PART, "machined_window")
+
+    [clear] = results(machined, "see_through")
+    assert clear.outcome is expected
+    assert said in (clear.reason or "")
+
+
+def purchased_alternatives() -> Fixture:
+    """A part whose record buys item A with a known grade, and four purchased alternatives: one on the recorded
+    route that states nothing of its own, one with its own known grade, one whose own grade is unknown, and one of
+    another material that states nothing."""
+    fixture = window_candidates()
+    unknown_grade = PURCHASE | {"optical": {"status": "unknown", "reason": "no grade stated"}}
+    fixture.materials.append(grade_material("tst_other_bar", "wrought", transmission(92)))
+    fixture.candidates = [
+        candidate("recorded_item", [cpart(FIRST_PART, "tst_clear_bar", step("purchased"))]),
+        candidate(
+            "own_grade", [cpart(FIRST_PART, "tst_clear_bar", step("purchased") | {"purchase": PURCHASE})]
+        ),
+        candidate(
+            "unknown_grade",
+            [cpart(FIRST_PART, "tst_clear_bar", step("purchased") | {"purchase": unknown_grade})],
+        ),
+        candidate("another_item", [cpart(FIRST_PART, "tst_other_bar", step("purchased"))]),
+    ]
+    return fixture
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("recorded_item", Outcome.pass_),
+        ("own_grade", Outcome.pass_),
+        ("unknown_grade", Outcome.unknown),
+        ("another_item", Outcome.unknown),
+    ],
+)
+def test_a_purchased_alternative_is_judged_on_its_own_criteria_not_the_recorded_items(
+    lamp_arm: Path, name: str, expected: Outcome
+) -> None:
+    write_record(lamp_arm, purchased_alternatives())
+    set_part(lamp_arm, FIRST_PART, make_transparent(buy_window(PURCHASE)))
+
+    bought = entry(judgement(lamp_arm), FIRST_PART, name)
+
+    assert [e.outcome for e in results(bought, "see_through")] == [expected]
 
 
 def printed_window(**override: object) -> Fixture:
