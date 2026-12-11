@@ -66,6 +66,7 @@ from .test_sides import SNAPSHOT, tree
 LAMP_PARTS = tuple(f"LMP-{number:04d}" for number in range(1, 12))
 UNLINKED = "LMP-0012"
 FROZEN = {"version": "v1", "manifest_sha256": "0" * 64, "decision": "DR-010"}
+UP_TO_LAYOUT = tuple(Stage)[: tuple(Stage).index(Stage.layout) + 1]
 
 
 def flow(root: Path, **fields: Any) -> None:
@@ -344,10 +345,31 @@ def test_an_unreadable_earlier_selection_side_puts_the_selection_stages_in_the_w
     earlier, current = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
     impact = compared(lamp_arm, earlier, current)
     found = reopened(lamp_arm, impact, earlier, current)
-    assert found.recheck_stages == (Stage.layout,)
+    assert found.recheck_stages == UP_TO_LAYOUT, "the earlier side was not compared at all"
     assert found.proposed_recheck_from is None, "no change is proved"
     assert_selection_window(found, f"{SNAPSHOT}/{SELECTION}")
     assert payload(impact, found).recheck.status.value == "incomplete"
+
+
+def test_an_unreadable_earlier_selection_with_a_purpose_change_keeps_intent_in_the_emitted_window(
+    lamp_arm: Path,
+) -> None:
+    """The sealed reader gives no earlier side when its selection doesn't read, so the purpose change, which would
+    reopen intent, is not proved. The window still holds intent, because nothing of that side was compared."""
+    record_assessment(lamp_arm)
+    build(lamp_arm)
+    unreadable_snapshot_selection(lamp_arm)
+    purpose(lamp_arm)
+    earlier, current = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
+    assert isinstance(earlier, NoSide)
+    impact = compared(lamp_arm, earlier, current)
+    shown = payload(impact, reopened(lamp_arm, impact, earlier, current))
+    assert shown.recheck.status.value == "incomplete"
+    assert [stage.value for stage in shown.recheck.stages] == [stage.value for stage in UP_TO_LAYOUT]
+    assert "intent" in [stage.value for stage in shown.recheck.stages]
+    assert [found.path for found in shown.findings if found.code == COMPARISON_INCOMPLETE] == [
+        f"{SNAPSHOT}/{SELECTION}"
+    ]
 
 
 def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_window(lamp_arm: Path) -> None:
@@ -369,21 +391,20 @@ def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_w
 
 
 @pytest.mark.parametrize(
-    ("unread", "window"),
-    [
-        ("design/manufacturing/guidelines/fdm.yaml", (Stage.parts,)),
-        ("design/parts/LMP-0001/part.yaml", tuple(Stage)[: tuple(Stage).index(Stage.analysis) + 1]),
-    ],
+    "unread",
+    ["design/manufacturing/guidelines/fdm.yaml", "design/parts/LMP-0001/part.yaml"],
     ids=["guideline", "other"],
 )
-def test_an_unread_input_opens_the_stages_its_domains_feed(
-    lamp_arm: Path, unread: str, window: tuple[Stage, ...]
+def test_an_unread_input_other_than_the_selection_opens_every_stage_at_or_before_flow_stage(
+    lamp_arm: Path, unread: str
 ) -> None:
-    """A guideline file feeds `source`, which the test flow's parts names; any other input feeds domains that are
-    unknown here, so it opens every stage at or before flow.stage. Neither invents a proposal."""
+    """An unread input other than the selection leaves the rest of the record not compared, so it opens every
+    stage at or before flow.stage: for a guideline file that holds parts, the stage that names `source`. Neither
+    invents a proposal."""
     flow(lamp_arm, stage="analysis", recheck_from="analysis")
     side = read_side(lamp_arm)
     impact = in_process(status="incomplete", incomplete=(UnreadInput(unread, ("LMP-0001",)),))
     found = reopened(lamp_arm, impact, side, side)
+    window = tuple(Stage)[: tuple(Stage).index(Stage.analysis) + 1]
     assert (found.proposed_recheck_from, found.recheck_stages) == (None, window)
     assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, unread)]

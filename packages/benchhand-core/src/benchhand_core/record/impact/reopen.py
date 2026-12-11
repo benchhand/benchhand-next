@@ -13,8 +13,9 @@ and gives three things:
   names a domain that changed on a subject of both sides or that a removed subject recorded. An addition reopens
   no stage;
 - the recheck window, which is the stages a gate treats as not passed. These are the reopened stages, and for an
-  incomplete comparison also the stages each unread input feeds (FR-070, FR-076). Each unread input gets one
-  `recheck.comparison_incomplete` finding;
+  incomplete comparison also the window of its unread inputs (FR-070, FR-076): the stages whose gate reads the
+  selection when the selection document alone is unread and the rest was compared, and otherwise every stage at
+  or before `flow.stage`. Each unread input gets one `recheck.comparison_incomplete` finding;
 - after design freeze, the affected parts (FR-028): the changed, added and removed parts, plus every part that a
   joint, an interface or an assembly step links to one of them, closed transitively over both sides.
 
@@ -23,8 +24,8 @@ applies the proposal at the next transition, and only when it lowers `recheck_fr
 list item 16 reads is the comparison's own `changed`, `additions` and `removals` (FR-027, FR-057).
 
 It fails closed. A domain that no stage names reopens the first stage and widens the window to every stage at or
-before `flow.stage`. An unread input whose domains are unknown widens the window the same way. A reference that
-doesn't resolve makes every part of its side affected.
+before `flow.stage`. An incomplete comparison widens the window the same way, unless the selection alone is
+unread. A reference that doesn't resolve makes every part of its side affected.
 """
 
 from __future__ import annotations
@@ -49,7 +50,6 @@ AFFECTED_PARTS_UNRESOLVED = "impact.affected_parts_unresolved"
 # The stages in flow order, as the record's Common.stage lists them.
 STAGES: tuple[Stage, ...] = tuple(Stage)
 _SELECTION_INPUT = f"{documents.MANUFACTURING_DIR}/selection.yaml".removeprefix(f"{documents.DESIGN}/")
-_GUIDELINES = f"{documents.GUIDELINES_DIR}/".removeprefix(f"{documents.DESIGN}/")
 
 
 @dataclass(frozen=True)
@@ -133,24 +133,30 @@ def proposed_recheck_from(
     return min(candidates, key=STAGES.index)
 
 
-def _unread_window(impact: Impact, flow_stage: Stage, table: StageTable) -> dict[str, tuple[Stage, ...]]:
-    """Each unread input with the stages it opens (FR-070, FR-076). An unreadable selection side, earlier or
-    current, opens every stage whose gate reads the selection. A guideline file feeds `source`. Any other input,
-    or an incomplete comparison that names no input, feeds domains that are unknown here, so it opens every stage
-    at or before `flow_stage`."""
+def _selection_only(impact: Impact, before: Side | NoSide, after: Side | NoSide) -> bool:
+    """Whether the selection document is the only input left unread and both sides were read, so that every
+    fingerprint was compared and only the selection was not (FR-070, FR-076)."""
+    return (
+        isinstance(before, Side)
+        and isinstance(after, Side)
+        and bool(impact.incomplete)
+        and all(unread.input.endswith(_SELECTION_INPUT) for unread in impact.incomplete)
+    )
+
+
+def _unread_window(
+    impact: Impact, before: Side | NoSide, after: Side | NoSide, flow_stage: Stage, table: StageTable
+) -> dict[str, tuple[Stage, ...]]:
+    """Each unread input with the stages it opens (FR-070, FR-076). When the selection document alone is unread
+    and the rest of both sides was compared, it opens every stage whose gate reads the selection. Any other
+    incomplete comparison, a whole side unread among them, proved nothing about the rest of the record, so each
+    unread input opens every stage at or before `flow_stage` (fail closed)."""
     if impact.status != "incomplete":
         return {}
-    window: dict[str, tuple[Stage, ...]] = {}
-    for unread in impact.incomplete:
-        if unread.input.endswith(_SELECTION_INPUT):
-            window[unread.input] = tuple(stage for stage in STAGES if stage in table.selection_stages)
-        elif _GUIDELINES in unread.input:
-            window[unread.input] = recheck_window(("source",), flow_stage, table)
-        else:
-            window[unread.input] = _up_to(flow_stage)
-    if not window:
-        window[""] = _up_to(flow_stage)
-    return window
+    stages = _up_to(flow_stage)
+    if _selection_only(impact, before, after):
+        stages = tuple(stage for stage in STAGES if stage in table.selection_stages)
+    return {unread.input: stages for unread in impact.incomplete} or {"": stages}
 
 
 def _incomplete_findings(impact: Impact, window: Mapping[str, Sequence[Stage]]) -> tuple[Finding, ...]:
@@ -294,7 +300,7 @@ def reopen(impact: Impact, before: Side | NoSide, after: Side | NoSide, table: S
         for domain in subject_domains
     }
     reopened = reopened_stages(domains, flow_stage, table)
-    window = _unread_window(impact, flow_stage, table)
+    window = _unread_window(impact, before, after, flow_stage, table)
     stages = set(recheck_window(domains, flow_stage, table)).union(*window.values())
     affected: tuple[tuple[str, ...], tuple[Finding, ...]] = ((), ())
     if isinstance(after, Side):
