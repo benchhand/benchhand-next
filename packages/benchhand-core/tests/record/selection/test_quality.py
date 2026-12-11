@@ -529,6 +529,10 @@ def test_a_property_recorded_only_as_unknown_is_unknown_not_absent(lamp_arm: Pat
         ("dry, 90 deg_C", (0, 60), Outcome.unknown, "tested at 0..60 deg_C, 90 deg_C requested"),
         # A word the code cannot match is a condition it cannot credit.
         ("dry, humid", (0, 60), Outcome.unknown, "cannot be matched to a value: humid"),
+        # Punctuation alone is not a sentence end: it names nothing, so it cannot be credited.
+        ("Dry, 23 deg_C, ...", (0, 60), Outcome.unknown, "cannot be matched to a value: ..."),
+        # Two conditionings are not alternatives: no one value is tested under both.
+        ("dry, wet", (0, 60), Outcome.unknown, "cannot be matched to a value: dry, wet"),
         ("dry, 23 deg_C, 60 deg_C", (0, 60), Outcome.unknown, "cannot be matched to a value"),
         # Each token is matched whole: `.5 deg_C` is not read as 5 deg_C.
         (".5 deg_C", (0, 60), Outcome.unknown, "cannot be matched to a value: .5 deg_c"),
@@ -636,6 +640,8 @@ def test_only_the_variant_of_the_criterions_conditioning_decides(lamp_arm: Path)
             "no elongation_at_break tested under the criterion's stated conditions",
         ),
         (None, "A50mm", Outcome.unknown, "no gauge is recorded"),
+        # Two named gauges are not alternatives: a value recorded at A50mm says nothing about 5d.
+        ("A50mm", "A50mm, 5d", Outcome.unknown, "cannot be matched to a value: a50mm, 5d"),
     ],
 )
 def test_an_elongation_without_a_gauge_is_unknown_and_the_named_gauge_must_match(

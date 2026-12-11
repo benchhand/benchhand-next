@@ -193,15 +193,23 @@ def _temperature(token: str) -> Quantity | None:
     return quantity_schema.Quantity4(lower=float(lower), upper=float(upper), units=unit)
 
 
+def _sentence_end(token: str) -> str:
+    """The token without one sentence-ending full stop, when something is left: `wet.` is `wet`, while `.` and
+    `...` stay as they are and so match nothing."""
+    if token.endswith(".") and len(token) > 1 and not token.endswith(".."):
+        return token[:-1]
+    return token
+
+
 def stated_conditions(criterion: common_schema.Criterion) -> Stated:
     """The conditioning, the test temperature and the elongation gauge the criterion's test-conditions text
     names, such as `wet, 23 deg_C, A50mm`. The text splits into comma- or semicolon-separated tokens (case and
-    spacing normalised, trailing full stops dropped), each matched whole. A token that names none of them, or a
-    second test temperature, is kept in `unmatched`: a condition the code cannot match is one it cannot credit."""
+    spacing normalised, one sentence-ending full stop dropped), each matched whole. A nonblank token that names
+    none of them, a second test temperature, or a second distinct conditioning or gauge is kept in `unmatched`: a
+    condition the code cannot match is one it cannot credit."""
     text = (criterion.conditions or "").casefold()
-    tokens = [
-        token for token in (" ".join(t.split()).rstrip(".").strip() for t in re.split(r"[,;]", text)) if token
-    ]
+    tokens = [_sentence_end(" ".join(t.split())) for t in re.split(r"[,;]", text)]
+    tokens = [token for token in tokens if token]
     temperatures = [(token, _temperature(token)) for token in tokens]
     stated = [(token, found) for token, found in temperatures if found is not None]
     unmatched = [
@@ -211,9 +219,15 @@ def stated_conditions(criterion: common_schema.Criterion) -> Stated:
     ]
     if len(stated) > 1:
         unmatched += [token for token, _ in stated]
+    conditioning = frozenset(CONDITIONING_WORDS[t] for t in tokens if t in CONDITIONING_WORDS)
+    gauges = frozenset(GAUGE_WORDS[t] for t in tokens if t in GAUGE_WORDS)
+    if len(conditioning) > 1:
+        unmatched += [t for t in tokens if t in CONDITIONING_WORDS]
+    if len(gauges) > 1:
+        unmatched += [t for t in tokens if t in GAUGE_WORDS]
     return Stated(
-        conditioning=frozenset(CONDITIONING_WORDS[t] for t in tokens if t in CONDITIONING_WORDS),
-        gauges=frozenset(GAUGE_WORDS[t] for t in tokens if t in GAUGE_WORDS),
+        conditioning=conditioning,
+        gauges=gauges,
         temperature=stated[0][1] if len(stated) == 1 else None,
         unmatched=tuple(unmatched),
     )
