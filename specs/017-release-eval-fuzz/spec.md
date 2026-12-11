@@ -344,10 +344,14 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **FR-003**: The round MUST cover the installed CLI and the MCP server over stdio. A capability of the
   [release scope](#release-scope) that the candidate lacks or ships disabled MUST fail the round's prerequisites,
   and its cases MUST be `fail`, never `not-built`. (Source: owner, 2026-12-11; design plan, Phases 3 and 4.)
-- **FR-004**: Each round MUST record its identity: the tag, its commit, the checksums of the wheels it ran, the
-  runner's platform, and the FreeCAD, kernel and host versions it found. (Source: `docs/release/candidates.md`.)
+- **FR-004**: Each round MUST have one round manifest: the round id, the tag, its commit, the checksums of the
+  wheels it ran, the harness revision, the runner's platform, and the FreeCAD, kernel and host versions it found.
+  Every lane MUST run from that manifest, and the report MUST reject a result whose manifest doesn't match.
+  (Source: `docs/release/candidates.md`.)
 - **FR-005**: Each round MUST work only on copies in a scratch directory that it creates, and MUST leave every
-  other tree unchanged. (Source: ADR-0026; edge case "A real record".)
+  other tree unchanged. Its redacted transcripts, per-case results and reproducers MUST stay under
+  `.git/agent-scratch/eval/<round>/` until the owner signs off, and be deleted after. (Source: ADR-0026; edge case
+  "A real record".)
 
 **The eval inventory (US1)**
 
@@ -434,8 +438,10 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   - **F9 job kills**: SIGKILL of the job service and of the job's child at random points;
   - **F10 job load**: bursts of starts and cancels past the concurrency limit.
   (Source: owner brief, 2026-12-11.)
-- **FR-028**: Each target MUST have a fixed budget per round, in examples or cycles, and a wall-clock cap. The
-  budgets in [Fuzz budgets](#fuzz-budgets) are the release budgets. A target that hits its cap before its example
+- **FR-028**: Each target MUST have a fixed budget per round, in examples or cycles, a wall-clock cap and a memory
+  cap. A dry run on the round's runner before rc.10 MUST time a representative slice and freeze the budgets and
+  caps, from the starting budgets in [Fuzz budgets](#fuzz-budgets), with 30% headroom under a global 24-hour
+  deadline for the round. A target that hits its cap before its example
   count MUST report its budget unspent. Only generated examples that ran and were checked against an oracle count
   toward a budget; corpus replays, shrink steps and skipped examples don't. Cells (a tool, a path parameter, a
   matrix cell) are independent: a failing cell records the failure and goes on, and the other cells still run.
@@ -448,8 +454,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   corpus MUST replay on every PR run and before every later round's budget. (Source: US5.)
 - **FR-031**: A crash class MUST be the triple of the broken oracle, the exception type or finding code, and the
   innermost benchhand frame or tool. Two failures with one class MUST be one finding. (Source: US8.)
-- **FR-032**: F6 and F7 MUST run their full matrix of damage kinds or git states against tool families each
-  round, plus the random combinations of their budget. (Source: ADR-0026.)
+- **FR-032**: F6 MUST run its full matrix of damage kinds against tool families each round, plus the random
+  combinations of its budget. F7 MUST run its full matrix of git states against tool families only, with no random
+  cells. (Source: ADR-0026.)
 - **FR-033**: F9 MUST define the expected job state at each lifecycle checkpoint it observes, and check after
   each kill that the next start reports it. Before the harness cleans up a cycle, F9 MUST check that no process the
   job started is still running. The state database MUST open and pass its integrity check. (Source: spec 004,
@@ -546,9 +553,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 
 ### Fuzz budgets
 
-The release budget of each target, per round. An example counts only when it was generated, run and checked
-against an oracle (FR-028). The wall-clock cap bounds a slow runner; a target that hits it reports its budget
-unspent.
+The starting budget of each target, per round, which the dry run freezes. An example counts only when it was
+generated, run and checked against an oracle (FR-028). The wall-clock cap bounds a slow runner; a target that hits
+it reports its budget unspent.
 
 | Target | Budget per round | Cap |
 | --- | --- | --- |
@@ -616,8 +623,9 @@ unspent.
 - **The rc.10 summary.** The release gate needs `docs/phases/rc10-eval-fuzz.md` in the tree before the tag, and
   the round runs after the tag. The summary lands before the tag with the round's plan, and the results land after
   the round in a follow-up change, which the next candidate's tree carries (lead question Q8).
-- **The budgets.** The numbers in [Fuzz budgets](#fuzz-budgets) are estimates sized to fit SC-009. The first round
-  measures them, and the lead may change them only before a round starts (lead question Q9).
+- **The budgets.** The numbers in [Fuzz budgets](#fuzz-budgets) are estimates sized to fit SC-009. The dry run
+  before rc.10 freezes them (FR-028), and when they don't fit, F1 samples its tools weighted by risk (lead
+  question Q9).
 
 Other specs own these, and this spec depends on them:
 

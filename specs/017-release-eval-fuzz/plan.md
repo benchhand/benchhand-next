@@ -44,16 +44,21 @@ The harness is test code and a dev tool. It ships in no wheel and adds no produc
 - `gh` for the release download and `gh attestation verify`, as `docs/release/candidates.md` uses it;
 - `git`, FreeCAD and the kernels on the round's runner, for the journeys and F7.
 
-**Storage**: the inventory and bindings are files in the tree under `tools/eval/inventory/`. A round's raw
-results go to a scratch directory and the summary goes to `docs/phases/rcN-eval-fuzz.md`, with the coverage table
-as `docs/phases/rcN-eval-fuzz.coverage.json`. Fuzz reproducers go to `tests/fuzz/corpus/<target>/`.
+**Storage**: the inventory and bindings are files in the tree under `tools/eval/inventory/`. A round's manifest,
+raw results, transcripts and reproducers go to `.git/agent-scratch/eval/<round>/`, where the round id is `rcN`,
+and the summary goes to `docs/phases/rcN-eval-fuzz.md`, with the coverage table as
+`docs/phases/rcN-eval-fuzz.coverage.json`. Fuzz reproducers go to `tests/fuzz/corpus/<target>/`.
 
 **Testing**: pytest, with four new markers: `eval` (simple cases and journeys), `fuzz` (the targets), `agent` (the
-agent suite, never in CI) and `rc10` (the candidate's acceptance). The harness's own logic, the generator, the
+agent suite, never in CI) and `eval_smoke` (the candidate's acceptance, one stable selector for rc.10 and every
+later candidate). The harness's own logic, the generator, the
 crash-class signature and the oracles get unit tests under `tools/eval/tests/`, as `tools/` modules do now.
 
-**Target Platform**: macOS arm64 and Linux x86_64, the platforms of the install smoke in the design plan. F5 and
-F6 run on both, because case-insensitive names and lock behaviour differ between them.
+**Target Platform**: macOS arm64 and Linux x86_64, the platforms of the install smoke in the design plan. The round
+runs on the owner's Mac. Linux comes from CI's `tests` job in `ci.yml`, in the run that `release-candidate.yml`
+makes on the tag and in the nightly schedule run; each shard uploads its JUnit XML as `junit-shard-<N>` (B8). F5
+and F6 need both, because case-insensitive names and lock behaviour differ between them, and a missing Linux
+result for either on the tag's run is `unrun`.
 
 **Project Type**: a dev tool under `tools/eval/` and test suites under `tests/eval/` and `tests/fuzz/`.
 
@@ -174,7 +179,7 @@ tests/fuzz/
 └── corpus/<target>/<class>.json  # minimal reproducers, replayed first on every run
 ```
 
-The `justfile` gains `eval-inventory`, `eval-round <tag>`, `eval-agents <tag>` and `eval-report <round-dir>`,
+The `justfile` gains `eval-inventory`, `eval-round <tag>`, `eval-agents <manifest>` and `eval-report <round-dir>`,
 each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pattern of `just issues` and
 `just specs`.
 
@@ -200,7 +205,7 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   `PYTHONPATH` and `VIRTUAL_ENV` as `tests/_rc_wheels.py` does (FR-002).
 - **R4 The harness version.** Decision: the round runs the harness of the candidate's own tag, so a round is
   reproducible from the tag alone. When that harness has a bug, the lead may run a later harness commit, and the
-  round's identity records it (FR-004; lead question Q11).
+  round's manifest records it (FR-004; lead question Q11).
 - **R5 Crash class.** Decision: the signature is the oracle id, the exception type or finding code, and the
   innermost frame under `benchhand*` (or the tool name for a stdio failure), hashed with SHA-256 to 12 hex digits.
   It names the corpus file and the finding (FR-031).
@@ -213,8 +218,9 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   product contract, so `contracts/` doesn't own them (lead question Q12).
 - **R8 Tree damage.** Decision: F6 damages a fresh copy with plain file operations: truncate at a random offset,
   `chmod 000`, empty, replace a file with a directory, a stale `.benchhand/lock` with a dead holder, and a
-  half-written temporary file beside its target. The matrix crosses every damage kind with every record file kind
-  and every tool family of the registry's descriptors.
+  half-written temporary file beside its target. The matrix crosses every damage kind with every tool family of the
+  registry's descriptors, on one representative record file kind where the families read and write files the
+  same way.
 - **R9 Git states.** Decision: F7 builds each state with real `git` in the copy: mid-merge with a conflict,
   mid-rebase, detached `HEAD`, a stale `index.lock`, a shallow clone, an untracked `design/`, and no repository.
 - **R10 Concurrent edits.** Decision: F8 first runs three scripted orderings per write tool, with the editor's
@@ -329,15 +335,17 @@ Reordering edge cases then shows as drift, which is the wanted behaviour.
 ## How a round runs
 
 `just eval-round rc/v0.3.0-rc.N` on the owner's Mac, which runs every round since the fleet is retired (lead
-question Q4). The agent suite needs model credentials, so it runs as its own step,
-`fnox exec -- just eval-agents rc/v0.3.0-rc.N`.
+question Q4). The agent suite needs model credentials, so it runs as its own step on the same manifest,
+`fnox exec -- just eval-agents .git/agent-scratch/eval/rcN/manifest.json`.
 
 1. Make a scratch directory with `mktemp -d`. Check out the tag there with `git worktree add`.
 2. Download the prerelease's wheels and `SHA256SUMS` with `gh release download`, check every sum, and run
    `gh attestation verify` on each wheel (FR-001).
 3. Create a Python 3.12 environment and install every workspace wheel by path, with the test dependencies at the
    versions `uv.lock` pins. Check `benchhand version` against the tag.
-4. Record the identity (FR-004): tag, commit, wheel sums, platform, and the FreeCAD, kernel and host versions.
+4. Write the round manifest (FR-004) to `.git/agent-scratch/eval/rcN/manifest.json`: round id, tag, commit, wheel
+   sums, harness revision, platform, and the FreeCAD, kernel and host versions. Every later step reads it, and
+   each result line carries its digest.
 5. Regenerate the inventory on the tag's tree, and stop when it differs from the committed one. Download the JUnit
    artifacts of the `ci` run that `release-candidate.yml` ran on the tag, and give each `cited` case its test's
    result there. A test that is skipped, absent, or from another commit leaves its case `unrun` (FR-010).
@@ -346,14 +354,16 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
    2. `pytest -m eval tests/eval/journeys`, each journey on its own copy;
    3. `pytest -m fuzz tests/fuzz` with `HYPOTHESIS_PROFILE=round`, corpus first, F1 to F10 in turn;
    4. the agent suite, three runs per task and host.
-7. `just eval-report <scratch>/results` merges the results with the inventory, writes the coverage table, groups
-   the failures by crash class, and writes the finding drafts (`findings.json`, validated by
-   `finding.schema.json`).
+7. `just eval-report .git/agent-scratch/eval/rcN` rejects every result whose manifest digest doesn't match, merges
+   the rest with the inventory, writes the coverage table, groups the failures by crash class, and writes the
+   finding drafts (`findings.json`, validated by `finding.schema.json`).
 8. Copy the report, the coverage JSON and the findings into the round branch `eval/rcN-round`, then delete the
-   scratch directory and remove the worktree with `git worktree remove`.
+   scratch directory and remove the worktree with `git worktree remove`. The redacted transcripts, per-case
+   results and reproducers stay under `.git/agent-scratch/eval/rcN/` until the owner signs off, and are deleted
+   then.
 
-A round is complete when each step ran to its end. A step that stops early leaves its cases `unrun`, and the
-round's verdict is "incomplete".
+A round is complete when each step ran to its end within the 24-hour deadline. A step that stops early, or is
+still running at the deadline, leaves its cases `unrun`, and the round's verdict is "incomplete".
 
 ### The agent tasks
 
@@ -383,7 +393,7 @@ A task's prompt states what the user wants, never which tools to call, so the ru
 | --- | --- | --- | --- |
 | PR (`ci.yml` test shards) | corpus replay; F1 to F5 at `ci`; the F6 and F7 matrices on one record kind; `eval-inventory --check` | 25 examples per target, `derandomize=True`; at most 3 min added | the checkout |
 | Nightly (`ci.yml` schedule) | corpus replay; F1 to F8 at `nightly`; the simple suite and the journeys that need no FreeCAD | 200 examples per target, a recorded random seed; at most 60 min | wheels built from `main` |
-| Candidate workflow (`release-candidate.yml`, `smoke`) | `pytest -m rc10`: the simple suite and the corpus replay | the `ci` budget | the wheels about to be published (`BENCHHAND_RC_DIST`) |
+| Candidate workflow (`release-candidate.yml`, `smoke`) | `pytest -m eval_smoke`: the simple suite and the corpus replay | the `ci` budget | the wheels about to be published (`BENCHHAND_RC_DIST`) |
 | Round | everything, F9 and F10 and the agent suite included | [the spec's budgets](spec.md#fuzz-budgets) | the published prerelease |
 
 A nightly failure is a finding draft for the lead, and no failing nightly blocks a PR.
@@ -406,12 +416,16 @@ A nightly failure is a finding draft for the lead, and no failing nightly blocks
 
 For each candidate N from 10 on:
 
-1. **Cut N.** Before the tag, the lead merges `docs/phases/rcN-eval-fuzz.md` with the round's plan: the harness
-   commit, the suites, the budgets and the open findings it re-checks. The lead adds candidate N to
-   `tools/release/release-gate.toml` with that summary and the acceptance `acceptance-rcN`, and the matching entry
-   in `TRUSTED_COMMANDS` (`tools/release/release_gate/gate.py`). The marker `rcN` joins `pyproject.toml`. The
-   host check of R12 runs. The
-   release PR merges and release-please tags `rc/v0.3.0-rc.N`, as `docs/release/candidates.md` says.
+1. **Cut N.** Before rc.10 only, a dry run on the owner's Mac times a representative slice: the install and
+   setup, 5% of each fuzz target, the journeys with FreeCAD and the kernels, and one agent task in each host. The
+   lead freezes the budgets and memory caps from it with 30% headroom under the 24-hour deadline, and samples F1's
+   tools weighted by risk when they don't fit (spec FR-028). Before each tag, the lead merges
+   `docs/phases/rcN-eval-fuzz.md` with the round's plan: the harness commit, the frozen budgets and the open
+   findings it re-checks. The lead adds candidate N to `tools/release/release-gate.toml` with that summary and the
+   acceptance `acceptance-eval-smoke`, the one `TRUSTED_COMMANDS` entry (`tools/release/release_gate/gate.py`) that
+   every candidate from rc.10 on reuses. The host check of R12 runs. The cut bead depends on the beads that
+   ship every capability of the [release scope](spec.md#release-scope). The release PR merges and release-please
+   tags `rc/v0.3.0-rc.N`, as `docs/release/candidates.md` says.
 2. **Run round N.** The lanes run [How a round runs](#how-a-round-runs) against the published prerelease.
 3. **Triage.** [Filing findings](#filing-findings), steps 1 and 2.
 4. **File N+1.** When there are findings, the lead files the cut bead of N+1 under `bhn-bn3w` and each finding
@@ -440,7 +454,7 @@ Each step is one or more beads under the implement step, sized for one lane. All
 | B5 | F6 to F10 | B3 |
 | B6 | the simple suite and the four journeys | B2, B3 |
 | B7 | the agent tasks and `run-host.sh` | B3 |
-| B8 | `report.py`, `findings.py`, `just eval-round`, the CI and nightly wiring, the rc10 marker | B4 to B7 |
+| B8 | `report.py`, `findings.py`, `just eval-round`, the CI and nightly wiring with the `junit-shard-<N>` artifacts, the `eval_smoke` marker and its trusted command | B4 to B7 |
 
 The spec 014 MCP server may not be on `main` when B4 and B6 start. F1's in-process half and the CLI cases do not
 need it, and the stdio half and the MCP cases are written against spec 014. A candidate without it fails the
@@ -480,8 +494,9 @@ write.
   and the lead reports to the owner after the third round without a clean verdict (lead question Q15).
 - **Orphaned processes on the runner** after F9. Mitigation: F9 checks the process table before it kills the
   cycle's process group, so an orphan is a finding before the cleanup hides it.
-- **Budgets that don't fit 24 hours.** The budgets are estimates. Mitigation: round 1 measures each target's rate,
-  and the lead resizes the budgets before round 2 starts, never during a round (lead question Q9).
+- **Budgets that don't fit 24 hours.** The budgets are estimates. Mitigation: the dry run before rc.10 freezes
+  them with 30% headroom, F1 samples its tools by risk when they still don't fit, and the 24-hour deadline leaves
+  anything unfinished `unrun` (lead question Q9).
 
 ## Constitution Check (after design)
 
