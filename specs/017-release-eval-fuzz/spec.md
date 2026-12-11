@@ -81,6 +81,11 @@ The 0.3.0 release scope is frozen when rc.10 is cut. It holds the capabilities o
 The scope holds no other capability; the Phase 5 companion UI is `not-built`. A capability in the scope that
 the candidate lacks or ships disabled fails the round's prerequisites: its cases are `fail`, never `not-built`,
 and the round can't be clean (FR-003, FR-014).
+
+A capability that 0.3.0 ships behind a flag that is off by default, such as `jobs-start` for `job-service`, is in
+scope and isn't disabled. The round runs its cases with the flag on, and reports each such flag. The lead may
+trim this list before rc.10 is tagged. Each trim is recorded in the round plan.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Every promised behaviour has a traceable eval case (Priority: P1)
