@@ -384,8 +384,8 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
    then.
 
 A round is complete when each step ran to its end within the 24-hour deadline. A step that stops early, or is
-still running at the deadline, is cleaned up under spec FR-049. Its started cases with unobserved checks are
-`incomplete`, keeping any O2 failure, its unstarted work is `unrun` (FR-050), and the verdict is "incomplete".
+still running at the deadline, is cleaned up under spec FR-049. A started case with unobserved checks is
+`incomplete` and an unstarted one `unrun` (spec FR-050), and the verdict is "incomplete".
 
 ### The agent tasks
 

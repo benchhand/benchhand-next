@@ -516,7 +516,7 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   | Case kind | Oracles that apply |
   | --- | --- |
   | `cited` | FR-010 alone |
-  | simple case, journey | O1 to O7, with O6 on every simple case and journey step |
+  | simple case, journey | O1 to O7, with O6 on every case and step |
   | agent run | O1 to O5 and O7, with the checks of FR-022 and FR-025 |
   | F1 to F7 | O1 to O5 and O7, with O6 on one example in ten |
   | F8 to F10 | O1 to O5 and O7 |
@@ -552,8 +552,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
     - a wrong pass (O4);
     - an approval nobody gave.
   - **P1**: one of these:
-    - a crash, hang or broken contract (O1, O2, O3, O5, or O7 short of P0) on any input that reaches a boundary
-      from a file or a call;
+    - a crash, hang or broken contract (O1, O2, O3, O5, or O7 short of P0) on malformed ordinary input that
+      reaches a boundary from a file or a call;
     - a journey that can't finish;
     - an orphaned process;
     - a nondeterministic result (O6).
@@ -563,9 +563,10 @@ bead of the next candidate or to an owner acceptance, and the round report says 
     - guidance that leads the driving agent astray, in at least two runs of a task in one host: the run misses its
       record oracle, or the agent reports success on a record that misses it;
     - a call with no declared limit.
-  - **P3**: wording or documentation.
+  - **P3**: wording or documentation, or a finding short of P0 that only a crafted name, symlink or race reaches.
+    F8's orderings and interleavings are ordinary edits, not crafted races (ADR-0026).
   A finding that fits two levels takes the higher. (Source: lead question Q1; analyze, findings CHK001 and CHK002,
-  agents CHK013.)
+  agents CHK013; owner severity rule, analyze round 1.)
 - **FR-037**: Each finding MUST carry its crash class, severity, source items, minimal reproducer, the candidate
   it was found on, and the oracle it broke. (Source: US8.)
 - **FR-038**: A lane MUST draft each finding. A lane of another model family MUST review it before the lead files
@@ -641,9 +642,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 
 ### Fuzz budgets
 
-The starting budget of each target, per round, which the dry run freezes. An example counts only when it was
-generated, run and checked against an oracle (FR-028). The wall-clock cap bounds a slow runner; a target that hits
-it reports its budget unspent. Each cap is for the whole target, except F1's, which is per tool.
+The starting budget of each target, per round, which the dry run freezes; FR-028 says which examples count and what
+a cap stops. Each cap is for the whole target, except F1's, which is per tool.
 
 | Target | Budget per round | Cap |
 | --- | --- | --- |
