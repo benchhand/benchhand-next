@@ -121,7 +121,7 @@ SC-008 are outcomes of the release round, which `bhn-7lrtz`'s report reads off.
 
 ## Word growth
 
-`spec.md` plus `plan.md` went from 13,545 to 14,729 words, 8.7%, under the 10% cap.
+`spec.md` plus `plan.md` went from 13,545 to 14,725 words, 8.7%, under the 10% cap.
 
 ## Lows
 
