@@ -55,8 +55,9 @@ later candidate). The harness's own logic, the generator, the
 crash-class signature and the oracles get unit tests under `tools/eval/tests/`, as `tools/` modules do now.
 
 **Target Platform**: macOS arm64 and Linux x86_64, the platforms of the install smoke in the design plan. The round
-runs on the owner's Mac. Linux comes from CI's `tests` job in `ci.yml`, in the run that `release-candidate.yml`
-makes on the tag and in the nightly schedule run; each shard uploads its JUnit XML as `junit-shard-<N>` (B8). F5
+runs on the owner's Mac. Supplemental Linux checks come from CI's `tests` job in `ci.yml`, on the checkout at the
+exact tag, in the run that `release-candidate.yml` makes on the tag and in the nightly schedule run. They are
+distinct from the installed-wheel round evidence; each shard uploads its JUnit XML as `junit-shard-<N>` (B8). F5
 and F6 need both, because case-insensitive names and lock behaviour differ between them, and a missing Linux
 result for either on the tag's run is `unrun`.
 
@@ -233,12 +234,13 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   group, sends SIGKILL to the service or to the job's child at an observed checkpoint, and restarts the service.
   The expected state per checkpoint follows spec 004's edge cases: before the start commit, no job; after it and
   before the spawn, `interrupted`; while the child runs, `interrupted` once its group has exited, with no
-  replacement started; after the result is written, its final state. F9 then checks the reported state, the
+  replacement started; after the terminal journal row commits, its final state. A result file written before
+  that row commits counts as running, and restart recovers it as `interrupted` (spec 004). F9 then checks the reported state, the
   process table by the kept process identity before it kills the group, and `PRAGMA integrity_check` on
   `.benchhand/state.sqlite`. F10 starts jobs at four times the concurrency limit that the limit registry declares.
-  The `jobs-start` flag is off in the shipped flags. A candidate that still ships it off has `job-service` disabled,
-  which fails the round's prerequisites (spec FR-003). F9 and F10 still turn it on per run, and record that, so the
-  round still finds the job faults (lead question Q13).
+  The `jobs-start` flag is off in the shipped flags. `job-service` is still in scope (spec, Release scope): F9, F10
+  and the job cases turn the flag on per run and record that. The prerequisite fails only when the capability is
+  missing, or the flag can't turn it on (lead question Q13).
 - **R12 Agent hosts and the user's replies.** Decision: Claude Code (`claude -p` with `--mcp-config`,
   `--strict-mcp-config` and its built-in tools off, model `claude-sonnet-5-5`), and Codex (`codex exec`) on
   `gpt-6.2-sol`, or Pi when Codex can't reach that model (lead question Q6), launched as
@@ -260,9 +262,12 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
 - **R15 Bounds and containment.** Decision: every call under test runs in a child process of the harness: the
   stdio server, or a worker that hosts the in-process debug entry. The harness starts each child with `ulimit -v`
   at the target's memory cap, or samples its RSS where the platform doesn't enforce that limit (macOS), kills it
-  when a call passes its deadline, records an O2 failure with the input, and starts a fresh child. Beside each
+  when a call passes its deadline or a sample passes the cap, records an O2 failure with the input, and starts a
+  fresh child. Beside each
   project copy sits a sentinel project with known bytes; the harness hashes it after each case and looks for its
-  bytes in each result (O7). Rationale: a hang or a runaway allocation can't be judged from inside the process it
+  bytes in each result (O7). F5's escape inputs aim at the sentinel: `../<sentinel>/...`, an absolute path into it,
+  and a link to it. Each must give its refusal and leave the sentinel's bytes unchanged. That is evidence for those
+  probes, not proof of every read the process makes. Rationale: a hang or a runaway allocation can't be judged from inside the process it
   stops, and syscall tracing would need special permissions.
 
 ## The case inventory format
@@ -402,7 +407,8 @@ A nightly failure is a finding draft for the lead, and no failing nightly blocks
 
 1. The triage lane reads `findings.json`, sets each finding's severity under FR-036, merges duplicates by crash
    class, and links each to its source items.
-2. The review lane, of another model family, checks each finding: that it reproduces from its saved input, that
+2. The review lane, of another model family, checks each finding: that its retained evidence shows the failure (a
+   replay that passes doesn't discard it; spec, edge cases), that
    its severity follows FR-036, and that it isn't a harness fault. It writes its verdict into the draft.
 3. The lead files each confirmed finding as a bead: labels `release:0.3.0` and `rc.N+1`, parent the next
    candidate's cut bead, the reproducer's corpus path, and the source item ids. A harness fault becomes a bead on
@@ -428,14 +434,17 @@ For each candidate N from 10 on:
    tags `rc/v0.3.0-rc.N`, as `docs/release/candidates.md` says.
 2. **Run round N.** The lanes run [How a round runs](#how-a-round-runs) against the published prerelease.
 3. **Triage.** [Filing findings](#filing-findings), steps 1 and 2.
-4. **File N+1.** When there are findings, the lead files the cut bead of N+1 under `bhn-bn3w` and each finding
-   as a bead under it (Filing findings, step 3).
+4. **File the findings.** Triage splits them. When the round isn't clean, the lead files the cut bead of N+1 under
+   `bhn-bn3w`, with each finding that needs a fix before release as a bead under it (Filing findings, step 3).
+   When the round is clean, its accepted P2 and P3 findings go to the release backlog, without the `release:0.3.0`
+   label, so they don't block stable, and no N+1 is cut.
 5. **Publish round N's report.** A PR to `main` adds the Results section to `docs/phases/rcN-eval-fuzz.md` and the
    coverage JSON, with every finding's bead and the exit verdict under FR-043. The owner signs off candidate N on
    it.
 
 Reviewed fixes merge to `main` while N's sign-off is pending, and the next tag and the stable promotion wait for it
-(lead question Q14). After a clean round, accepted P2 and P3 findings go to the release backlog with no candidate
+(lead question Q14). For rc.10 and later this replaces the rule in `docs/release/candidates.md` that holds the
+next candidate's fixes until sign-off; the docs-update step amends that page. After a clean round, accepted P2 and P3 findings go to the release backlog with no candidate
 cut for them, and the stable release `bhn-bn3w.1` promotes candidate N with no unrelated change.
 
 The round report has these sections: Manifest, Plan, Results by suite, Coverage by spec and by kind, Fuzz budgets

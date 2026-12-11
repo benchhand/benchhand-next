@@ -49,3 +49,15 @@ SPDX-License-Identifier: MPL-2.0
   `incomplete` result (FR-034). The loop has one order (FR-044). The exit rules keep agent variation, product
   checks and safety failures apart (edge cases, FR-040). The budgets and memory caps become fixed numbers when
   the dry run freezes them before rc.10 (FR-028).
+- Critique delta 1 (2026-12-11) found these items still open, and the lead closed them:
+  - A capability behind a flag that is off by default runs with the flag on (plan R11).
+  - The loop splits the findings at triage (FR-038, FR-044).
+  - MCP resources and prompts bind to installed cases (FR-011).
+  - F5 aims at the sentinel, and a sample over the memory cap fails O2 (R15).
+  - F9 keys on the committed terminal row (R11).
+  - Retained evidence confirms a finding without a replay (Filing findings).
+  - Only fully observed examples count toward a budget (FR-028, FR-043).
+  - F1 covers the selected tools (FR-027).
+  - Linux CI is supplemental evidence (Target Platform).
+  - F7 runs per tool family.
+  The three items stay ticked.

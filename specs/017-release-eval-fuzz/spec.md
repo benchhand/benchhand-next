@@ -376,8 +376,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   case MUST name an existing repository test, and counts only with that test's own green result on the exact cut
   commit, read from CI's JUnit artifact. A skipped, missing or stale result MUST make it `unrun`. (Source: lead
   question Q3.)
-- **FR-011**: Each user story and each acceptance scenario whose surface is a tool, a CLI command or the UI MUST
-  bind to a case that runs on the installed build. Other items MAY be `cited`. (Source: lead question Q3.)
+- **FR-011**: Each user story and each acceptance scenario whose surface is a tool, an MCP resource or prompt, a
+  CLI command or the UI MUST bind to a case that runs on the installed build. Other items MAY be `cited`. (Source: lead question Q3.)
 - **FR-012**: Each case result MUST be one of `pass`, `fail`, `blocked`, `incomplete`, `not-built`, `excluded` or
   `unrun`.
   Only `pass` and a green `cited` count as covered. An `excluded` case MUST name the case it duplicates, and counts
@@ -429,15 +429,16 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 **Fuzzing (US5, US6, US7)**
 
 - **FR-027**: The round MUST run these fuzz targets:
-  - **F1 tool arguments**: generated from each tool's published input schema, valid and invalid, over stdio and
-    over the in-process debug entry;
+  - **F1 tool arguments**: generated from each selected tool's published input schema, valid and invalid, over
+    stdio and over the in-process debug entry. The tools are all of them, or a risk-weighted sample when the dry
+    run says the budget doesn't fit (FR-028); every tool keeps its installed simple cases;
   - **F2 record files**: structure-aware mutations of each record file kind, read through validation and the
     read tools;
   - **F3 decision and policy files**: the same for decision records and `policy.yaml`;
   - **F4 CEL**: generated expressions for each scope profile, and mutated rule lists and bundles;
   - **F5 paths**: path arguments of every tool that takes one;
   - **F6 tree damage**: the damage kinds of US6 over each read and write tool family;
-  - **F7 git states**: the git states of US6 over each tool that reads or writes git;
+  - **F7 git states**: the git states of US6 over each tool family that reads or writes git;
   - **F8 concurrent edits**: an editor save before, during and after each write tool's write, then random
     interleavings, and two sessions on one project;
   - **F9 job kills**: SIGKILL of the job service and of the job's child at random points;
@@ -447,8 +448,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   cap. A dry run on the round's runner before rc.10 MUST time a representative slice and freeze the budgets and
   caps, from the starting budgets in [Fuzz budgets](#fuzz-budgets), with 30% headroom under a global 24-hour
   deadline for the round. A target that hits its cap before its example
-  count MUST report its budget unspent. Only generated examples that ran and were checked against an oracle count
-  toward a budget; corpus replays, shrink steps and skipped examples don't. Cells (a tool, a path parameter, a
+  count MUST report its budget unspent. Only generated examples that ran and were checked against every oracle that
+  applies count toward a budget. An example with an applicable check left unobserved is `incomplete`, and blocks
+  a clean verdict (FR-043); corpus replays, shrink steps and skipped examples don't. Cells (a tool, a path parameter, a
   matrix cell) are independent: a failing cell records the failure and goes on, and the other cells still run.
   (Source: owner brief, 2026-12-11.)
 - **FR-029**: Inputs MUST come from the generated schemas and contracts under `contracts/` and their published
@@ -515,8 +517,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **FR-037**: Each finding MUST carry its crash class, severity, source items, minimal reproducer, the candidate
   it was found on, and the oracle it broke. (Source: US8.)
 - **FR-038**: A lane MUST draft each finding. A lane of another model family MUST review it before the lead files
-  it. The lead MUST file it as a bead labelled `release:0.3.0` and the next candidate's `rc.N` label, under the
-  next candidate's cut bead. (Source: owner, 2026-12-11; AGENTS.md, subagents.)
+  it. The lead MUST file a finding of a round that isn't clean as a bead labelled `release:0.3.0` and the next
+  candidate's `rc.N` label, under the next candidate's cut bead, and a finding of a clean round in the release
+  backlog without the `release:0.3.0` label. (Source: owner, 2026-12-11; AGENTS.md, subagents.)
 - **FR-039**: A fix MUST land with a regression test: the minimal reproducer for a fuzz finding, or the case for
   an eval finding, in the repository's ordinary tests. (Source: `docs/testing.md`.)
 - **FR-040**: A P2 finding that stays open MUST carry the owner's acceptance with their words and date. A P3
@@ -539,11 +542,13 @@ bead of the next candidate or to an owner acceptance, and the round report says 
      (FR-040);
   4. the coverage table is complete: every source item is covered, `not-built` under FR-014, or `excluded` as the
      duplicate of a case that passed, and none is `fail`, `blocked`, `incomplete` or `unrun`;
-  5. every fuzz target spent its full budget, and the round found no new crash class;
+  5. every fuzz target spent its full budget with no `incomplete` example, and the round found no new crash
+     class;
   6. every agent task passed under FR-024.
   (Source: owner brief, 2026-12-11.)
-- **FR-044**: The loop MUST run in this order: cut candidate N, run its round, triage, file candidate N+1's cut
-  bead with the findings under it when there are findings, and then publish round N's report. Reviewed fixes MAY
+- **FR-044**: The loop MUST run in this order: cut candidate N, run its round, triage, split the findings: when the
+  round isn't clean, file candidate N+1's cut bead with its findings under it; when it is clean, file the accepted
+  findings in the release backlog and cut no N+1. Then publish round N's report. Reviewed fixes MAY
   merge to `main` while N's sign-off is pending; the next tag and the stable promotion MUST wait for it. Accepted
   P2 and P3 findings of a clean round MUST go to the release backlog, with no candidate cut for them, and the
   stable release MUST promote the tested candidate with no unrelated change. (Source: cut bead `bhn-bn3w.3`; lead
