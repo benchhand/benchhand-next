@@ -587,7 +587,7 @@ def test_a_list_over_the_bound_keeps_the_first_paths_in_sorted_order_and_counts_
     assert finding.message.endswith("added design/notes/n099.md, and 5 more")
 
 
-def test_the_bound_is_the_constant_not_a_setting(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_list_is_cut_at_the_constant(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(limits, "RECHECK_MAX_CHANGED_INPUTS", 2)
     _stamped(project)
     for path in (_ASSEMBLY, _INTERFACES, f"{documents.DESIGN}/requirements.yaml"):
@@ -680,17 +680,16 @@ def test_a_stale_edit_that_was_committed_fails_the_committed_check(project: Path
 
 
 def test_a_decision_only_in_the_work_tree_never_counts(project: Path) -> None:
-    """Ported from test_a_decision_only_in_the_work_tree_never_counts: the decision is a record file, judged by
-    the blob of the tree. A work-tree decision that isn't in the tree is neither added to it nor read."""
+    """Ported from test_a_decision_only_in_the_work_tree_never_counts: the decision is a record file judged by its
+    blob in the tree. A rewrite in the work tree changes neither mode's verdict, and a new decision file that
+    isn't staged is a stray file in staged mode and nothing in committed mode."""
     _stamped(project)
     _commit(project)
     (project / _DECISION).write_text("a decision rewritten in the work tree\n")
-    _write_staged(project, f"{documents.DECISIONS_DIR}/DR-002-elsewhere.md")
-    git(project, "reset", "-q", "--", f"{documents.DECISIONS_DIR}/DR-002-elsewhere.md")
+    (project / f"{documents.DECISIONS_DIR}/DR-002-elsewhere.md").write_text("a decision not in the index\n")
 
-    committed = _verdict(project, COMMITTED)
-
-    assert _codes(committed) == []
+    assert _codes(_verdict(project, COMMITTED)) == []
+    assert _codes(_verdict(project)) == [STRAY_FILE]
 
 
 def test_an_edited_decision_makes_the_stamp_stale_and_is_never_parsed(project: Path) -> None:
