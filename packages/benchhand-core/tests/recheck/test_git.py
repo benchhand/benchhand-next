@@ -340,12 +340,10 @@ def test_a_blobless_clone_gives_snapshot_unavailable_and_fetches_nothing(tmp_pat
     blob = _git(clone, "rev-parse", "HEAD:design/product.yaml")
 
     refusal = _refusal(RecheckGit(clone).capture_committed("design"))
-    present = subprocess.run(
-        ["git", "-C", str(clone), "--no-lazy-fetch", "cat-file", "-e", blob], capture_output=True, check=False
-    )
+    local = _git(clone, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").split()
 
     assert refusal.code == SNAPSHOT_UNAVAILABLE
-    assert present.returncode != 0
+    assert blob not in local
 
 
 def test_a_ref_that_exists_and_doesnt_resolve_gives_snapshot_unavailable(tmp_path: Path) -> None:
