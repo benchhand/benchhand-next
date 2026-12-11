@@ -14,11 +14,13 @@ record's gate decisions and the evidence digest; this module never reads them fr
 The decision it gives is one of:
 
 - an approval of a gate's human step. The gate needs the user's approval unless the resolved requirement for the
-  gate says none (`EffectivePolicy.needs_approval`: the step is agent-owned, or its mode is `auto`). Then the
+  gate says none (`EffectivePolicy.needs_approval`: a policy that loaded, and the step is agent-owned or its mode
+  is `auto`). Then the
   decision carries the request's approval, channel `chat` or `app`, `by` and the quote, and a request without one
   is refused with `decision.approval_missing`. When none is needed the engine records channel `auto`, takes no
   approval from the request and cites the profile or the mode in `approval.by`, and the relaxation decision in
-  `relaxation`. A gate the policy doesn't hold, or no policy, needs the approval (fail closed);
+  `relaxation`. A gate the policy doesn't hold, no policy and a missing policy file need the approval (fail
+  closed);
 - a VOID the user names. It always carries the request's approval and cites, in `supersedes`, the provisional
   decision it withdraws, found by gate and version. A VOID with no provisional left to withdraw is refused with
   `decision.void_unmatched`. `engine_void` is the engine's own VOID, which carries no approval;
@@ -29,7 +31,8 @@ The target of an approval or a VOID resolves in this order (FR-062): a recorded 
 decisions of the request's `version` that no later decision of the gate settles (a VOID withdraws it, and an
 approval completes it), and only then the declared edges that leave the current stage. A request whose `to` is the
 recorded transition's `to` resolves to that recorded step, also after the stage has moved on; a VOID only ever
-resolves to a recorded step. `to` may be omitted when one step is left. With more than one, the request is refused
+resolves to a recorded step. A recorded step whose gate, `from` and `to` the loaded flow no longer declares as an
+edge is refused with `decision.transition_undeclared`, an approval and a VOID alike (FR-016). `to` may be omitted when one step is left. With more than one, the request is refused
 with `decision.target_ambiguous`, with one `next_actions` entry per candidate stage. A `to` that names no recorded
 step and no edge is refused with `decision.transition_undeclared`. An edge that passes through no gate has no
 decision to record, so a request that resolves to it is refused the same way.
@@ -73,6 +76,8 @@ _UNDECLARED = "the flow declares no recorded step or edge from the current stage
 _UNDECLARED_ACTION = (
     "Repeat the call with a `to` that a recorded step or an edge from the current stage names."
 )
+_REMOVED = "the loaded flow no longer declares the edge of the recorded step"
+_REMOVED_ACTION = "Change the flow back to declare the edge, or record a new step on an edge it declares."
 _NO_GATE = "the edge passes through no gate, so no decision records it"
 _NO_GATE_ACTION = "Repeat the call with a `to` whose edge passes through a gate."
 _SOURCE_PROFILE = "the flow profile marks the step agent-owned"
@@ -118,15 +123,20 @@ def _call(arguments: dict[str, Any], reason: str, *, needs_user: bool) -> Envelo
 
 
 def _arguments(request: TransitionRequest, step: _Step | None = None) -> dict[str, Any]:
-    """The arguments of the call that repeats `request`, with the target and the version the record gives."""
+    """The arguments of the call that repeats `request` but for its approval: the target the record gives, and the
+    version, the decision marker (VOID or the release marker) and the listing digest the request carried."""
     arguments: dict[str, Any] = {}
     to = step.transition.to if step is not None else request.to
     if to is not None:
         arguments["to"] = to.value
     if request.version is not None:
         arguments["version"] = request.version
-    if request.decision == "void":
-        arguments["decision"] = "void"
+    if request.decision is not None:
+        arguments["decision"] = (
+            request.decision if request.decision == "void" else request.decision.model_dump()
+        )
+    if request.listing_sha256 is not None:
+        arguments["listing_sha256"] = request.listing_sha256
     return arguments
 
 
@@ -219,7 +229,7 @@ def _pick(request: TransitionRequest, pools: Sequence[Sequence[_Step]], context:
 
 def _approval_step(context: RequestContext, request: TransitionRequest) -> _Step:
     recorded = _recorded(context, request.version, {Status.approved, Status.void})
-    step = _pick(request, [recorded, _edges(context, recorded)], context)
+    step = _declared(context, _pick(request, [recorded, _edges(context, recorded)], context))
     if step.gate is None:
         raise _undeclared(_NO_GATE, _NO_GATE_ACTION)
     return step
@@ -228,11 +238,22 @@ def _approval_step(context: RequestContext, request: TransitionRequest) -> _Step
 def _void_step(context: RequestContext, request: TransitionRequest) -> _Step:
     recorded = _recorded(context, request.version, {Status.void})
     try:
-        return _pick(request, [recorded], context)
+        step = _pick(request, [recorded], context)
     except GateDecisionError as refusal:
         if refusal.code == "decision.target_ambiguous":
             raise
         raise _void_unmatched() from None
+    return _declared(context, step)
+
+
+def _declared(context: RequestContext, step: _Step) -> _Step:
+    """`step`, unless it is a recorded step whose (gate, from, to) the loaded flow no longer declares as an edge."""
+    if step.provisional is None or any(
+        (edge.gate, edge.from_, edge.to) == (step.gate, step.transition.from_, step.transition.to)
+        for edge in context.flow.edges
+    ):
+        return step
+    raise _undeclared(_REMOVED, _REMOVED_ACTION)
 
 
 # --- the decision --------------------------------------------------------------------------------------------

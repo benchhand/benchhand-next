@@ -118,7 +118,9 @@ __all__ = [
     "RigorChange",
     "RigorResult",
     "Source",
+    "asks_user_by_gate",
     "check_rigor",
+    "effective_gate_mode",
 ]
 
 POLICY = documents.POLICY.path
@@ -166,7 +168,13 @@ class GateMode:
         FR-074). An agent-owned step (`asks_user` false) and a step whose mode is `auto` take none, and the
         engine records their decision with channel `auto`. This is spec 012's resolved approval requirement,
         which the decision writer consumes (FR-009). Stand-in until spec 001's transition service (B11) gives
-        it; it computes nothing the policy load did not already resolve."""
+        it; it computes nothing the policy load did not already resolve.
+
+        It fails closed: a gate with no policy file (`Source.no_policy`) or a mode that is not a `Mode` needs the
+        approval, whatever `asks_user` says. Only a policy that loaded, with its mode `auto` or an agent-owned
+        step, exempts a step."""
+        if self.source is Source.no_policy or not isinstance(self.mode, Mode):
+            return True
         return self.asks_user and self.mode is not Mode.auto
 
 
@@ -291,7 +299,7 @@ def check_rigor(
     return RigorResult(applies=True, messages=messages, unknown=merged.unknown)
 
 
-def _declared(flow: Flow) -> dict[str, bool]:
+def asks_user_by_gate(flow: Flow) -> dict[str, bool]:
     """Each gate id the flow declares, in order, with whether its human step asks the user (absent is true)."""
     return {gate.id: gate.asks_user is not False for gate in flow.gates}
 
@@ -314,6 +322,13 @@ def _override_refusals(override: Mapping[str, Mode], declared: Mapping[str, bool
         elif mode is Mode.auto and gate in KEY_GATES:
             findings.append(error(KEY_GATE_AUTO, documents.DESIGN, _KEY_GATE_AUTO, subject=gate))
     return tuple(findings)
+
+
+def effective_gate_mode(gate: str, asks_user: bool, policy: Policy | None) -> GateMode:
+    """`gate`'s effective mode under `policy`, the parsed design/policy.yaml or None when there is none, for a step
+    whose flow `asks_user` says whether it asks. Record validation resolves a recorded approval with it, as the
+    decision writer does."""
+    return _gate_mode(gate, asks_user, policy, {})
 
 
 def _gate_mode(gate: str, asks_user: bool, policy: Policy | None, override: Mapping[str, Mode]) -> GateMode:
@@ -513,7 +528,7 @@ class PolicyService:
         reads the bytes as one snapshot (`_policy_snapshot`), writing nothing. A record transaction
         during both passes `record.read_inconsistent`, and a record transaction open when a pass starts
         `record.transaction_open`."""
-        declared = _declared(self.flow)
+        declared = asks_user_by_gate(self.flow)
         refused = _override_refusals(self.mode_override, declared)
         with project_anchor(self.boundary.root) as at:
             try:
@@ -539,7 +554,7 @@ class PolicyService:
         failure gives `flow.policy.unreadable`, and a failure of the commit's own write still raises. The change
         is made on the bytes the write session read, the bytes its commit checks again, so a save after that
         read refuses the call with `flow.write.conflict`."""
-        declared = _declared(self.flow)
+        declared = asks_user_by_gate(self.flow)
         with project_anchor(self.boundary.root) as at:
             bound = dataclasses.replace(self.boundary, root=at)
             try:
@@ -574,7 +589,7 @@ class PolicyService:
     ) -> PolicyChangeOutcome:
         """The change's one commit in `session`, made on the policy bytes the session read (FR-061), so the
         commit's text and its conflict check judge the same snapshot."""
-        declared = _declared(self.flow)
+        declared = asks_user_by_gate(self.flow)
         policy, findings = _read(session.state.files[POLICY], declared)
         if findings:
             return PolicyChangeOutcome(None, None, _capped(findings, self.limits))

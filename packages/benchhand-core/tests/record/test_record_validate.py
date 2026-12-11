@@ -34,6 +34,7 @@ from benchhand_core.record.errors import (
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.rules import roles
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK, completeness
@@ -449,8 +450,27 @@ def test_a_void_with_an_approval_through_channel_auto_is_one_finding(lamp_arm: P
 
     findings = [item for item in validate(lamp_arm) if item.path == "design/decisions/DR-021-test.md"]
 
-    expected = "decision.key_gate_auto" if gate == "design_freeze" else "decision.void_auto"
-    assert [(item.code, item.pointer) for item in findings] == [(expected, "/approval/channel")]
+    assert [(item.code, item.pointer) for item in findings] == [("decision.void_auto", "/approval/channel")]
+
+
+@pytest.mark.parametrize("gate", ["layout_freeze", "design_freeze"])
+def test_a_void_through_channel_auto_is_one_void_auto_finding_with_the_policy_past_a_work_bound(
+    lamp_arm: Path, gate: str
+) -> None:
+    """FR-047 holds whatever the policy says, or whether it could be read; a key gate adds no second finding."""
+    (lamp_arm / "design/policy.yaml").write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
+    front = {
+        "kind": "gate",
+        "status": "void",
+        "gate": gate,
+        "stage": "layout",
+        "approval": {"channel": "auto"},
+    }
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Withdrawn", "date": "2026-11-21", **front})
+
+    findings = [item for item in validate(lamp_arm) if item.path == "design/decisions/DR-021-test.md"]
+
+    assert [(item.code, item.pointer) for item in findings] == [("decision.void_auto", "/approval/channel")]
 
 
 def test_a_void_with_a_person_approval_or_none_is_no_finding(lamp_arm: Path) -> None:
