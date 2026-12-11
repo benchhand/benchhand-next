@@ -33,6 +33,7 @@ from benchhand_core.record.evidence.guidelines import (
 from benchhand_core.record.evidence.source import FileSource
 from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
 from benchhand_core.storage.inside import PathOutsideRootError, read_regular
+from benchhand_core.storage.legacy import LegacyPathRefusedError
 
 LINKED = "is a symbolic link"
 
@@ -108,6 +109,7 @@ class _Scan:
     blocked: set[str] = field(default_factory=set)
     refused: list[Refusal] = field(default_factory=list)
     shipped: bool = False
+    unlisted: bool = False
 
 
 def _path_files(directory: Path) -> list[_File]:
@@ -120,13 +122,17 @@ def _path_files(directory: Path) -> list[_File]:
 
 
 def _source_names(tree: FileSource, folder: str) -> list[str]:
-    """The *.yaml names in the folder `folder` of `tree`; none when it is absent, no folder, a link, or refused."""
-    try:
-        if tree.kind(folder) != "folder" or tree.is_link(folder):
-            return []
-        return [name for name in tree.names(folder) if name.endswith(".yaml")]
-    except (OSError, PathOutsideRootError):  # a refused path, or one that does not list, holds no set
+    """The *.yaml names in the folder `folder` of `tree`; none when it is absent, no folder, a link, or refused
+    (a link on its path under hw/). OSError (or PathOutsideRootError) when it exists and does not list."""
+    if tree.is_link(folder):
         return []
+    try:
+        if tree.kind(folder) != "folder":
+            return []
+        names = tree.names(folder)
+    except (FileNotFoundError, LegacyPathRefusedError):
+        return []
+    return [name for name in names if name.endswith(".yaml")]
 
 
 def _source_files(tree: FileSource, folder: str) -> list[_File]:
@@ -151,8 +157,12 @@ def _files(layer: Layer) -> list[_File]:
 def _scan(layer: Layer) -> _Scan:
     """The valid sets of one directory by id, the ids its refused files declare, the refusals, and whether it
     holds a shipped set or a copy of one (guidelines.py:278)."""
+    try:
+        files = _files(layer)
+    except (OSError, PathOutsideRootError):  # a folder that exists and does not list holds no set read
+        return _Scan(unlisted=True)
     scan = _Scan()
-    for file in _files(layer):
+    for file in files:
         shown = f"{layer.shown}/{file.name}" if layer.shown else file.name
         copy = file.name.startswith(SHIPPED_COPY)
         if file.refused is not None or (copy and not layer.copies):
@@ -192,9 +202,11 @@ def discover(layers: Iterable[Layer]) -> GuidelineCatalog:
     winners: dict[str, GuidelineSet] = {}
     blocked: set[str] = set()
     refused: list[Refusal] = []
+    unlisted: list[str] = []
     has_shipped = False
     for layer in layers:
         scan = _scan(layer)
+        unlisted += [layer.shown or layer.directory.as_posix()] if scan.unlisted else []
         blocked |= scan.blocked
         refused += scan.refused
         has_shipped = has_shipped or (layer.shipped and scan.shipped)
@@ -206,11 +218,17 @@ def discover(layers: Iterable[Layer]) -> GuidelineCatalog:
     refused += [
         Refusal(ident, (f"{ident} has the packet key of another set",)) for ident in sorted(collisions)
     ]
-    return GuidelineCatalog(winners, frozenset(blocked | collisions), has_shipped, tuple(refused))
+    return GuidelineCatalog(
+        winners, frozenset(blocked | collisions), has_shipped, tuple(refused), tuple(unlisted)
+    )
 
 
 def holds_shipped_copies(directory: Path, tree: FileSource | None = None) -> bool:
     """Whether a version's snapshot copied shipped sets; with `tree`, `directory` is its project path in it."""
     if tree is not None:
-        return any(name.startswith(SHIPPED_COPY) for name in _source_names(tree, directory.as_posix()))
+        try:
+            names = _source_names(tree, directory.as_posix())
+        except (OSError, PathOutsideRootError):  # the snapshot's discovery reports it
+            return False
+        return any(name.startswith(SHIPPED_COPY) for name in names)
     return directory.is_dir() and any(directory.glob(f"{SHIPPED_COPY}*.yaml"))

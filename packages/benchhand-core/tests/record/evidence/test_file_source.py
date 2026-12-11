@@ -505,6 +505,39 @@ def test_a_guideline_entry_that_is_no_regular_file_is_refused_in_main_s_words(pr
     assert sha256_of(result) == GUIDELINE_FOLDER_ASSESSMENT_SHA256
 
 
+SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
+@pytest.mark.parametrize("shipped", [None, SHIPPED], ids=["project-only", "with-shipped"])
+def test_a_guideline_folder_the_working_tree_does_not_list_refuses_the_acceptance(
+    project: Path, shipped: Path | None
+) -> None:
+    """The project's sets are never read as none, so a shipped set can't stand in for them unseen."""
+    record = load_record(project)
+    (project / GUIDELINES).mkdir(parents=True)
+    (project / GUIDELINES).chmod(0)
+    try:
+        built = read_built_version(project, record, "v1", shipped_guidelines=shipped, legacy_record=True)
+    finally:
+        (project / GUIDELINES).chmod(0o755)
+    result = assess(record, built, TODAY).model_dump(mode="json", exclude_none=True)
+
+    unlisted = {"code": "intent.guideline", "severity": "error", "path": GUIDELINES}
+    assert {**unlisted, "message": f"{GUIDELINES} is refused: does not list"} in guideline_findings(result)
+    assert result["acceptance"]["status"] == "refused"
+    assert f"{GUIDELINES}: {GUIDELINES} is refused: does not list" in result["acceptance"]["reason"]
+
+
+def test_a_guideline_folder_a_fixed_source_does_not_list_refuses_the_acceptance(project: Path) -> None:
+    held = {**files_of(project), f"{GUIDELINES}/fdm.yaml": b"id: fdm\n"}
+
+    result = assessment_of(project, UnlistedFolder(held, GUIDELINES))
+
+    assert [f["path"] for f in guideline_findings(result)] == [GUIDELINES]
+    assert result["acceptance"]["status"] == "refused"
+
+
 # --- the sources themselves -------------------------------------------------------------------------------------
 
 

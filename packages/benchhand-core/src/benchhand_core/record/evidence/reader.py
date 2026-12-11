@@ -468,6 +468,22 @@ def _geometry(source: FileSource) -> tuple[dict[str, str | None], tuple[Finding,
     return found, unread
 
 
+def _unlisted(catalog: GuidelineCatalog) -> tuple[Finding, ...]:
+    """A guideline refusal of each folder of guideline sets that exists and does not list: it is never read as
+    holding none, which would let a shipped set stand in for the project's."""
+    return tuple(
+        Finding.model_validate(
+            {
+                "code": "intent.guideline",
+                "severity": "error",
+                "path": path,
+                "message": f"{path} is refused: {UNLISTED}",
+            }
+        )
+        for path in catalog.unlisted
+    )
+
+
 def current_geometry(root: Path) -> dict[str, str | None]:
     """PN -> sha256 of each current design/parts/<PN>/model.py that reads as a regular file (impact.py:698)."""
     return _geometry(WorkingTree(root))[0]
@@ -741,13 +757,8 @@ def _built_version(
     guidelines = discover_guidelines(layers)
     snapshot = f"{SEALED_ROOT}/versions/{version}/record"
     snapshot_guidelines = Path(snapshot) / documents.GUIDELINES_DIR.removeprefix(f"{documents.DESIGN}/")
-    sides = _Sides(
-        version_geometry(manifest.data),
-        geometry,
-        discover_guidelines([Layer(snapshot_guidelines, copies=True, tree=source)]),
-        guidelines,
-        files,
-    )
+    built_guidelines = discover_guidelines([Layer(snapshot_guidelines, copies=True, tree=source)])
+    sides = _Sides(version_geometry(manifest.data), geometry, built_guidelines, guidelines, files)
     catalog_missing = holds_shipped_copies(snapshot_guidelines, source) and not guidelines.has_shipped
     staleness, affected = _staleness(source, snapshot, record, sides, catalog_missing)
     return BuiltVersion(
@@ -759,7 +770,7 @@ def _built_version(
         unread_packets=tuple(collected.unread),
         bound_bundles=tuple(collected.bound),
         current_geometry=geometry,
-        unread_inputs=unread_models,
+        unread_inputs=(*unread_models, *_unlisted(guidelines), *_unlisted(built_guidelines)),
         files=files,
         path_verdicts=verdicts,
         guidelines=guidelines,
