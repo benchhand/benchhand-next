@@ -35,12 +35,13 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
 - The rules are matched by the user's git, not here. A user rule in a parent `.gitignore` is overridden below
   `.benchhand/` by design (R10); nothing here reads a `.gitignore` outside `.benchhand/`. A parent rule that
   ignores `.benchhand/` itself hides every managed exception, and `$GIT_DIR/info/attributes` outranks the
-  managed `.gitattributes`; neither is detected.
+  managed `.gitattributes`; neither is detected. A `.gitignore` or `.gitattributes` inside a snapshot
+  outranks the managed rules too, and isn't detected either.
 - The storage choice is the caller's: this module doesn't read `design/product.yaml`. `None` is the spec
   default for a record with no choice (data-model.md, FR-028); callers must propagate read and validation
   failures and never pass `None` for them.
-- A failure to write, such as a full disk or a folder at a managed file's name, raises `OSError`; the file
-  being written keeps its old bytes.
+- A failure to write, such as a full disk or a folder at a managed file's name, raises `OSError`. A failure
+  before the rename leaves the file's old bytes; one in the folder sync after it leaves the new bytes.
 """
 
 from __future__ import annotations
@@ -92,7 +93,7 @@ _NO_CONVERSION = "-text -eol -working-tree-encoding -ident -filter"
 _SUBJECT = "managed ignore file"
 _MANAGED = "Managed by benchhand: edits are overwritten on the next setup or seal (spec 003, FR-026)."
 _RECORD = "/sealed/versions/*/record/**"
-_LFS = "filter=lfs diff=lfs merge=lfs -text"
+_LFS = "filter=lfs merge=lfs -text"  # no `diff=lfs`: `sealed/**` keeps `-diff` (FR-029)
 _OUTSIDE = "A managed file resolves outside the project folder, so neither managed file was written (FR-063)."
 
 

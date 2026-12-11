@@ -226,7 +226,7 @@ def test_sealed_is_unset_for_text_and_diff_and_generated(project: Path, choice: 
     for path in [*_TRACKED_TEXT[2:], *_RECORD_FILES, *_GENERATED]:
         assert _attr(project, path, "text") == "unset"
         assert _attr(project, path, "linguist-generated") == "set"
-    for path in [*_TRACKED_TEXT[2:], *_RECORD_FILES]:
+    for path in [*_TRACKED_TEXT[2:], *_RECORD_FILES, *_GENERATED]:
         assert _attr(project, path, "diff") == "unset"
 
 
