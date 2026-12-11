@@ -156,6 +156,16 @@ def _key_gate_auto(decision: Decision, front: GateDecision) -> Finding | None:
     return error("decision.key_gate_auto", path, message, pointer="/approval/channel", subject=decision.id)
 
 
+def _void_auto(decision: Decision, front: GateDecision) -> Finding | None:
+    """A void that carries an approval through channel auto: a VOID the user names carries the user's approval, and
+    the engine's own VOID carries none (FR-047)."""
+    if front.status.value != "void" or front.approval is None or front.approval.channel is not Channel.auto:
+        return None
+    path = documents.decision_path(decision.file_name)
+    message = f"{decision.id} voids gate {front.gate} through channel auto; a void carries a person's approval or none"
+    return error("decision.void_auto", path, message, pointer="/approval/channel", subject=decision.id)
+
+
 def _key_gate_autos(decisions: dict[str, Decision]) -> Iterator[Finding]:
     """FR-034 holds whatever the policy says, or whether it could be read."""
     for decision in decisions.values():
@@ -170,6 +180,8 @@ def _gate_approvals(decisions: dict[str, Decision], policy: Policy | None) -> It
             continue
         if (key := _key_gate_auto(decision, front)) is not None:
             yield key  # the one finding for this record: it holds whatever the policy mode is
+        elif (void := _void_auto(decision, front)) is not None:
+            yield void
         elif front.status.value == "approved":
             mode = gate_mode(policy, front.gate)
             if mode is not Mode.auto and (finding := _gate_approval(decision, front, mode)) is not None:

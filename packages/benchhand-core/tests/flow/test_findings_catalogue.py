@@ -80,6 +80,7 @@ NOT_CODES: dict[str, str] = {
     "flow.yaml": "the name of the flow file",
     "flow.guide": "the name of a tool",
     "flow.impact": "the name of a tool",
+    "flow.transition": "the name of a tool",
     "flow.migrate": "the name of a tool",
     **{
         name: "a limit's name in the limit registry, its key in benchhand.toml's flow table (flow/limits.py)"
@@ -172,6 +173,18 @@ SITE_CODES: dict[str, dict[str, str]] = {
     },
     "flow/decision_writer.py:_check_gate_fields": {
         "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_approval_missing": {
+        "'decision.approval_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_void_unmatched": {
+        "'decision.void_unmatched'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_undeclared": {
+        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_ambiguous": {
+        "'decision.target_ambiguous'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
     },
     "flow/decisions.py:_fixed_findings": {
         "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"

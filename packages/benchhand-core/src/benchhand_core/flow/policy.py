@@ -160,6 +160,15 @@ class GateMode:
     decision: str | None
     asks_user: bool
 
+    @property
+    def needs_approval(self) -> bool:
+        """Whether the gate's human step needs a person's approval: it asks, and its mode isn't `auto` (FR-011,
+        FR-074). An agent-owned step (`asks_user` false) and a step whose mode is `auto` take none, and the
+        engine records their decision with channel `auto`. This is spec 012's resolved approval requirement,
+        which the decision writer consumes (FR-009). Stand-in until spec 001's transition service (B11) gives
+        it; it computes nothing the policy load did not already resolve."""
+        return self.asks_user and self.mode is not Mode.auto
+
 
 # STUB(bhn-p7y1): the generated policy/effective EffectivePolicy replaces this.
 @dataclass(frozen=True)
@@ -178,6 +187,12 @@ class EffectivePolicy:
     def mode(self, gate: str) -> GateMode:
         """`gate`'s effective mode; a KeyError for a gate the flow doesn't declare."""
         return self.gates[gate]
+
+    def needs_approval(self, gate: str) -> bool:
+        """Whether `gate`'s human step needs a person's approval. A gate the policy doesn't hold needs one: when the
+        requirement is unknown, an approval is required."""
+        found = self.gates.get(gate)
+        return True if found is None else found.needs_approval
 
     def facts(self, gate: str) -> GatePolicyFacts:
         """What `gate`'s requirements read as `policy` (FR-029): its effective mode and the rigor."""
