@@ -259,7 +259,8 @@ def test_a_sourced_heat_criterion_eliminates_the_printable_route(lamp_arm: Path)
         ("production", "allowable", Outcome.pass_, ""),
         ("working_prototype", "supplier_typical", Outcome.pass_, ""),
         (None, "supplier_typical", Outcome.unknown, "does not say whether a design allowable is needed"),
-        (None, "allowable", Outcome.pass_, ""),
+        # No class: whether an allowable is needed is unresolved, so not even an allowable passes.
+        (None, "allowable", Outcome.unknown, "does not say whether a design allowable is needed"),
     ],
 )
 def test_typical_values_cannot_pass_production_service(
@@ -297,13 +298,19 @@ def test_typical_values_cannot_pass_production_service(
     assert said in reason
 
 
+@pytest.mark.parametrize("basis", ["supplier_typical", "allowable"])
 def test_a_refused_service_class_table_leaves_the_allowable_need_unknown(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, basis: str
 ) -> None:
-    """The table gives no policy for a known class, so whether an allowable is needed is unknown and a typical
-    value cannot pass."""
+    """The table gives no policy for a known class, so whether an allowable is needed is unknown and neither a
+    typical value nor a passing allowable can pass."""
     monkeypatch.setattr(quality, "shipped", lambda: ScopeTable(None))
-    profile = grade_material("tst_alloy_i", "wrought", [prop("yield_strength", quantity(300, "MPa"))])
+    profile = grade_material(
+        "tst_alloy_i",
+        "wrought",
+        [prop("yield_strength", quantity(300, "MPa"), basis=basis)],
+        typical_not_allowable=basis != "allowable",
+    )
     write_record(
         lamp_arm,
         Fixture(
@@ -344,8 +351,8 @@ def test_a_typical_value_that_fails_fails_a_production_requirement_too(lamp_arm:
     assert found.status is Status13.eliminated
 
 
-def test_recorded_variants_that_disagree_or_straddle_the_limit_are_unknown(lamp_arm: Path) -> None:
-    """XY 40 MPa and Z 26.667 MPa: both meet 20, neither meets 50, and 30 splits them."""
+def test_one_failing_variant_fails_the_criterion_whatever_the_others_are(lamp_arm: Path) -> None:
+    """XY 40 MPa and Z 26.667 MPa: both meet 20, neither meets 50, and Z fails 30 while XY passes it."""
     profile = grade_material("tst_polymer_c", properties=printed_strength(40, 26.667))
 
     verdicts = {
@@ -355,8 +362,7 @@ def test_recorded_variants_that_disagree_or_straddle_the_limit_are_unknown(lamp_
 
     assert verdicts[20][0] is Outcome.pass_
     assert verdicts[50][0] is Outcome.fail
-    assert verdicts[30][0] is Outcome.unknown
-    assert "the recorded variants disagree" in verdicts[30][1]
+    assert verdicts[30][0] is Outcome.fail
 
 
 UNKNOWN_VALUE = {"status": "unknown", "reason": "TST: the datasheet does not give it"}
@@ -391,6 +397,113 @@ def test_one_passing_variant_does_not_hide_a_variant_that_does_not_resolve(
     outcome, reason = outcome_of(found)
     assert outcome is expected
     assert said in reason
+
+
+def test_a_variant_that_straddles_the_limit_is_unknown(lamp_arm: Path) -> None:
+    """XY passes 30 MPa, and Z is recorded as an interval that includes it: neither fails, so a pass is not
+    established."""
+    z = prop("yield_strength", {"lower": 25, "upper": 35, "units": "MPa"}, orientation="Z")
+    profile = grade_material(
+        "tst_polymer_c", properties=[prop("yield_strength", quantity(40, "MPa"), orientation="XY"), z]
+    )
+
+    found = assessed(lamp_arm, profile, [criterion("yield_strength", ">=", 30, "MPa")])
+
+    outcome, reason = outcome_of(found)
+    assert outcome is Outcome.unknown
+    assert "passes or fails the limit only in part" in reason
+
+
+def test_a_property_recorded_only_as_unknown_is_unknown_not_absent(lamp_arm: Path) -> None:
+    """Every recorded value of the property is an explicit unknown: the computed result states unknown, and an
+    authored pass of the same criterion is not the only result."""
+    unknown = prop("yield_strength", quantity(40, "MPa"), orientation="XY") | {"value": UNKNOWN_VALUE}
+    profile = grade_material("tst_polymer_c", properties=[unknown])
+    write_record(
+        lamp_arm,
+        Fixture(
+            requirements=[requirement("REQ-001", subjects=[{"PN": FIRST_PART}], acceptance=[STRENGTH])],
+            materials=[profile],
+            capabilities=[
+                capability("tst_printer", "fdm", [approval("tst_polymer_c", operations=["print"])])
+            ],
+            candidates=[
+                candidate(
+                    "printed",
+                    [cpart(FIRST_PART, "tst_polymer_c", step("fdm", "tst_printer", "local"))],
+                    evaluations=[evaluation("REQ-001", "pass", STRENGTH)],
+                )
+            ],
+        ),
+    )
+    set_use_case(lamp_arm, service_class="working_prototype", temperature=(15, 35))
+
+    found = entry(judgement(lamp_arm), FIRST_PART, "printed")
+
+    assert sorted(e.outcome.value for e in results(found, "REQ-001")) == ["pass", "unknown"]
+    assert found.status is Status13.conditional
+
+
+@pytest.mark.parametrize(
+    "conditions, tested, expected, said",
+    [
+        ("dry", (0, 60), Outcome.pass_, ""),
+        ("dry.", (0, 60), Outcome.pass_, ""),
+        ("Dry, 23 deg_C", (0, 60), Outcome.pass_, ""),
+        # Trailing punctuation does not hide the stated conditioning: a dry value is not a wet one.
+        (
+            "wet.",
+            (0, 60),
+            Outcome.unknown,
+            "no yield_strength tested under the criterion's stated conditions",
+        ),
+        # The stated test temperature, not the operating one (15..35), is what the value must have been tested at.
+        ("dry, 60 deg_C", (15, 35), Outcome.unknown, "tested at 15..35 deg_C, 60 deg_C requested"),
+        ("dry, 20 deg_C", (15, 35), Outcome.pass_, ""),
+        ("dry, 90 deg_C", (0, 60), Outcome.unknown, "tested at 0..60 deg_C, 90 deg_C requested"),
+        # A word the code cannot match is a condition it cannot credit.
+        ("dry, humid", (0, 60), Outcome.unknown, "cannot be matched to a value: humid"),
+        ("dry, 23 deg_C, 60 deg_C", (0, 60), Outcome.unknown, "cannot be matched to a value"),
+    ],
+)
+def test_a_stated_condition_that_cannot_be_matched_to_the_value_is_unknown(
+    lamp_arm: Path, conditions: str, tested: tuple[float, float], expected: Outcome, said: str
+) -> None:
+    profile = grade_material(
+        "tst_polymer_c", properties=[prop("yield_strength", quantity(40, "MPa"), temperature=tested)]
+    )
+
+    found = assessed(lamp_arm, profile, [criterion("yield_strength", ">=", 15, "MPa", conditions=conditions)])
+
+    outcome, reason = outcome_of(found)
+    assert outcome is expected
+    assert said in reason
+
+
+def test_a_conditioned_value_tested_at_room_temperature_is_not_credited_to_a_hotter_wet_criterion(
+    lamp_arm: Path,
+) -> None:
+    """The operating range is 15..35 deg_C and the value was tested at 15..35 deg_C, conditioned: the criterion
+    states 60 deg_C, so the operating range cannot stand in for it."""
+    profile = grade_material(
+        "tst_polymer_c",
+        properties=[
+            with_conditions(
+                prop("yield_strength", quantity(40, "MPa"), temperature=(15, 35)), conditioning="conditioned"
+            )
+        ],
+    )
+
+    found = assessed(
+        lamp_arm,
+        profile,
+        [criterion("yield_strength", ">=", 15, "MPa", conditions="wet, 60 deg_C")],
+        temperature=(15, 35),
+    )
+
+    outcome, reason = outcome_of(found)
+    assert outcome is Outcome.unknown
+    assert "tested at 15..35 deg_C, 60 deg_C requested" in reason
 
 
 def test_a_value_of_the_wrong_conditioning_is_not_credited_to_a_wet_criterion(lamp_arm: Path) -> None:
@@ -435,7 +548,8 @@ def test_only_the_variant_of_the_criterions_conditioning_decides(lamp_arm: Path)
     )
     neither = outcome_of(assessed(lamp_arm, profile, [STRENGTH]))
 
-    assert (wet[0], dry[0], neither[0]) == (Outcome.pass_, Outcome.fail, Outcome.unknown)
+    # A criterion that names no conditioning sees both variants, and the failing one fails it.
+    assert (wet[0], dry[0], neither[0]) == (Outcome.pass_, Outcome.fail, Outcome.fail)
 
 
 @pytest.mark.parametrize(

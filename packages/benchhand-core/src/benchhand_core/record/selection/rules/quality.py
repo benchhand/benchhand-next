@@ -7,23 +7,27 @@ material property is judged against the profile's recorded values, under the rou
 operating temperature and, for a production or safety-critical service, a design allowable:
 
 - a typical value never passes a stress criterion of a production service, and family guidance never passes any;
-- when the use case's service class does not say whether a design allowable is needed, a typical value does not
-  pass a stress criterion either;
+- when the use case's service class does not say whether a design allowable is needed (no class, or a refused
+  service-class table), no value passes a stress criterion, an allowable included: the result is unknown;
 - a value tested at another temperature than the operating one is never used for it, and a property that depends
   on the operating temperature is unknown while the use case states none;
-- a value passes a criterion only under the test conditions the criterion states (a conditioning, an elongation's
-  gauge), and an elongation that states no gauge is unknown;
-- every recorded variant (conditioning, orientation) of the property must resolve and pass for a pass; one that
-  does not resolve, or whose value is unknown, leaves the result unknown, and variants that disagree or straddle
-  the limit do too.
+- a value passes a criterion only under the test conditions the criterion states (a conditioning, a test
+  temperature, an elongation's gauge), and an elongation that states no gauge is unknown; a stated condition
+  the code cannot match to the value makes the result unknown, and a stated test temperature is never replaced
+  by the operating temperature;
+- every recorded variant (conditioning, orientation) of the property must resolve and pass for a pass; one
+  resolved variant that fails fails the criterion whatever the others are, and otherwise one that does not
+  resolve, whose value is unknown or that straddles the limit leaves the result unknown.
 
-Whatever the profile does not state stays unknown. The bound itself is `bounds.verdict`."""
+A property whose every recorded value is an explicit unknown is recorded: its result is unknown. Whatever the
+profile does not state stays unknown. The bound itself is `bounds.verdict`."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
+from benchhand_contracts.models.common import quantity_schema
 from benchhand_contracts.models.record import (
     common_schema,
     product_schema,
@@ -95,7 +99,11 @@ FORM_OF_KIND = {
 }
 Property = materials_schema.Property
 GAUGED_PROPERTY = "elongation_at_break"
-# The words of a criterion's test-conditions text that name a conditioning.
+# A test temperature in a criterion's test-conditions text: `23 deg_C` or `15..35 deg_C`.
+TEMPERATURE_TEXT = re.compile(
+    r"(-?\d+(?:\.\d+)?)(?:\s*\.\.\s*(-?\d+(?:\.\d+)?))?\s*(?:deg_c|°c)(?![a-z0-9_])"
+)
+# The words of that text that name a conditioning.
 CONDITIONING_WORDS = {
     "dry": materials_schema.Conditioning.dry,
     "wet": materials_schema.Conditioning.conditioned,
@@ -108,8 +116,10 @@ CONDITIONING_WORDS = {
 @dataclass(frozen=True)
 class Terms:
     """What a property must be resolved under: the form the route gives the part; the operating temperature when
-    the property depends on it, and whether the use case leaves it unknown; whether a design allowable is needed
-    (None when the use case's service class does not say); and the test conditions the criterion states."""
+    the property depends on it (the criterion's own test temperature when it states one), and whether the use case
+    leaves it unknown; whether a design allowable is needed (None: the policy is unresolved, the use case's service
+    class does not say); and the test conditions the criterion states, with the words of them that cannot be
+    matched."""
 
     form: materials_schema.Form | None
     temperature: Quantity | None
@@ -118,6 +128,18 @@ class Terms:
     conditioning: frozenset[materials_schema.Conditioning] = frozenset()
     gauges: frozenset[materials_schema.Gauge] = frozenset()
     gauge_required: bool = False
+    unmatched: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Stated:
+    """The test conditions a criterion's text states: conditioning, elongation gauge, test temperature, and the
+    words that name none of them."""
+
+    conditioning: frozenset[materials_schema.Conditioning]
+    gauges: frozenset[materials_schema.Gauge]
+    temperature: Quantity | None
+    unmatched: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -155,21 +177,36 @@ def needs_allowable(use_case: product_schema.UseCase) -> bool | None:
     return policy.families == "all" and not policy.trial
 
 
-def stated_conditions(
-    criterion: common_schema.Criterion,
-) -> tuple[frozenset[materials_schema.Conditioning], frozenset[materials_schema.Gauge]]:
-    """The conditioning and the elongation gauge the criterion's test-conditions text names, such as `wet,
-    A50mm`. Words that name neither (a temperature) are left to the operating temperature."""
-    tokens = re.findall(
-        r"[a-z0-9_.]+", (criterion.conditions or "").casefold().replace("as received", "as_received")
-    )
+def _stated_temperature(text: str) -> tuple[Quantity | None, list[str], str]:
+    """The test temperature the text states, such as `23 deg_C` or `15..35 deg_C`, the temperature texts that
+    cannot be read as one (two of them, or an interval that runs backwards), and the text without them."""
+    found = list(TEMPERATURE_TEXT.finditer(text))
+    rest = TEMPERATURE_TEXT.sub(" ", text)
+    if not found:
+        return None, [], rest
+    texts = [match.group(0).strip() for match in found]
+    lower, upper = found[0].group(1), found[0].group(2)
+    if len(found) > 1 or (upper is not None and float(upper) < float(lower)):
+        return None, texts, rest
+    unit = quantity_schema.Units.deg_c
+    if upper is None:
+        return quantity_schema.Quantity(value=float(lower), units=unit), [], rest
+    return quantity_schema.Quantity4(lower=float(lower), upper=float(upper), units=unit), [], rest
+
+
+def stated_conditions(criterion: common_schema.Criterion) -> Stated:
+    """The conditioning, the test temperature and the elongation gauge the criterion's test-conditions text
+    names, such as `wet, 23 deg_C, A50mm`. Words are normalised (case, trailing punctuation); any that names
+    none of them is kept in `unmatched`, because a condition the code cannot match is a condition it cannot
+    credit."""
+    text = (criterion.conditions or "").casefold().replace("as received", "as_received")
+    temperature, unmatched, rest = _stated_temperature(text)
+    tokens = [token for token in (t.strip(".,;:()") for t in re.split(r"[\s,;]+", rest)) if token]
+    gauges = {g.value.casefold(): g for g in materials_schema.Gauge if g is not materials_schema.Gauge.other}
     conditioning = frozenset(CONDITIONING_WORDS[t] for t in tokens if t in CONDITIONING_WORDS)
-    gauges = frozenset(
-        g
-        for g in materials_schema.Gauge
-        if g is not materials_schema.Gauge.other and g.value.casefold() in tokens
-    )
-    return conditioning, gauges
+    named = frozenset(gauges[t] for t in tokens if t in gauges)
+    unmatched += [t for t in tokens if t not in CONDITIONING_WORDS and t not in gauges]
+    return Stated(conditioning, named, temperature, tuple(unmatched))
 
 
 def terms(ctx: Context, view: PartView, criterion: common_schema.Criterion) -> Terms:
@@ -177,17 +214,18 @@ def terms(ctx: Context, view: PartView, criterion: common_schema.Criterion) -> T
     name = criterion.property
     use_case = ctx.record.product.use_case
     stated = use_case.environment.temperature
-    temperature = stated.value if isinstance(stated, common_schema.QuantityFact2) else None
+    operating = stated.value if isinstance(stated, common_schema.QuantityFact2) else None
     qualified = name in TEMPERATURE_QUALIFIED
-    conditioning, gauges = stated_conditions(criterion)
+    conditions = stated_conditions(criterion)
     return Terms(
         form=FORM_OF_KIND.get(shaping_kind(view) or ""),
-        temperature=temperature if qualified else None,
-        temperature_unknown=qualified and temperature is None,
+        temperature=conditions.temperature or (operating if qualified else None),
+        temperature_unknown=qualified and operating is None and conditions.temperature is None,
         allowable=needs_allowable(use_case) if "stress" in MATERIAL_PROPERTIES[name] else False,
-        conditioning=conditioning,
-        gauges=gauges,
+        conditioning=conditions.conditioning,
+        gauges=conditions.gauges,
         gauge_required=name == GAUGED_PROPERTY,
+        unmatched=conditions.unmatched,
     )
 
 
@@ -334,14 +372,14 @@ def _typical(
 
 
 def _unsettled(
-    resolved: Resolved, texts: list[str], *, agree: bool
+    resolved: Resolved, texts: list[str], *, all_pass: bool
 ) -> tuple[Outcome, list[Property], list[str]]:
-    """Variants that all pass but not all resolve, or that disagree or straddle the limit, decide nothing: the
+    """Variants that all pass but not all resolve, or of which one neither passes nor fails, decide nothing: the
     part's actual orientation and conditioning do."""
     note = (
         "a recorded variant does not resolve, and a pass needs every variant to pass"
-        if agree
-        else "the recorded variants disagree or straddle the limit: the part's actual orientation and conditioning decide"
+        if all_pass
+        else "a recorded variant passes or fails the limit only in part: the part's actual orientation and conditioning decide"
     )
     return Outcome.unknown, resolved.found, [*texts, *resolved.reasons, note]
 
@@ -350,8 +388,8 @@ def _judge_variants(
     profile: MaterialProfile, criterion: common_schema.Criterion, wanted: Terms
 ) -> tuple[Outcome, list[Property], list[str]]:
     """The outcome of a material-property criterion on `profile`, the values it rests on and why. Every relevant
-    variant must resolve and pass for a pass; the resolved variants must all fail for a fail. An allowable is
-    asked for unless the use case's service class says it is not needed."""
+    variant must resolve and pass for a pass; one resolved variant that fails fails it, whatever the others are.
+    An allowable is asked for unless the use case's service class says it is not needed."""
     strict = wanted.allowable is not False
     resolved = _resolve(profile, criterion.property, wanted, allowable=strict)
     if not resolved.found and strict:
@@ -361,12 +399,12 @@ def _judge_variants(
     verdicts = _verdicts(resolved.found, criterion)
     texts = [text for _, text in verdicts]
     outcomes = {outcome for outcome, _ in verdicts}
-    if outcomes == {Outcome.fail}:
+    if Outcome.fail in outcomes:
         return Outcome.fail, resolved.found, texts
     if outcomes != {Outcome.pass_}:
-        return _unsettled(resolved, texts, agree=False)
+        return _unsettled(resolved, texts, all_pass=False)
     if not resolved.complete:
-        return _unsettled(resolved, texts, agree=True)
+        return _unsettled(resolved, texts, all_pass=True)
     if profile.level is materials_schema.Level.family:
         note = f"{profile.id} is family guidance: only a grade profile with sourced evidence can pass a requirement"
         return Outcome.unknown, resolved.found, [*texts, note]
@@ -376,11 +414,21 @@ def _judge_variants(
 def _judge(
     profile: MaterialProfile, criterion: common_schema.Criterion, wanted: Terms
 ) -> tuple[Outcome, list[Property], list[str]]:
-    """`_judge_variants`, but unknown when the property depends on the operating temperature and the use case
-    states none: no tested temperature can then be matched to it."""
+    """`_judge_variants`, but unknown when the criterion states a condition that cannot be matched to a value,
+    when the property depends on the operating temperature and the use case states none (no tested temperature
+    can then be matched to it), and, for a pass, when the service class leaves the allowable policy unresolved."""
+    if wanted.unmatched:
+        note = f"the criterion states conditions that cannot be matched to a value: {', '.join(wanted.unmatched)}"
+        return Outcome.unknown, [], [note]
     outcome, found, reasons = _judge_variants(profile, criterion, wanted)
     if wanted.temperature_unknown and outcome is not Outcome.unknown:
         note = "the operating temperature is unknown, so no tested temperature can be matched to it"
+        return Outcome.unknown, found, [*reasons, note]
+    if wanted.allowable is None and outcome is Outcome.pass_:
+        note = (
+            "the use case's service class does not say whether a design allowable is needed, "
+            "so no value can pass a stress criterion"
+        )
         return Outcome.unknown, found, [*reasons, note]
     return outcome, found, reasons
 
@@ -394,20 +442,19 @@ def _uncertainty(profile: MaterialProfile, basis: common_schema.Basis, name: str
     return "; ".join(notes)
 
 
-def _known(profile: MaterialProfile, name: str) -> bool:
-    return any(
-        prop.name == name and isinstance(prop.value, common_schema.QuantityFact2)
-        for prop in profile.properties
-    )
+def _recorded(profile: MaterialProfile, name: str) -> bool:
+    """Whether the profile records `name` at all, a value that is an explicit unknown included."""
+    return any(prop.name == name for prop in profile.properties)
 
 
 def computed(ctx: Context, view: PartView, criterion: common_schema.Criterion) -> Computed | None:
     """The result of `criterion` from the candidate part's material profile, or None when the criterion is not on
-    a material property the part names no declared profile, or the profile records no value of it: another result then states it."""
+    a material property, the part names no declared profile, or the profile records no value of it (one recorded
+    as unknown is a record, and computes unknown): another result then states it."""
     name = criterion.property
     material = view.cpart.material_profile
     profile = ctx.materials.get(material) if isinstance(material, str) else None
-    if name not in MATERIAL_PROPERTIES or profile is None or not _known(profile, name):
+    if name not in MATERIAL_PROPERTIES or profile is None or not _recorded(profile, name):
         return None
     wanted = terms(ctx, view, criterion)
     outcome, found, reasons = _judge(profile, criterion, wanted)
