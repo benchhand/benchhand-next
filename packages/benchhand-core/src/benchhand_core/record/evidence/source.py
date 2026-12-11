@@ -27,7 +27,14 @@ from typing import Protocol
 
 from benchhand_core.record.evidence.digest import MANIFEST
 from benchhand_core.record.evidence.path_judge import cited_candidates, judge_all, managed
-from benchhand_core.record.evidence.paths import HOME, SEALED_ROOT, PathQuery, Verdict, project_location
+from benchhand_core.record.evidence.paths import (
+    HOME,
+    OUTSIDE,
+    SEALED_ROOT,
+    PathQuery,
+    Verdict,
+    project_location,
+)
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage.inside import (
     FileOverCapError,
@@ -253,6 +260,8 @@ class FixedFiles:
         cited = query.cited
         if cited.startswith("~"):
             return Verdict(None, HOME)
+        if cited.startswith("/"):  # no absolute path lies in a project that has no folder on disk
+            return Verdict(None, OUTSIDE)
         fulls = [_lexical(candidate) for candidate in cited_candidates(query)]
         full = next((found for found in fulls if self._exists(found)), _lexical(cited))
         location = project_location(_PROJECT, cited, full)

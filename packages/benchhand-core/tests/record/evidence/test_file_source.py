@@ -615,6 +615,8 @@ def test_fixed_files_judge_citations_as_the_working_tree_does_without_git(projec
         PathQuery("~/notes.txt", True),
         PathQuery("../outside.txt", True),
         PathQuery(".cad-work/scratch.txt", True),
+        PathQuery(f"/pinned-project/{READBACK}", False),
+        PathQuery(f"/pinned-project/{READBACK}", True),
     ]
 
     fixed = FixedFiles(files_of(project)).verdicts(queries)
@@ -627,3 +629,6 @@ def test_fixed_files_judge_citations_as_the_working_tree_does_without_git(projec
     assert fixed[queries[5]] == Verdict(None, "is in the home directory")
     assert fixed[queries[6]] == Verdict(None, "is outside the project root")
     assert fixed[queries[7]] == Verdict(".cad-work/scratch.txt", "is scratch space, not the record")
+    on_disk = WorkingTree(project).verdicts(queries[8:])
+    assert fixed[queries[8]] == on_disk[queries[8]] == Verdict(None, "is outside the project root")
+    assert fixed[queries[9]] == on_disk[queries[9]] == Verdict(None, "is outside the project root")
