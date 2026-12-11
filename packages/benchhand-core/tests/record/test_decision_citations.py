@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.models.record.decision_schema import Status, Status1
 from benchhand_core.record.model import Decision
 from benchhand_core.record.rules import decisions
 from benchhand_core.record.store import read_record
@@ -183,6 +184,12 @@ def _bypassed(front: Any, **fields: Any) -> Decision:
     return Decision("test", type(front).model_construct(**values), "# T\n")
 
 
+def _status_unset(front: Any) -> Decision:
+    """`front` with no status set at all, around the schema."""
+    values = {name: getattr(front, name) for name in front.model_fields_set if name != "status"}
+    return Decision("test", type(front).model_construct(**values), "# T\n")
+
+
 def _validated(root: Path, *edited: Decision) -> Found:
     """The citation findings after `edited` replace the decisions of the same id in the record as read."""
     read = read_record(root)
@@ -200,7 +207,12 @@ def _read_gate(root: Path, number: int, version: str | None, **extra: Any) -> De
     return read_record(root).decisions[f"DR-{number:03d}"]
 
 
-WRONG = [pytest.param(7, id="int"), pytest.param([], id="list"), pytest.param({}, id="dict")]
+WRONG = [
+    pytest.param(7, id="int"),
+    pytest.param([], id="list"),
+    pytest.param({}, id="dict"),
+    pytest.param({"decision": "DR-077"}, id="dict naming a decision"),
+]
 
 
 @pytest.mark.parametrize("field", ["relaxation", "accepts_intervals"])
@@ -241,7 +253,7 @@ def _accepted(root: Path, **fields: Any) -> Decision:
     return _bypassed(read_record(root).decisions["DR-021"].front, **fields)
 
 
-@pytest.mark.parametrize("accepts", [7, [], {}])
+@pytest.mark.parametrize("accepts", [7, [], {}, "v3"], ids=["int", "list", "dict", "a version string"])
 def test_an_acceptance_whose_scope_is_no_scope_is_one_reference_finding(lamp_arm: Path, accepts: Any) -> None:
     citing = _read_gate(lamp_arm, 22, "v3", accepts_intervals="DR-021")
 
@@ -283,3 +295,64 @@ def test_a_citing_version_that_is_no_string_is_one_reference_finding(lamp_arm: P
     assert _validated(lamp_arm, _bypassed(citing.front, version=version)) == [
         ("decision.reference", CITING, "/accepts_intervals")
     ]
+
+
+CITED = "design/decisions/DR-021-test.md"
+
+
+def test_a_gate_decision_whose_status_is_not_set_is_one_reference_finding(lamp_arm: Path) -> None:
+    gate = _read_gate(lamp_arm, 21, "v3")
+
+    assert _validated(lamp_arm, _status_unset(gate.front)) == [("decision.reference", CITED, None)]
+
+
+@pytest.mark.parametrize("field", ["relaxation", "accepts_intervals"])
+def test_a_cited_decision_whose_status_is_not_set_is_one_reference_finding(
+    lamp_arm: Path, field: str
+) -> None:
+    citing = _read_gate(lamp_arm, 22, "v3", **{field: "DR-021"})
+
+    assert _validated(lamp_arm, _status_unset(_accepted(lamp_arm).front), citing) == [
+        ("decision.reference", CITING, f"/{field}")
+    ]
+
+
+@pytest.mark.parametrize("field", ["relaxation", "accepts_intervals"])
+def test_a_gate_decision_with_a_design_status_never_approves(lamp_arm: Path, field: str) -> None:
+    """The design enum's `accepted` is no gate status: one finding, never a pass."""
+    cited = _read_gate(lamp_arm, 21, "v3")
+    citing = _read_gate(lamp_arm, 22, "v3", **{field: "DR-021"})
+
+    assert _validated(lamp_arm, _bypassed(cited.front, status=Status1.accepted), citing) == [
+        ("decision.not_approving", CITING, f"/{field}")
+    ]
+
+
+def test_a_design_decision_with_a_gate_status_never_approves(lamp_arm: Path) -> None:
+    citing = _read_gate(lamp_arm, 22, "v3", relaxation="DR-021")
+
+    assert _validated(lamp_arm, _accepted(lamp_arm, status=Status.approved), citing) == [
+        ("decision.not_approving", CITING, "/relaxation")
+    ]
+
+
+def test_a_flow_anchor_citing_a_decision_whose_status_is_not_set_is_one_finding(lamp_arm: Path) -> None:
+    read = read_record(lamp_arm)
+    assert read.product is not None
+    anchored = {
+        ref
+        for key in ("frozen", "change", "profile")
+        if (anchor := getattr(read.product.flow, key)) is not None and (ref := anchor.decision) is not None
+    }
+    assert anchored, "the lamp_arm product anchors no decision"
+    for ref in anchored:
+        read.decisions[ref] = _status_unset(read.decisions[ref].front)
+
+    found = [
+        finding
+        for finding in decisions.check(read)
+        if finding.pointer and finding.pointer.startswith("/flow")
+    ]
+
+    assert len(found) == len(anchored)
+    assert {finding.code for finding in found} == {"decision.reference"}

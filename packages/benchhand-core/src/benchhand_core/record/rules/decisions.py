@@ -12,11 +12,11 @@ assessment both call (FR-008)."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
+from benchhand_contracts.models.record.decision_schema import AcceptanceScope, Channel, GateDecision
 
 from benchhand_core.flow.policy import GateMode, effective_gate_mode, undeclared_gates
 from benchhand_core.record import documents
@@ -38,10 +38,14 @@ KEY_GATES = frozenset({Stage.design_freeze.value, Stage.release.value})
 
 Where = tuple[str | int, ...]
 
+# What reading a decision built around the schema (`model_construct`) can raise. Each decision is judged inside one
+# boundary on these: a decision that raises gives its one unreadable finding, and the next is judged.
+UNREADABLE = (AttributeError, TypeError, ValueError, KeyError)
+
 
 def status_of(front: Any) -> object:
     """A decision's status as its value string; a status a record couldn't hold (a value built around the schema)
-    comes back as it is, so judging it never raises."""
+    comes back as it is. A status that is not set raises `AttributeError`."""
     return getattr(front.status, "value", front.status)
 
 
@@ -55,12 +59,14 @@ def references(node: Any, *where: str | int) -> Iterator[tuple[Where, str]]:
     if not isinstance(node, dict):
         return
     for key, value in node.items():
-        if key in SINGLE_KEYS and isinstance(value, str):
-            yield (*where, key), value
-        elif key in LIST_KEYS and isinstance(value, list):
-            for index, item in enumerate(value):
-                if isinstance(item, str):
-                    yield (*where, key, index), item
+        if key in SINGLE_KEYS:  # a value that is no decision id is one finding of its own, never walked
+            if isinstance(value, str):
+                yield (*where, key), value
+        elif key in LIST_KEYS:
+            if isinstance(value, list):
+                yield from (
+                    ((*where, key, index), item) for index, item in enumerate(value) if isinstance(item, str)
+                )
         else:
             yield from references(value, *where, key)
 
@@ -114,33 +120,51 @@ def unknown_decision(
     )
 
 
+def _anchor_finding(key: str, rule: str, ref: str, decision: Decision) -> Finding | None:
+    """The finding for the decision a flow anchor cites when it doesn't approve, or when its status can't be read."""
+    at = pointer("flow", key, "decision")
+    try:
+        if decision.approves:
+            return None
+        front = decision.front
+        message = (
+            f"flow/{key} cites {ref}, a {front.kind} decision with status {status_of(front)}; {rule}: "
+            "a gate approved or a design decision accepted"
+        )
+    except UNREADABLE:
+        message = f"flow/{key} cites {ref}, whose status cannot be read"
+        return error("decision.reference", documents.PRODUCT.path, message, pointer=at, subject=ref)
+    return error("decision.not_approving", documents.PRODUCT.path, message, pointer=at, subject=ref)
+
+
 def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Finding]:
     flow = product.flow
     for key, rule in APPROVALS.items():
         anchor = getattr(flow, key)
         ref = anchor.decision if anchor is not None else None
         decision = decisions.get(ref) if ref is not None else None
-        if decision is not None and not decision.approves:
-            front = decision.front
-            message = (
-                f"flow/{key} cites {ref}, a {front.kind} decision with status {status_of(front)}; {rule}: "
-                "a gate approved or a design decision accepted"
-            )
-            at = pointer("flow", key, "decision")
-            yield error("decision.not_approving", documents.PRODUCT.path, message, pointer=at, subject=ref)
+        if ref is not None and decision is not None:
+            if (finding := _anchor_finding(key, rule, ref, decision)) is not None:
+                yield finding
 
 
 CITATIONS = ("relaxation", "accepts_intervals")  # the decision ids a gate decision cites by field (FR-051)
 
 
+NOT_A_SCOPE = object()  # the version of a design decision whose `accepts` is not an acceptance scope
+
+
 def _version_of(decision: Decision) -> object:
     """The version a decision is on, as stored: a gate decision's `version`, a design decision's `accepts.version`.
-    A record read through the schema holds a version string or None; a value built around it may hold anything."""
+    A record read through the schema holds a version string or None; a value built around it may hold anything, and
+    an `accepts` that is not the generated acceptance scope names no version, whatever it holds."""
     front = decision.front
     if isinstance(front, GateDecision):
         return front.version
-    accepts = getattr(front, "accepts", None)
-    return None if accepts is None else getattr(accepts, "version", accepts)
+    accepts = front.accepts
+    if accepts is None:
+        return None
+    return accepts.version if isinstance(accepts, AcceptanceScope) else NOT_A_SCOPE
 
 
 def _stored(value: object) -> bool:
@@ -191,21 +215,18 @@ def _citation_findings(
         yield error("decision.intervals_version", path, message, pointer=at, subject=cited.id)
 
 
-def _citations(decisions: dict[str, Decision]) -> Iterator[Finding]:
-    """The citations of a gate decision's `relaxation` and `accepts_intervals`: one that isn't a decision id is
+def _citations(
+    decision: Decision, front: GateDecision, field: str, decisions: dict[str, Decision]
+) -> Iterator[Finding]:
+    """The citation of a gate decision's `relaxation` or `accepts_intervals`: one that isn't a decision id is
     `decision.reference`, as is one the record's schema could not hold. A citation of a decision that exists must
     approve, and an `accepts_intervals` must be on the decision's own version. A citation of no decision is
     `decision.reference`, found with every other reference."""
-    for decision in decisions.values():
-        front = decision.front
-        if not isinstance(front, GateDecision):
-            continue
-        for field in CITATIONS:
-            ref = getattr(front, field, None)
-            if ref is not None and not isinstance(ref, str):
-                yield _bad_citation(decision, field, repr(ref), "that is not a decision id")
-            elif ref is not None and ref in decisions and ref != decision.id:
-                yield from _citation_findings(decision, front, field, decisions[ref])
+    ref = getattr(front, field)
+    if ref is not None and not isinstance(ref, str):
+        yield _bad_citation(decision, field, repr(ref), "that is not a decision id")
+    elif ref is not None and ref in decisions and ref != decision.id:
+        yield from _citation_findings(decision, front, field, decisions[ref])
 
 
 def _gate_approval(decision: Decision, front: GateDecision, mode: GateMode) -> Finding | None:
@@ -246,34 +267,50 @@ def _void_auto(decision: Decision, front: GateDecision) -> Finding | None:
     return error("decision.void_auto", path, message, pointer="/approval/channel", subject=decision.id)
 
 
-def _auto_gate_findings(decisions: dict[str, Decision]) -> Iterator[Finding]:
-    """FR-034 and FR-047 hold whatever the policy says, or whether it could be read."""
-    for decision in decisions.values():
-        if isinstance(decision.front, GateDecision) and (found := _auto_findings(decision, decision.front)):
-            yield found
-
-
 def _auto_findings(decision: Decision, front: GateDecision) -> Finding | None:
     """The one finding for a record recorded through channel auto where none is allowed, a VOID before a key gate:
-    both hold whatever the policy mode is, and a VOID is judged as a VOID."""
+    both hold whatever the policy mode is, and a VOID is judged as a VOID (FR-034 and FR-047 hold whatever the
+    policy says, or whether it could be read)."""
     return _void_auto(decision, front) or _key_gate_auto(decision, front)
 
 
-def _gate_approvals(
-    decisions: dict[str, Decision], policy: Policy | None, asks_user: Mapping[str, bool]
+GateModes = Callable[[str], GateMode]
+
+
+def _gate_findings(
+    decision: Decision, front: GateDecision, decisions: dict[str, Decision], modes: GateModes | None
 ) -> Iterator[Finding]:
-    """An approved gate whose resolved requirement is the user's approval records one. The requirement is the
-    decision writer's own (`GateMode.needs_approval`): an agent-owned step or an auto mode needs none."""
-    for decision in decisions.values():
-        front = decision.front
-        if not isinstance(front, GateDecision):
-            continue
-        if (finding := _auto_findings(decision, front)) is not None:
+    """The citations of a gate decision, and its approval. An approved gate whose resolved requirement is the user's
+    approval records one. The requirement is the decision writer's own (`GateMode.needs_approval`): an agent-owned
+    step or an auto mode needs none. With no `modes` no gate's mode is known, and only the auto findings are made."""
+    for field in CITATIONS:
+        yield from _citations(decision, front, field, decisions)
+    if (finding := _auto_findings(decision, front)) is not None:
+        yield finding
+    elif modes is not None and status_of(front) == "approved":
+        mode = modes(front.gate)
+        if mode.needs_approval and (finding := _gate_approval(decision, front, mode)) is not None:
             yield finding
-        elif status_of(front) == "approved":
-            mode = effective_gate_mode(front.gate, asks_user.get(front.gate, True), policy)
-            if mode.needs_approval and (finding := _gate_approval(decision, front, mode)) is not None:
-                yield finding
+
+
+def _unreadable_decision(decision: Decision) -> Finding:
+    path = documents.decision_path(decision.file_name)
+    message = (
+        f"{decision.id}'s citations cannot be read; its status or a citation is not one a record can hold"
+    )
+    return error("decision.reference", path, message, subject=decision.id)
+
+
+def _judged(decision: Decision, decisions: dict[str, Decision], modes: GateModes | None) -> list[Finding]:
+    """The findings of one gate decision. Reading it may raise when it was built around the schema: that is one
+    `decision.reference` finding for this decision, and the next is judged."""
+    front = decision.front
+    if not isinstance(front, GateDecision):
+        return []
+    try:
+        return list(_gate_findings(decision, front, decisions, modes))
+    except UNREADABLE:
+        return [_unreadable_decision(decision)]
 
 
 GATE_APPROVAL_CHECK = "gate-approval check"
@@ -285,12 +322,20 @@ def _eligible(policy: Policy | None, asks_user: Mapping[str, bool]) -> Policy | 
     return None if policy is not None and undeclared_gates(policy, asks_user) else policy
 
 
+def _gate_modes(policy: Policy | None, asks_user: Mapping[str, bool]) -> GateModes:
+    def mode(gate: str) -> GateMode:
+        return effective_gate_mode(gate, asks_user.get(gate, True), policy)
+
+    return mode
+
+
 def check(read: RecordRead, asks_user: Mapping[str, bool] | None = None) -> list[Finding]:
     """The decision references and approvals. With design/policy.yaml past a work bound no gate's mode is known, and
     no default stands in for it: the gate-approval check is named as skipped on the policy. `asks_user` is the loaded
     flow's `asks_user` per gate (`flow.policy.asks_user_by_gate`); a gate it doesn't name asks. A policy with an entry
     for a gate that map doesn't name, or any entry when no map is given, is no policy: the decision writer refuses it,
     so it exempts nothing here either."""
+    asks = asks_user or {}
     findings = [
         finding
         for path, document in _cited(read)
@@ -299,13 +344,14 @@ def check(read: RecordRead, asks_user: Mapping[str, bool] | None = None) -> list
     ]
     if read.product is not None:
         findings.extend(_approvals(read.product, read.decisions))
-    findings.extend(_citations(read.decisions))
-    if documents.POLICY.path in read.refused_paths:
+    modes = (
+        None
+        if documents.POLICY.path in read.refused_paths
+        else _gate_modes(_eligible(read.policy, asks), asks)
+    )
+    if modes is None:
         message = f"{GATE_APPROVAL_CHECK} skipped: {documents.POLICY.path} is past a work bound, so no gate's mode is known"
         findings.append(info("record.check_skipped", documents.POLICY.path, message))
-        findings.extend(_auto_gate_findings(read.decisions))  # no mode is needed for either
-    else:
-        findings.extend(
-            _gate_approvals(read.decisions, _eligible(read.policy, asks_user or {}), asks_user or {})
-        )
+    for decision in read.decisions.values():
+        findings.extend(_judged(decision, read.decisions, modes))
     return findings
