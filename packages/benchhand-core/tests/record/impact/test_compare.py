@@ -1543,10 +1543,11 @@ def fifty_parts(root: Path) -> None:
 
 
 # The plan's budget for one comparison against a sealed 50-part record (plan.md, performance goals), on a
-# development machine. A shared CI runner measured about three times slower on the same run (1.05 s locally, 3.1 s
-# in CI), so CI checks the budget scaled by that factor: it still catches a regression of the comparison's order.
+# development machine. A shared CI runner measures slower, and more so on a busy test shard: 3.1 s to 8.9 s in CI
+# against 1.0 s locally for the same code. CI checks the budget scaled by a factor above that spread, which still
+# catches a regression of the comparison's order (a quadratic walk over 50 parts is tens of times slower).
 COMPARE_BUDGET_SECONDS = 2.0
-CI_RUNNER_FACTOR = 3
+CI_RUNNER_FACTOR = 6
 
 
 def test_one_comparison_against_a_sealed_50_part_record_runs_under_2_s(
