@@ -209,14 +209,15 @@ def _named(subjects: Sequence[str]) -> str:
 
 
 def _incomplete_findings(impact: Impact, window: Mapping[str, Sequence[Stage]]) -> tuple[Finding, ...]:
-    """One `recheck.comparison_incomplete` finding on each unread input, naming the subjects it may affect and
-    the stages it opens (FR-070)."""
-    subjects = {unread.input: unread.subjects for unread in impact.incomplete}
+    """One `recheck.comparison_incomplete` finding on each unread input, naming the subjects it may affect, or
+    saying they are unknown, and the stages it opens (FR-070)."""
+    unread = {item.input: item for item in impact.incomplete}
     return tuple(
         error(
             COMPARISON_INCOMPLETE,
             path,
-            f"the comparison is incomplete: {path} could not be read, so it may affect {_named(subjects[path])}, "
+            f"the comparison is incomplete: {path} could not be read, so it may affect "
+            f"{'unknown subjects' if unread[path].subjects_unknown else _named(unread[path].subjects)}, "
             f"and stage(s) {', '.join(stages) or 'none'} need a recheck",
         )
         for path, stages in window.items()

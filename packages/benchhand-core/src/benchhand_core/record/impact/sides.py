@@ -106,11 +106,14 @@ class NoSide:
     """No side is formed, and the findings say why. `refused` is set only when `since_version` names no sealed
     version (`impact.version_unknown`), which refuses the whole call (FR-064). Otherwise the comparison reports
     the findings (FR-031, FR-070). `since` names the sealed version when its manifest read and its snapshot did
-    not, so the comparison still names the version and its carry-forward candidates."""
+    not, so the comparison still names the version and its carry-forward candidates. `parts` holds the part
+    numbers the current record read before its side failed to form, which an unread input may affect (FR-070),
+    and is None when a part folder did not read, so the parts it may affect are unknown."""
 
     findings: tuple[Finding, ...]
     refused: bool = False
     since: Since | None = None
+    parts: tuple[str, ...] | None = ()
 
 
 def _inventory_problems(record: Record, placed: Inventory, findings: list[Finding]) -> tuple[Finding, ...]:
@@ -189,18 +192,28 @@ def current_side(root: Path, record: Record) -> Side | NoSide:
     return replace(found, files={path: file_state(root, path) for path in cited})
 
 
+def _read_parts(read: RecordRead, findings: Iterable[Finding]) -> tuple[str, ...] | None:
+    """The part numbers `read` holds, or None when the parts folder or a part folder did not read, which would
+    leave the list short."""
+    if read.refused_parts or any(
+        found.path == _PARTS or (found.path or "").startswith(f"{_PARTS}/") for found in findings
+    ):
+        return None
+    return tuple(sorted(read.parts))
+
+
 def current_read_side(root: Path, read: RecordRead) -> Side | NoSide:
     """The current record of the project at `root` as `read_record` read it. When the selection document alone
     did not read, the side is formed from the rest and names it `unread`: no fingerprint domain reads the
     selection, so only the selection is not compared (FR-070). Any other error gives no side, and a side that then
-    fails to form still names the selection among its findings."""
+    fails to form still names the selection among its findings. No side keeps the part numbers that read."""
     findings = tuple(found for failure in read.errors for found in failure.findings())
     if any(found.path != _SELECTION for found in findings):
-        return NoSide(findings)
+        return NoSide(findings, parts=_read_parts(read, findings))
     found = current_side(root, replace(read, errors=[]).record())
     if isinstance(found, Side):
         return replace(found, unread=findings)
-    return replace(found, findings=(*findings, *found.findings))
+    return replace(found, findings=(*findings, *found.findings), parts=_read_parts(read, findings))
 
 
 def _is_label(version: str) -> bool:

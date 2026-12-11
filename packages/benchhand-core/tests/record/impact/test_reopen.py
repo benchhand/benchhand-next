@@ -526,8 +526,8 @@ def test_a_refused_guideline_gives_an_incomplete_verdict_with_its_window_and_nam
     """FR-070 end to end: a guideline file of the current record that doesn't read leaves no current side. The
     window holds the stages that name `source`, and every other stage, because the current flow state was not
     read. No evidence carries forward, and the finding names the first NAMED_SUBJECTS subjects it may affect and
-    the count of the rest. The subjects are every subject of the earlier side, wider than the guideline's
-    profile, which fails closed."""
+    the count of the rest. The subjects are every subject of the earlier side and each part the current record
+    read, wider than the guideline's profile, which fails closed."""
     flow(lamp_arm, stage="analysis", recheck_from="analysis")
     built_with_ledger(lamp_arm)
     record = load_record(lamp_arm)
@@ -557,3 +557,55 @@ def test_a_refused_guideline_gives_an_incomplete_verdict_with_its_window_and_nam
     named = ", ".join(sorted(unread.subjects)[:NAMED_SUBJECTS])
     rest = len(unread.subjects) - NAMED_SUBJECTS
     assert f"{len(unread.subjects)} subject(s): {named} and {rest} more," in finding.message
+
+
+def refused_guideline(root: Path) -> str:
+    """design/manufacturing/guidelines/fdm.yaml made a file that doesn't read; its path."""
+    guideline = f"{documents.GUIDELINES_DIR}/fdm.yaml"
+    (root / guideline).parent.mkdir(parents=True, exist_ok=True)
+    (root / guideline).write_text("status: [not, a, status\n", encoding="utf-8")
+    return guideline
+
+
+def test_a_refused_guideline_names_a_part_only_the_current_record_has(lamp_arm: Path) -> None:
+    """A printed part added after v1 is sealed exists on the current side only, which the refused guideline
+    leaves unformed. It is still among the subjects the guideline may affect, and the finding counts and names it
+    (FR-070)."""
+    built_with_ledger(lamp_arm)
+    record = load_record(lamp_arm)
+    add_unlinked_part(lamp_arm)
+    guideline = refused_guideline(lamp_arm)
+    current = current_read_side(lamp_arm, read_record(lamp_arm))
+    assert isinstance(current, NoSide)
+    earlier = sealed_v1(lamp_arm, record)
+    impact = compared(lamp_arm, earlier, current)
+    shown = payload(impact, reopened(lamp_arm, impact, earlier, current))
+    (unread,) = impact.incomplete
+    assert unread.input == guideline
+    assert UNLINKED in unread.subjects and not unread.subjects_unknown
+    assert UNLINKED in [subject for item in shown.incomplete for subject in item.subjects]
+    (finding,) = [found for found in shown.findings if found.code == COMPARISON_INCOMPLETE]
+    assert f"may affect {len(unread.subjects)} subject(s): " in finding.message
+    assert UNLINKED in finding.message
+
+
+def test_a_refused_guideline_with_a_part_that_does_not_read_says_its_subjects_are_unknown(
+    lamp_arm: Path,
+) -> None:
+    """A part.yaml of the current record that doesn't read leaves its part number unknown, so the subjects of
+    each unread input other than the selection are unknown, never a short list."""
+    built_with_ledger(lamp_arm)
+    record = load_record(lamp_arm)
+    add_unlinked_part(lamp_arm)
+    refused_guideline(lamp_arm)
+    (lamp_arm / "design" / "parts" / UNLINKED / "part.yaml").write_text("PN: [not, a, pn\n", encoding="utf-8")
+    current = current_read_side(lamp_arm, read_record(lamp_arm))
+    assert isinstance(current, NoSide)
+    earlier = sealed_v1(lamp_arm, record)
+    impact = compared(lamp_arm, earlier, current)
+    shown = payload(impact, reopened(lamp_arm, impact, earlier, current))
+    findings = [found for found in shown.findings if found.code == COMPARISON_INCOMPLETE]
+    assert findings and len(findings) == len(impact.incomplete)
+    assert all("may affect unknown subjects," in found.message for found in findings)
+    assert current.parts is None
+    assert all(unread.subjects_unknown for unread in impact.incomplete)

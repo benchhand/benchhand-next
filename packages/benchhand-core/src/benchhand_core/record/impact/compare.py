@@ -69,10 +69,13 @@ class SelectionComparison:
 
 @dataclass(frozen=True)
 class UnreadInput:
-    """An input of a side that could not be read, by project-relative path, with the subjects it might affect."""
+    """An input of a side that could not be read, by project-relative path, with the subjects it might affect.
+    `subjects_unknown` is set when a side that was not formed did not read all its part folders: `subjects` then
+    holds only the subjects that are known, and the input may affect others."""
 
     input: str
     subjects: tuple[str, ...]
+    subjects_unknown: bool = False
 
 
 @dataclass(frozen=True)
@@ -232,19 +235,27 @@ def _decided_parts(record: Record) -> set[str]:
     return {pn for pn in parts if isinstance(pn, str)}
 
 
-def _unread_inputs(unread: Iterable[Finding], read: Sequence[Side]) -> tuple[UnreadInput, ...]:
+def _unread_inputs(
+    unread: Iterable[Finding], read: Sequence[Side], unformed: Sequence[NoSide] = ()
+) -> tuple[UnreadInput, ...]:
     """Each input the findings of an unread side or document name, with the subjects it might affect on the sides
-    that were read: the decision-bearing parts for the selection document, and every subject for any other input
-    (FR-070)."""
+    that were read: the decision-bearing parts for the selection document, and for any other input every subject,
+    with each part a side that was not formed read (`NoSide.parts`), whose subjects are unknown when it did not
+    read them all (FR-070)."""
     paths = dict.fromkeys(found.path for found in unread if found.path)
     if not paths:
         return ()
     decided = sorted(set().union(*(_decided_parts(side.record) for side in read)))
     every: list[str] = []
     if not all(path.endswith(_SELECTION_INPUT) for path in paths):
-        every = sorted(set(decided).union(*(side.fingerprints() for side in read)))
+        parts = {fp.subject_key({"PN": pn}) for side in unformed for pn in side.parts or ()}
+        every = sorted(set(decided).union(parts, *(side.fingerprints() for side in read)))
+    unknown = any(side.parts is None for side in unformed)
     return tuple(
-        UnreadInput(path, tuple(decided if path.endswith(_SELECTION_INPUT) else every)) for path in paths
+        UnreadInput(path, tuple(decided))
+        if path.endswith(_SELECTION_INPUT)
+        else UnreadInput(path, tuple(every), subjects_unknown=unknown)
+        for path in paths
     )
 
 
@@ -252,6 +263,7 @@ def _incomplete(before: Side | NoSide, after: Side | NoSide) -> Impact:
     """A comparison with a side that could not be read: no domain change is proved, the selection is not
     compared, and the current side's stale evidence and carry-forward stand as computed (FR-070, FR-076)."""
     read = [side for side in (before, after) if isinstance(side, Side)]
+    unformed = [side for side in (before, after) if isinstance(side, NoSide)]
     unread = [
         found
         for side in (before, after)
@@ -272,7 +284,7 @@ def _incomplete(before: Side | NoSide, after: Side | NoSide) -> Impact:
         carry_forward,
         SelectionComparison(compared=False),
         since,
-        _unread_inputs(unread, read),
+        _unread_inputs(unread, read, unformed),
         (*unread, *_unresolved_references(before, after)),
     )
 
