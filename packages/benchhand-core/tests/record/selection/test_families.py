@@ -15,7 +15,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from benchhand_contracts.models.record.selection_assessment_schema import RouteFamily, Status13
+from benchhand_contracts.models.record.selection_assessment_schema import (
+    Outcome,
+    RouteFamily,
+    Status13,
+)
 from benchhand_core.record.selection.rules.families import (
     FAMILY_OF_KIND,
     ROUTE_FAMILIES,
@@ -41,13 +45,32 @@ from .support import (
     prop,
     quantity,
     requirement,
+    results,
     rules_context,
+    set_use_case,
+    source,
     step,
     write_record,
 )
 
 STIFFNESS = criterion("youngs_modulus", ">=", 50, "GPa")
 WEAR = criterion("wear_depth", "<=", 0.1, "mm")
+COST = {"id": "PRF-001", "text": "Lower cost", "source": source(), "weight": 1}
+
+
+def scored(fixture: Fixture, scores: dict[str, float]) -> Fixture:
+    """`fixture` with a cost preference and each named candidate's score on it (higher is cheaper)."""
+    fixture.preferences = [COST]
+    for found in fixture.candidates:
+        found["preference_scores"] = [{"preference": "PRF-001", "score": scores[found["id"]]}]
+    return fixture
+
+
+def write_frames(root: Path, fixture: Fixture) -> None:
+    """Write the fixture; its stiffness criterion is a stress property, so the use case states the service class
+    and the operating temperature it needs."""
+    write_record(root, fixture)
+    set_use_case(root, service_class="working_prototype", temperature=(15, 35))
 
 
 def frame_options() -> Fixture:
@@ -102,7 +125,7 @@ def test_the_route_families_are_one_closed_constant_that_holds_the_contracts_lis
 
 
 def test_no_feasible_candidate_names_the_route_families_not_yet_considered(lamp_arm: Path) -> None:
-    write_record(lamp_arm, only(frame_options(), "printed_frame"))
+    write_frames(lamp_arm, only(frame_options(), "printed_frame"))
 
     found = decision(judgement(lamp_arm), FIRST_PART)
 
@@ -125,7 +148,7 @@ def test_a_conditional_candidate_leaves_the_families_open_and_a_feasible_one_clo
         "status": "unknown",
         "reason": "TST: no capability",
     }
-    write_record(lamp_arm, conditional)
+    write_frames(lamp_arm, conditional)
     assert decision(judgement(lamp_arm), FIRST_PART).recommendation.families_not_considered == [
         RouteFamily.additive,
         RouteFamily.hybrid,
@@ -133,15 +156,44 @@ def test_a_conditional_candidate_leaves_the_families_open_and_a_feasible_one_clo
         RouteFamily.purchased,
     ]
 
-    write_record(lamp_arm, frame_options())
+    write_frames(lamp_arm, frame_options())
     found = decision(judgement(lamp_arm), FIRST_PART)
 
-    assert [c.status for c in found.candidates] == [Status13.final, Status13.eliminated, Status13.final]
+    assert {c.id: c.status for c in found.candidates} == {
+        "machined_frame": Status13.final,
+        "printed_frame": Status13.eliminated,
+        "sheet_frame": Status13.final,
+    }
     assert found.recommendation.families_not_considered == []
 
 
+def test_a_sheet_frame_replaces_a_printed_frame_that_is_not_stiff_enough(lamp_arm: Path) -> None:
+    """The printed frame is the cheapest but fails the stiffness requirement, so it is eliminated and the sheet
+    frame, which is cheaper than the machined frame, is the primary."""
+    write_frames(
+        lamp_arm, scored(frame_options(), {"printed_frame": 100, "sheet_frame": 80, "machined_frame": 40})
+    )
+
+    found = judgement(lamp_arm)
+
+    assert {c.id: c.status for c in decision(found, FIRST_PART).candidates} == {
+        "machined_frame": Status13.final,
+        "printed_frame": Status13.eliminated,
+        "sheet_frame": Status13.final,
+    }
+    [printed] = results(entry(found, FIRST_PART, "printed_frame"), "REQ-001")
+    assert printed.outcome is Outcome.fail
+    [sheet] = results(entry(found, FIRST_PART, "sheet_frame"), "REQ-001")
+    assert sheet.outcome is Outcome.pass_
+    assert [e.outcome for e in results(entry(found, FIRST_PART, "sheet_frame"), "material_approval")] == [
+        Outcome.pass_
+    ]
+    recommendation = decision(found, FIRST_PART).recommendation
+    assert (recommendation.primary, recommendation.conditional) == ("sheet_frame", False)
+
+
 def test_a_sheet_candidate_is_one_family(lamp_arm: Path) -> None:
-    write_record(lamp_arm, frame_options())
+    write_frames(lamp_arm, frame_options())
 
     assert families_of(lamp_arm) == {
         "printed_frame": {"additive"},
@@ -191,6 +243,27 @@ def shaft_options() -> Fixture:
             ),
         ],
     )
+
+
+def test_machined_and_hybrid_alternatives_replace_a_printed_shaft(lamp_arm: Path) -> None:
+    """The printed shaft is the cheapest but cannot meet the wear requirement, so it is eliminated and does not
+    win; the hybrid pin is cheaper than the machined shaft."""
+    fixture = scored(shaft_options(), {"printed_shaft": 100, "hybrid_pin": 80, "machined_shaft": 40})
+    fixture.candidates[2]["evaluations"] = [evaluation("REQ-001", "fail", WEAR)]
+    write_record(lamp_arm, fixture)
+
+    found = judgement(lamp_arm)
+
+    assert {c.id: c.status for c in decision(found, FIRST_PART).candidates} == {
+        "hybrid_pin": Status13.final,
+        "machined_shaft": Status13.final,
+        "printed_shaft": Status13.eliminated,
+    }
+    assert [e.outcome for e in results(entry(found, FIRST_PART, "printed_shaft"), "REQ-001")] == [
+        Outcome.fail
+    ]
+    recommendation = decision(found, FIRST_PART).recommendation
+    assert (recommendation.primary, recommendation.conditional) == ("hybrid_pin", False)
 
 
 def test_a_candidate_whose_parts_differ_is_also_hybrid(lamp_arm: Path) -> None:

@@ -126,6 +126,11 @@ def prop(
     return {"name": name, "value": fact, "conditions": conditions}
 
 
+def with_conditions(found: dict[str, Any], **conditions: Any) -> dict[str, Any]:
+    """`found`, a property, with more test conditions, such as `conditioning="conditioned"` or `gauge="A50mm"`."""
+    return found | {"conditions": found["conditions"] | conditions}
+
+
 def approval(material_id: str, **extra: Any) -> dict[str, Any]:
     return {"material": material_id, "status": "approved", "source": source()} | extra
 

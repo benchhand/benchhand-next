@@ -35,6 +35,7 @@ from .support import (
     capability,
     cpart,
     criterion,
+    decision,
     entry,
     evaluation,
     grade_material,
@@ -45,7 +46,9 @@ from .support import (
     requirement,
     results,
     set_use_case,
+    source,
     step,
+    with_conditions,
     write_record,
 )
 
@@ -66,10 +69,11 @@ def assessed(
     profile: dict[str, Any],
     criteria: list[dict[str, Any]],
     *,
-    service: str | None = None,
-    temperature: tuple[float, float] | None = None,
+    service: str = "working_prototype",
+    temperature: tuple[float, float] | None = (15, 35),
 ) -> SelectionCandidate:
-    """One printed candidate on the first part, with one mandatory requirement per criterion."""
+    """One printed candidate on the first part, with one mandatory requirement per criterion. The use case states
+    a service class and an operating temperature unless the test says the temperature is unknown (None)."""
     fixture = Fixture(
         requirements=[
             requirement(f"REQ-00{number}", subjects=[{"PN": FIRST_PART}], acceptance=[crit])
@@ -92,19 +96,63 @@ def outcome_of(found: SelectionCandidate, ident: str = "REQ-001") -> tuple[Outco
 
 
 def test_a_qualified_polymer_is_the_final_primary(lamp_arm: Path) -> None:
-    profile = grade_material(
+    """The printed cover meets both criteria and is cheaper than the machined one, which also meets them: the
+    polymer is the primary, not the metal."""
+    polymer = grade_material(
         "tst_polymer_c",
         properties=[
             *printed_strength(40, 26.667),
             prop("max_service_temperature", quantity(60, "deg_C"), temperature=None, orientation="XY"),
         ],
     )
+    alloy = grade_material(
+        "tst_alloy_i",
+        "wrought",
+        [
+            prop("yield_strength", quantity(300, "MPa")),
+            prop("max_service_temperature", quantity(300, "deg_C"), temperature=None),
+        ],
+    )
+    write_record(
+        lamp_arm,
+        Fixture(
+            requirements=[
+                requirement(f"REQ-00{number}", subjects=[{"PN": FIRST_PART}], acceptance=[crit])
+                for number, crit in enumerate([STRENGTH, HEAT], start=1)
+            ],
+            materials=[polymer, alloy],
+            preferences=[{"id": "PRF-001", "text": "Lower cost", "source": source(), "weight": 1}],
+            capabilities=[
+                capability("tst_printer", "fdm", [approval("tst_polymer_c", operations=["print"])]),
+                capability(
+                    "tst_mill", "cnc", [approval("tst_alloy_i", operations=["machine"])], "outsourced"
+                ),
+            ],
+            candidates=[
+                candidate(
+                    "printed_cover",
+                    [cpart(FIRST_PART, "tst_polymer_c", step("fdm", "tst_printer", "local"))],
+                    preference_scores=[{"preference": "PRF-001", "score": 90}],
+                ),
+                candidate(
+                    "machined_cover",
+                    [cpart(FIRST_PART, "tst_alloy_i", step("cnc", "tst_mill", "outsourced"))],
+                    preference_scores=[{"preference": "PRF-001", "score": 40}],
+                ),
+            ],
+        ),
+    )
+    set_use_case(lamp_arm, service_class="working_prototype", temperature=(15, 35))
 
-    found = assessed(lamp_arm, profile, [STRENGTH, HEAT], temperature=(15, 35))
+    found = judgement(lamp_arm)
 
-    assert [e.outcome for e in found.evaluations if e.subject.id.startswith("REQ")] == [Outcome.pass_] * 2
-    assert found.status is Status13.final
-    [strength] = results(found, "REQ-001")
+    printed = entry(found, FIRST_PART, "printed_cover")
+    assert [e.outcome for e in printed.evaluations if e.subject.id.startswith("REQ")] == [Outcome.pass_] * 2
+    assert printed.status is Status13.final
+    assert entry(found, FIRST_PART, "machined_cover").status is Status13.final
+    recommendation = decision(found, FIRST_PART).recommendation
+    assert (recommendation.primary, recommendation.conditional) == ("printed_cover", False)
+    [strength] = results(printed, "REQ-001")
     assert strength.value is not None
     assert strength.value.root.value == 40  # type: ignore[union-attr]  # the first recorded variant (XY)
     assert strength.source is not None
@@ -138,18 +186,25 @@ def test_a_room_temperature_value_does_not_pass_at_the_operating_temperature(
         assert found.status is Status13.conditional
 
 
-def test_an_unknown_operating_temperature_leaves_the_tested_temperature_governing(lamp_arm: Path) -> None:
+@pytest.mark.parametrize("tested", [(23, 23), (0, 60)])
+def test_an_unknown_operating_temperature_makes_a_strength_result_unknown(
+    lamp_arm: Path, tested: tuple[float, float]
+) -> None:
+    """No tested temperature can be matched to an operating temperature the use case does not state, so even a
+    value that would pass at room temperature stays unknown."""
     profile = grade_material(
         "tst_polymer_c",
-        properties=[prop("yield_strength", quantity(40, "MPa"), temperature=(23, 23), orientation="XY")],
+        properties=[prop("yield_strength", quantity(40, "MPa"), temperature=tested, orientation="XY")],
     )
 
-    found = assessed(lamp_arm, profile, [STRENGTH])
+    found = assessed(lamp_arm, profile, [STRENGTH], temperature=None)
 
     [strength] = results(found, "REQ-001")
-    assert strength.outcome is Outcome.pass_
-    assert strength.uncertainty is not None
-    assert "the operating temperature is unknown" in strength.uncertainty
+    assert strength.outcome is Outcome.unknown
+    assert strength.reason is not None
+    assert "the operating temperature is unknown" in strength.reason
+    assert strength.value is not None
+    assert found.status is Status13.conditional
 
 
 @pytest.mark.parametrize(
@@ -192,8 +247,8 @@ def test_a_sourced_heat_criterion_eliminates_the_printable_route(lamp_arm: Path)
     assert heat.outcome is Outcome.fail
     assert heat.value is not None
     assert heat.source is not None
-    assert all(e.outcome is Outcome.pass_ for e in results(found, "capability"))
-    assert all(e.outcome is Outcome.pass_ for e in results(found, "material_approval"))
+    for subject in ("capability", "material_approval"):
+        assert [e.outcome for e in results(found, subject)] == [Outcome.pass_], subject
 
 
 @pytest.mark.parametrize(
@@ -203,7 +258,8 @@ def test_a_sourced_heat_criterion_eliminates_the_printable_route(lamp_arm: Path)
         ("safety_critical", "supplier_typical", Outcome.unknown, "needs a justified design allowable"),
         ("production", "allowable", Outcome.pass_, ""),
         ("working_prototype", "supplier_typical", Outcome.pass_, ""),
-        (None, "supplier_typical", Outcome.pass_, ""),
+        (None, "supplier_typical", Outcome.unknown, "does not say whether a design allowable is needed"),
+        (None, "allowable", Outcome.pass_, ""),
     ],
 )
 def test_typical_values_cannot_pass_production_service(
@@ -233,7 +289,7 @@ def test_typical_values_cannot_pass_production_service(
             ],
         ),
     )
-    set_use_case(lamp_arm, service_class=service)
+    set_use_case(lamp_arm, service_class=service, temperature=(15, 35))
 
     outcome, reason = outcome_of(entry(judgement(lamp_arm), FIRST_PART, "machined"))
 
@@ -241,10 +297,11 @@ def test_typical_values_cannot_pass_production_service(
     assert said in reason
 
 
-def test_a_refused_service_class_table_asks_for_the_allowable_of_a_known_class(
+def test_a_refused_service_class_table_leaves_the_allowable_need_unknown(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The table gives no policy then, so the profile is held to the stricter reading, as every obligation is."""
+    """The table gives no policy for a known class, so whether an allowable is needed is unknown and a typical
+    value cannot pass."""
     monkeypatch.setattr(quality, "shipped", lambda: ScopeTable(None))
     profile = grade_material("tst_alloy_i", "wrought", [prop("yield_strength", quantity(300, "MPa"))])
     write_record(
@@ -268,12 +325,12 @@ def test_a_refused_service_class_table_asks_for_the_allowable_of_a_known_class(
             ],
         ),
     )
-    set_use_case(lamp_arm, service_class="working_prototype")
+    set_use_case(lamp_arm, service_class="working_prototype", temperature=(15, 35))
 
     outcome, reason = outcome_of(entry(judgement(lamp_arm), FIRST_PART, "machined"))
 
     assert outcome is Outcome.unknown
-    assert "needs a justified design allowable" in reason
+    assert "does not say whether a design allowable is needed" in reason
 
 
 def test_a_typical_value_that_fails_fails_a_production_requirement_too(lamp_arm: Path) -> None:
@@ -300,6 +357,116 @@ def test_recorded_variants_that_disagree_or_straddle_the_limit_are_unknown(lamp_
     assert verdicts[50][0] is Outcome.fail
     assert verdicts[30][0] is Outcome.unknown
     assert "the recorded variants disagree" in verdicts[30][1]
+
+
+UNKNOWN_VALUE = {"status": "unknown", "reason": "TST: the datasheet does not give it"}
+
+
+@pytest.mark.parametrize(
+    "orientations, limit, expected, said",
+    [
+        # XY meets the limit at the operating temperature; Z is known only at room temperature.
+        (("XY", "Z-room"), 20, Outcome.unknown, "tested at 23..23 deg_C, 15..35 deg_C requested"),
+        # Z is recorded with no value at all.
+        (("XY", "Z-unknown"), 20, Outcome.unknown, "the recorded value is not known"),
+        # Both resolve and pass.
+        (("XY", "Z"), 20, Outcome.pass_, ""),
+        # XY fails and Z does not resolve: the failing variant still fails it.
+        (("XY", "Z-room"), 50, Outcome.fail, ""),
+    ],
+)
+def test_one_passing_variant_does_not_hide_a_variant_that_does_not_resolve(
+    lamp_arm: Path, orientations: tuple[str, str], limit: float, expected: Outcome, said: str
+) -> None:
+    xy = prop("yield_strength", quantity(40, "MPa"), orientation="XY")
+    z = {
+        "Z": prop("yield_strength", quantity(30, "MPa"), orientation="Z"),
+        "Z-room": prop("yield_strength", quantity(30, "MPa"), temperature=(23, 23), orientation="Z"),
+        "Z-unknown": prop("yield_strength", quantity(30, "MPa"), orientation="Z") | {"value": UNKNOWN_VALUE},
+    }[orientations[1]]
+    profile = grade_material("tst_polymer_c", properties=[xy, z])
+
+    found = assessed(lamp_arm, profile, [criterion("yield_strength", ">=", limit, "MPa")])
+
+    outcome, reason = outcome_of(found)
+    assert outcome is expected
+    assert said in reason
+
+
+def test_a_value_of_the_wrong_conditioning_is_not_credited_to_a_wet_criterion(lamp_arm: Path) -> None:
+    wet = criterion("yield_strength", ">=", 15, "MPa", conditions="wet, 23 deg_C")
+    dry = grade_material("tst_polymer_c", properties=[prop("yield_strength", quantity(40, "MPa"))])
+    conditioned = grade_material(
+        "tst_polymer_c",
+        properties=[with_conditions(prop("yield_strength", quantity(40, "MPa")), conditioning="conditioned")],
+    )
+    unstated = grade_material(
+        "tst_polymer_c",
+        properties=[with_conditions(prop("yield_strength", quantity(40, "MPa")), conditioning="unknown")],
+    )
+
+    verdicts = {
+        name: outcome_of(assessed(lamp_arm, profile, [wet]))
+        for name, profile in (("dry", dry), ("conditioned", conditioned), ("unstated", unstated))
+    }
+
+    assert verdicts["conditioned"][0] is Outcome.pass_
+    assert verdicts["dry"][0] is Outcome.unknown
+    assert "no yield_strength tested under the criterion's stated conditions" in verdicts["dry"][1]
+    assert verdicts["unstated"][0] is Outcome.unknown
+    assert "tested unknown, conditioned requested" in verdicts["unstated"][1]
+
+
+def test_only_the_variant_of_the_criterions_conditioning_decides(lamp_arm: Path) -> None:
+    """A dry value that fails and a conditioned one that passes: a conditioned criterion sees only the second."""
+    profile = grade_material(
+        "tst_polymer_c",
+        properties=[
+            prop("yield_strength", quantity(10, "MPa")),
+            with_conditions(prop("yield_strength", quantity(40, "MPa")), conditioning="conditioned"),
+        ],
+    )
+
+    wet = outcome_of(
+        assessed(lamp_arm, profile, [criterion("yield_strength", ">=", 15, "MPa", conditions="wet")])
+    )
+    dry = outcome_of(
+        assessed(lamp_arm, profile, [criterion("yield_strength", ">=", 15, "MPa", conditions="dry")])
+    )
+    neither = outcome_of(assessed(lamp_arm, profile, [STRENGTH]))
+
+    assert (wet[0], dry[0], neither[0]) == (Outcome.pass_, Outcome.fail, Outcome.unknown)
+
+
+@pytest.mark.parametrize(
+    "recorded_gauge, conditions, expected, said",
+    [
+        (None, None, Outcome.unknown, "no gauge is recorded"),
+        ("A50mm", None, Outcome.pass_, ""),
+        ("A50mm", "A50mm", Outcome.pass_, ""),
+        (
+            "5d",
+            "A50mm",
+            Outcome.unknown,
+            "no elongation_at_break tested under the criterion's stated conditions",
+        ),
+        (None, "A50mm", Outcome.unknown, "no gauge is recorded"),
+    ],
+)
+def test_an_elongation_without_a_gauge_is_unknown_and_the_named_gauge_must_match(
+    lamp_arm: Path, recorded_gauge: str | None, conditions: str | None, expected: Outcome, said: str
+) -> None:
+    recorded = prop("elongation_at_break", quantity(20, "percent"))
+    if recorded_gauge is not None:
+        recorded = with_conditions(recorded, gauge=recorded_gauge)
+    profile = grade_material("tst_polymer_c", properties=[recorded])
+    stated = {} if conditions is None else {"conditions": conditions}
+
+    found = assessed(lamp_arm, profile, [criterion("elongation_at_break", ">=", 14, "percent", **stated)])
+
+    outcome, reason = outcome_of(found)
+    assert outcome is expected
+    assert said in reason
 
 
 def test_a_property_the_profile_does_not_record_is_unknown(lamp_arm: Path) -> None:
@@ -362,7 +529,7 @@ def authored_candidates() -> Fixture:
 
 def test_authored_passes_do_not_override_computed_failures_or_weaker_criteria(lamp_arm: Path) -> None:
     write_record(lamp_arm, authored_candidates())
-    set_use_case(lamp_arm, service_class="production")
+    set_use_case(lamp_arm, service_class="production", temperature=(15, 35))
     found = judgement(lamp_arm)
 
     vendor = entry(found, FIRST_PART, "vendor_claim")
