@@ -29,8 +29,10 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from benchhand_core.flow.decision_writer import declared_edges
-from benchhand_core.flow.definition import Flow
+from benchhand_contracts.models.record.product_schema import FlowDefinition
+from pydantic import ValidationError
+
+from benchhand_core.flow.decision_writer import DeclaredEdges, declared_edges
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RECORD_VERSION, SOURCE_VERSIONS, RecordMissingError
 from benchhand_core.record.finding import Finding, Severity, error, info
@@ -38,7 +40,13 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yam
 from benchhand_core.record.migrate import inventory as scanning
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
-from benchhand_core.record.rules.stage_documents import FlowUnreadableError, shipped_flow, stage_outputs
+from benchhand_core.record.rules.stage_documents import (
+    FlowUnreadableError,
+    StageOutputs,
+    known_profile,
+    shipped_flow,
+    stage_outputs,
+)
 from benchhand_core.record.validate import validate
 from benchhand_core.storage.inside import read_regular
 
@@ -239,11 +247,42 @@ def _plan(root: Path, from_version: int, product: Any) -> _Plan:
     return _Plan(Migration(status, from_version, tuple(changes), tuple(findings)), inventory)
 
 
+@dataclass(frozen=True)
+class _ProfileFlow:
+    """What the migrated copy is validated against: the stage outputs and declared edges of the record's flow."""
+
+    outputs: StageOutputs
+    edges: DeclaredEdges
+
+
+def _pin(product: dict[str, Any]) -> tuple[FlowDefinition | None, bool]:
+    """hw/product.yaml's flow profile pin, `flow.definition`, None when it names none, and whether it is a known
+    one. A `flow` or `flow.definition` that isn't one is an unknown pin."""
+    flow = product.get("flow")
+    definition = flow.get("definition") if isinstance(flow, dict) else None
+    if definition is None:
+        return None, flow is None or isinstance(flow, dict)
+    try:
+        pin = FlowDefinition.model_validate(definition)
+    except ValidationError:
+        return None, False
+    return pin, known_profile(pin)
+
+
+def _profile_flow(product: dict[str, Any]) -> _ProfileFlow:
+    """The stage outputs and edges of the packaged flow `product` pins: the legacy flow for no pin, and hybrid
+    revision 1's for its pin. An unknown pin keeps the legacy stage outputs and declares no edge, so every gate
+    decision's transition is undeclared (FR-016). FlowUnreadableError when the packaged flow doesn't read."""
+    pin, known = _pin(product)
+    flow = shipped_flow(pin if known else None)
+    return _ProfileFlow(stage_outputs(flow), declared_edges(flow) if known else frozenset())
+
+
 def _validate_copy(
-    root: Path, inventory: Inventory, changes: tuple[FileChange, ...], flow: Flow
+    root: Path, inventory: Inventory, changes: tuple[FileChange, ...], profile: _ProfileFlow
 ) -> tuple[tuple[Finding, ...], list[Finding]]:
     """The validation findings of a real copy of the migrated record, its files under design/ as a future
-    apply copies them, against `flow`'s stage outputs and declared edges, and any refusal or cleanup warning about
+    apply copies them, against `profile`'s stage outputs and declared edges, and any refusal or cleanup warning about
     the copy itself."""
     directory = Path(tempfile.mkdtemp(prefix="benchhand-migrate-"))
     notes: list[Finding] = []
@@ -255,7 +294,7 @@ def _validate_copy(
         incomplete = scanning.copy_complete(inventory, copy)
         if incomplete is not None:
             return (), [incomplete]
-        return tuple(validate(copy, stage_outputs=stage_outputs(flow), edges=declared_edges(flow))), notes
+        return tuple(validate(copy, stage_outputs=profile.outputs, edges=profile.edges)), notes
     except ScanError as failure:
         return (), [failure.finding()]
     finally:
@@ -275,12 +314,12 @@ def _cleanup_failed(failure: OSError, fix: str) -> Finding:
     )
 
 
-def _checked(root: Path, from_version: int, product: Any, flow: Flow) -> _Plan:
+def _checked(root: Path, from_version: int, product: Any, profile: _ProfileFlow) -> _Plan:
     """The plan, with the validation of its migrated copy in `remaining`."""
     plan = _plan(root, from_version, product)
     if plan.migration.status == MigrationStatus.refused:
         return plan
-    remaining, notes = _validate_copy(root, plan.inventory, plan.migration.changes, flow)
+    remaining, notes = _validate_copy(root, plan.inventory, plan.migration.changes, profile)
     findings = (*plan.migration.findings, *notes)
     refused = _blocking(remaining) or _blocking(notes)
     status = MigrationStatus.refused if refused else MigrationStatus.ready
@@ -289,7 +328,7 @@ def _checked(root: Path, from_version: int, product: Any, flow: Flow) -> _Plan:
     )
 
 
-def _current(root: Path, flow: Flow) -> Migration:
+def _current(root: Path, profile: _ProfileFlow) -> Migration:
     """A record_version 3 record under hw/: nothing to migrate, with the validation of its copy."""
     note = info(
         "migrate.current",
@@ -303,7 +342,7 @@ def _current(root: Path, flow: Flow) -> Migration:
         return _refused(RECORD_VERSION, failure.finding())
     if _blocking(findings):
         return _refused(RECORD_VERSION, *findings)
-    remaining, notes = _validate_copy(root, inventory, (), flow)
+    remaining, notes = _validate_copy(root, inventory, (), profile)
     status = MigrationStatus.refused if _blocking(notes) else MigrationStatus.current
     return Migration(status, RECORD_VERSION, findings=(note, *findings, *notes), remaining=remaining)
 
@@ -347,13 +386,13 @@ def migrate(root: Path, *, apply: bool = False, resume: bool = False) -> Migrati
     found, product, refusals = source_version(root)
     if refusals or found is None:
         return _refused(found, *refusals)
-    try:  # the packaged flow: its stage outputs and edges; a flow that doesn't read refuses the dry run (FR-026)
-        flow = shipped_flow()
+    try:  # the record's packaged flow; a flow that doesn't read refuses the dry run (FR-026)
+        profile = _profile_flow(product)
     except FlowUnreadableError as failure:
         return _refused(found, failure.finding())
     if found == RECORD_VERSION:
-        return _current(root, flow)
-    return _checked(root, found, product, flow).migration
+        return _current(root, profile)
+    return _checked(root, found, product, profile).migration
 
 
 def undo(_backup: Path) -> Migration:  # the --undo BACKUP argument, refused whatever it names

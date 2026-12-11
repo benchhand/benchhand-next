@@ -79,7 +79,7 @@ def _flow_with(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str | None
     flow = tmp_path / "packaged-flow.yaml"
     if text is not None:
         flow.write_text(text, encoding="utf-8")
-    monkeypatch.setattr(stage_documents, "_packaged_flow_bytes", lambda: flow.read_bytes())
+    monkeypatch.setattr(stage_documents, "_packaged_flow_bytes", lambda _name: flow.read_bytes())
 
 
 def _shipped_text_with_null_layout_outputs() -> str:
@@ -228,33 +228,81 @@ def test_migrating_a_record_version_3_record_is_a_no_op_that_still_validates(tmp
     assert migrate(root).refusals  # a broken record_version 3 record is reported, not called fine
 
 
+def _current_with_gate_decision(root: Path, gate: str, stage: str, transition: dict[str, str]) -> None:
+    """Migrate the record at `root` in place to record version 3, and add an approved gate decision DR-021 on v3
+    for `gate` at `stage` that names `transition`."""
+    _write_changes(root, migrate(root))
+    front = {
+        "id": "DR-021",
+        "kind": "gate",
+        "title": f"{gate} of v3",
+        "date": "2026-12-11",
+        "status": "approved",
+        "gate": gate,
+        "stage": stage,
+        "version": "v3",
+        "transition": transition,
+        "evidence_sha256": "ab" * 32,
+        "approval": {"channel": "chat", "by": "the user", "quote": f"Yes, approve the {gate}."},
+    }
+    text = f"---\n{yaml.safe_dump(front, sort_keys=False)}---\n\n# {gate} of v3\n"
+    (root / "hw" / "decisions" / f"DR-021-{gate.replace('_', '-')}-of-v3.md").write_text(
+        text, encoding="utf-8"
+    )
+
+
+def _pin_profile(root: Path, definition: object) -> None:
+    """Set hw/product.yaml's flow profile pin, `flow.definition`, to `definition`."""
+    product = root / "hw" / "product.yaml"
+    data = yaml.safe_load(product.read_text(encoding="utf-8"))
+    data["flow"]["definition"] = definition
+    product.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
 def test_a_current_record_with_a_decision_on_a_packaged_edge_validates_against_the_packaged_edges(
     tmp_path: Path,
 ) -> None:
     # Spec 012, FR-016: the dry run validates the copy against the packaged flow's edges as well as its stage
     # outputs, so a gate decision for its layout to parts edge is no undeclared transition.
     root = _copy(LAMP_ARM_HW, tmp_path)
-    _write_changes(root, migrate(root))
-    front = {
-        "id": "DR-021",
-        "kind": "gate",
-        "title": "Layout freeze of v3",
-        "date": "2026-12-11",
-        "status": "approved",
-        "gate": "layout_freeze",
-        "stage": "layout",
-        "version": "v3",
-        "transition": {"from": "layout", "to": "parts"},
-        "evidence_sha256": "ab" * 32,
-        "approval": {"channel": "chat", "by": "the user", "quote": "Yes, freeze the layout."},
-    }
-    text = f"---\n{yaml.safe_dump(front, sort_keys=False)}---\n\n# Layout freeze of v3\n"
-    (root / "hw" / "decisions" / "DR-021-layout-freeze-of-v3.md").write_text(text, encoding="utf-8")
+    _current_with_gate_decision(root, "layout_freeze", "layout", {"from": "layout", "to": "parts"})
 
     result = migrate(root)
 
     assert result.status == MigrationStatus.current
     assert _codes(result.remaining) == []
+
+
+def test_a_hybrid_pinned_record_validates_against_the_hybrid_edges(tmp_path: Path) -> None:
+    # Spec 012, FR-016: a record pinned to hybrid revision 1 is validated against hybrid.yaml, whose brief gate
+    # sits on specify to concept; the legacy flow puts no gate on that edge.
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    _current_with_gate_decision(root, "brief", "specify", {"from": "specify", "to": "concept"})
+    _pin_profile(root, {"id": "hybrid", "revision": 1})
+
+    result = migrate(root)
+
+    assert result.status == MigrationStatus.current
+    assert "decision.transition_undeclared" not in _codes(result.remaining)
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [{"id": "hybrid", "revision": 2}, {"id": "other", "revision": 1}],
+    ids=["another revision", "another profile"],
+)
+def test_an_unknown_profile_pin_declares_no_edge_and_keeps_the_legacy_stage_outputs(
+    tmp_path: Path, definition: object
+) -> None:
+    # An unknown pin never falls back to the legacy edges: the legacy layout to parts decision is undeclared. The
+    # legacy stage outputs stay, so no stage-document finding appears.
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    _current_with_gate_decision(root, "layout_freeze", "layout", {"from": "layout", "to": "parts"})
+    _pin_profile(root, definition)
+
+    result = migrate(root)
+
+    assert _codes(result.remaining) == ["decision.transition_undeclared"]
 
 
 def test_prototype_pr_319_record_version_1_migrates_as_version_2(tmp_path: Path) -> None:
