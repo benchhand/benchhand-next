@@ -62,6 +62,7 @@ from benchhand_core.recheck.stamp import (
     stamp,
 )
 from benchhand_core.record import documents
+from benchhand_core.record import store as record_store
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import save_decision
 from benchhand_core.storage import atomic
@@ -564,6 +565,17 @@ def test_a_scratch_write_that_fails_refuses_closed(project: Path, monkeypatch: p
         raise OSError("no space left on device")
 
     monkeypatch.setattr(recheck_stamp, "_materialise", failing)
+
+    refusal = _refused(project, PACKET_REFUSED)
+
+    assert refusal.subject == "assessment"
+
+
+def test_a_scratch_read_that_fails_refuses_closed(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing(_root: Path, _path: str, _at: str | None = None) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(record_store, "_read_bytes", failing)
 
     refusal = _refused(project, PACKET_REFUSED)
 

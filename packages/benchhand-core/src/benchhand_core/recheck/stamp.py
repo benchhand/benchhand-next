@@ -39,7 +39,7 @@ from benchhand_contracts.models.record.recheck_stamp_schema import (
 
 from benchhand_core.recheck.git import GitRefusal, RecheckGit, TrackedFile
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordError
+from benchhand_core.record.errors import RecordError, RecordReadError
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.model import Record
@@ -238,12 +238,21 @@ def _materialise(scratch: Path, blobs: Mapping[str, bytes]) -> None:
         target.write_bytes(data)
 
 
+# The message prefix of store's record.unreadable refusal for a file the system wouldn't read (``_read_failure``).
+_SCRATCH_READ_FAILURE = "cannot be read"
+
+
 def _pinned(scratch: Path, blobs: Mapping[str, bytes]) -> PinnedRecord | Finding:
     """The pinned record: the blobs written under ``scratch``, loaded, and its staged gate decision, which must
     name a version."""
     _materialise(scratch, blobs)
     try:
         record = load_record(scratch)
+    except RecordReadError as refused:
+        if refused.message.startswith(_SCRATCH_READ_FAILURE):
+            # The system refused to read a blob back from scratch: packet formation failed, not the record.
+            return _packet("assessment", _UNFORMED)
+        return refused.findings()[0]
     except RecordError as refused:
         return refused.findings()[0]
     decision = _staged_decision(record)
