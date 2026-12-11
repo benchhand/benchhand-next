@@ -499,7 +499,7 @@ A STEP artifact that resolves outside the record root gives `record.path_refused
 missing or is not a regular file gives `part.step_missing`; the STEP doesn't count. A `model.py` that is not a regular
 file is no envelope: it counts as absent, with no finding of its own and without blocking. The check settles the
 STEP first. When the STEP counts, the basis needs no envelope, so `model.py` isn't looked at and can give no finding:
-the first row's "none" holds whatever `model.py` is. _Superseded by bhn-uoc5._
+the first row's "none" holds whatever `model.py` is.
 
 History: a `model.py` or a STEP artifact that resolved outside the record root, or was not a regular file, gave
 `record.path_refused` and wasn't read.

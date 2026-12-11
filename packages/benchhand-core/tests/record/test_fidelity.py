@@ -352,6 +352,22 @@ def test_a_model_py_that_is_no_regular_file_is_not_available_without_blocking(ro
     assert_reading(reading, (NOT_CLEARED, [no_envelope(PN)], False), PN, root)
 
 
+def test_a_model_py_that_cant_be_examined_is_no_envelope(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    make(root, PN, envelope=True, source=True)
+    real = Path.is_file
+
+    def refused(path: Path) -> bool:
+        if path.name == ENVELOPE_NAME:
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+
+    monkeypatch.setattr(Path, "is_file", refused)
+
+    reading = assess_one(root, PN)
+
+    assert_reading(reading, (NOT_CLEARED, [no_envelope(PN)], False), PN, root)
+
+
 # --- a named STEP artifact that is no regular file, or lies outside the record, doesn't count -----------------------
 
 

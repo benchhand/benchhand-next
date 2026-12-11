@@ -113,11 +113,17 @@ def assess_part(root: Path, pn: str, part: Part) -> PartFidelity:
     matched, findings = _settle_step(root, pn, part)
     if _step_counts(part, matched):
         return PartFidelity(Basis.as_bought, ())
-    envelope = (
-        root / documents.PARTS_DIR / pn / ENVELOPE_NAME
-    ).is_file()  # a FIFO or an unreadable path is False
+    envelope = _is_envelope(root / documents.PARTS_DIR / pn / ENVELOPE_NAME)
     reading = basis(part, envelope, artifact_matched=matched)
     return PartFidelity(reading, (*findings, *_row(part, pn, reading, envelope)))
+
+
+def _is_envelope(path: Path) -> bool:
+    """Whether `path` is a regular file; a FIFO, a folder or a path that can't be examined is no envelope."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 def _settle_step(root: Path, pn: str, part: Part) -> tuple[bool, list[Finding]]:

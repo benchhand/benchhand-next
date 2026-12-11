@@ -132,7 +132,7 @@ to, when its named artifact:
 - is missing: `part.step_missing`;
 - differs from `step.sha256`: `part.step_changed`;
 - resolves outside the record: `record.path_refused` (FR-080);
-- is not a regular file: `part.step_missing`, as it is not there to read. _Superseded by bhn-uoc5._
+- is not a regular file: `part.step_missing`, as it is not there to read.
 
 History: until bhn-uoc5 a symlink or a file that isn't regular gave `record.path_refused` and the file wasn't read.
 
