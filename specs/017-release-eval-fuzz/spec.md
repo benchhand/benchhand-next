@@ -486,11 +486,12 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   JSON Schemas. A fuzz target MUST NOT keep its own copy of a shape. Each tool and path MUST get a legal seeded
   fixture, a project in the state the tool needs, and its target MUST assert that valid seeds reach the intended
   behaviour and invalid variants give the intended refusal. (Source: ADR-0017.)
-- **FR-030**: Each crash MUST be reduced to a minimal input and saved with its seed under the round's scratch
-  directory and in its finding draft. The committed corpus `tests/fuzz/corpus/` MUST be read-only during every run;
-  a reproducer joins it only with its reviewed fix (FR-039), and replays on every PR run. Before its budget, each
-  round MUST replay the committed corpus and the reproducers of every finding still open. (Source: US5; analyze,
-  SEC-008, harness CHK021.)
+- **FR-030**: Each crash MUST be reduced to a minimal input. Its finding draft MUST hold the reproducer itself: the
+  input bytes, or the seed and case id. The committed corpus `tests/fuzz/corpus/` MUST be read-only during every
+  run; a reproducer gets a corpus path only when its reviewed fix promotes it there (FR-039), and replays on every PR
+  run. Each round's `findings.json` MUST carry forward every finding still open from all earlier rounds, and the
+  round MUST replay the committed corpus and those reproducers before its budget. (Source: US5; analyze, SEC-008,
+  harness CHK021.)
   Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`). History: "saved to the target's corpus
   with its seed. The corpus MUST replay on every PR run".
 - **FR-031**: A crash class MUST be the triple of the broken oracle, the exception type or finding code (or the case

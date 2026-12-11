@@ -431,7 +431,8 @@ their JUnit and results files (spec FR-047).
 2. The review lane, of another model family, checks each finding: that its retained evidence shows the failure (a
    replay that passes doesn't discard it; spec, edge cases), that
    its severity follows FR-036, and that it isn't a harness fault. It writes its verdict into the draft.
-3. The lead files each confirmed finding as a bead with the reproducer's corpus path and the source item ids.
+3. The lead files each confirmed finding as a bead with the draft's reproducer data and the source item ids, and
+   adds the corpus path when the fix promotes the reproducer (FR-030).
    When the round isn't clean, the bead takes the labels `release:0.3.0` and `rc.N+1` and the next candidate's cut
    bead as its parent. When the round is clean, an accepted P2 or P3 goes to the release backlog without the
    `release:0.3.0` label (FR-038). A harness fault becomes a bead on the harness instead, labelled the same way.
