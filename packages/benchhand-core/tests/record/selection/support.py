@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 from benchhand_contracts.models.record import selection_assessment_schema as assessment
 from benchhand_core.record.selection.reader import read_typed
-from benchhand_core.record.selection.rules.context import context
+from benchhand_core.record.selection.rules.context import Context, context
 from benchhand_core.record.selection.rules.decisions import Judgement, judge
 
 DESIGN = "design"
@@ -74,6 +74,61 @@ def material(ident: str, form: str = "printed") -> dict[str, Any]:
         "typical_not_allowable": True,
         "properties": [],
     }
+
+
+def datasheet() -> dict[str, Any]:
+    """A synthetic datasheet source: a datasheet, supplier or test source states a url or an artifact."""
+    return {
+        "kind": "datasheet",
+        "reference": "TST datasheet",
+        "url": "https://example.test/tst-datasheet",
+        "accessed": "2026-12-11",
+    }
+
+
+def grade_material(
+    ident: str, form: str = "printed", properties: list[dict[str, Any]] | None = None, **extra: Any
+) -> dict[str, Any]:
+    """A grade profile, as a datasheet names it: the only level whose values can pass a requirement."""
+    data = material(ident, form) | {"level": "grade", "grade": known(f"TST grade of {ident}")}
+    data["properties"] = properties or []
+    return data | extra
+
+
+def prop(
+    name: str,
+    value: dict[str, Any],
+    *,
+    basis: str = "supplier_typical",
+    temperature: tuple[float, float] | None = (0, 60),
+    orientation: str | None = None,
+) -> dict[str, Any]:
+    """One property value of a profile (a `quantity` or an interval with its units), tested over `temperature`
+    (None: a temperature property, which has none)."""
+    fact: dict[str, Any] = {
+        "status": "known",
+        "value": value,
+        "basis": basis,
+        "sources": [datasheet()],
+    }
+    if basis == "allowable":
+        fact |= {"conditions": "TST conditions", "derivation": "TST derivation"}
+    tested: dict[str, Any] = {"status": "not_applicable", "reason": "not a test-temperature property"}
+    if temperature is not None:
+        tested = known({"lower": temperature[0], "upper": temperature[1], "units": "deg_C"})
+    conditions: dict[str, Any] = {
+        "test_standard": {"status": "not_applicable", "reason": "a TST fixture"},
+        "temperature": tested,
+        "conditioning": "dry",
+    }
+    if orientation is not None:
+        conditions["orientation"] = known(orientation)
+    return {"name": name, "value": fact, "conditions": conditions}
+
+
+def with_conditions(found: dict[str, Any], **conditions: Any) -> dict[str, Any]:
+    """`found`, a property, with more test conditions, such as `conditioning="conditioned"` or `gauge="A50mm"`."""
+    return found | {"conditions": found["conditions"] | conditions}
 
 
 def approval(material_id: str, **extra: Any) -> dict[str, Any]:
@@ -176,14 +231,53 @@ def write_record(root: Path, fixture: Fixture) -> None:
     )
 
 
+def set_use_case(
+    root: Path, *, service_class: str | None = None, temperature: tuple[float, float] | None = None
+) -> None:
+    """State the use case's service class and operating temperature, as a user's edit of `product.yaml` would."""
+
+    def change(data: dict[str, Any]) -> None:
+        use_case = data["use_case"]
+        if service_class is not None:
+            use_case["service_class"] = known(service_class)
+        if temperature is not None:
+            use_case["environment"]["temperature"] = known(
+                {"lower": temperature[0], "upper": temperature[1], "units": "deg_C"}
+            )
+
+    edit_yaml(root / DESIGN / "product.yaml", change)
+
+
 def set_part(root: Path, pn: str, change: Callable[[dict[str, Any]], None]) -> None:
     edit_yaml(root / DESIGN / f"parts/{pn}/part.yaml", change)
+
+
+def confirmed(primary: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "status": "confirmed",
+        "assessment": {"input_sha256": "0" * 64, "method": "TST", "date": "2026-12-11", "decision": "DR-001"},
+        "recommendation": {
+            "status": "final",
+            "primary": primary,
+            "reasons": ["TST: cheapest"],
+            "limits": ["TST: none recorded"],
+            "what_would_change": ["TST: nothing recorded"],
+        }
+        | extra,
+    }
 
 
 def judgement(root: Path, *, ready: bool = True) -> Judgement:
     read = read_typed(root)
     assert read.record is not None, read.findings
     return judge(context(read.record), ready=ready)
+
+
+def rules_context(root: Path) -> Context:
+    """The rules' view of the record at `root`, for a rule that reads the record beside the decisions."""
+    read = read_typed(root)
+    assert read.record is not None, read.findings
+    return context(read.record)
 
 
 def decision(found: Judgement, pn: str) -> assessment.SelectionDecision:

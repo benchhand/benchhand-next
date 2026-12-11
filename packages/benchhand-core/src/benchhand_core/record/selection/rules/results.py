@@ -21,6 +21,7 @@ CAPABILITY = "capability"
 MATERIAL_APPROVAL = "material_approval"
 PROCESS_COVERAGE = "process_coverage"
 PURCHASE = "purchase"
+SEE_THROUGH = "see_through"
 
 Outcome = assessment.Outcome
 
