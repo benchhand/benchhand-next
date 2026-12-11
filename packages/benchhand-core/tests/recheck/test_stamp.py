@@ -248,7 +248,7 @@ def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(p
     assert "record_sha256" not in wire
 
 
-def test_each_manifest_entry_holds_the_sha256_repositorys_blob_ids(
+def test_each_manifest_entry_holds_the_blob_id_of_a_sha256_repository(
     tmp_path: Path, template_design: Path
 ) -> None:
     root = _project(tmp_path, template_design, object_format="sha256")
@@ -261,7 +261,7 @@ def test_each_manifest_entry_holds_the_sha256_repositorys_blob_ids(
     assert product.sha256 == hashlib.sha256(_index_bytes(root, documents.PRODUCT.path)).hexdigest()
 
 
-def test_each_manifest_entry_holds_the_sha1_repositorys_blob_ids(project: Path) -> None:
+def test_each_manifest_entry_holds_the_blob_id_of_a_sha1_repository(project: Path) -> None:
     written = _stamped(project)
 
     product = written.manifest[documents.PRODUCT.path]
