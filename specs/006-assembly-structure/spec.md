@@ -629,6 +629,10 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   The tests MUST run on local fixtures, and no test fetches or runs prototype code. The phase document MUST hold
   a case-to-test inventory, keyed by the pin and these revisions, that names the test for every oracle case or
   its named equivalent. (Source: security S5; ADR-0015.)
+- **FR-058**: The validator states `assembly.joint_tree` (error) when a part is the child of more than one joint, or
+  when joints form a parent/child cycle. The finding names the joint by id and points at the second parent joint,
+  or the first joint of the cycle in record order. It quotes no other record value, and the inventory is not
+  refused. (Source: the pin's check_joints and joint_tree at 412b5d9; ADR-0015; bead bhn-z5nd.)
 
 ### Key Entities
 
