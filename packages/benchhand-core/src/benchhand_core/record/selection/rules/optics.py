@@ -109,14 +109,17 @@ def _evidence_kinds(sources: Iterable[common_schema.Source]) -> set[str]:
 
 
 def _transparency_of(prop: materials_schema.Property) -> tuple[str, Outcome] | None:
-    """A light transmission or haze the stock states, against its transparency bound: the property name and
+    """A light transmission or haze the stock records, against its transparency bound: the property name and
     whether the value establishes (pass) or contradicts (fail) transparency, or is inconclusive (unknown, which
-    includes a value no datasheet, supplier or test source backs). None for any other property, or a reading
-    that states no value."""
+    includes a value recorded as unknown and one no datasheet, supplier or test source backs). None for any other
+    property."""
     bound = TRANSPARENCY_BOUNDS.get(prop.name)
-    if bound is None or not isinstance(prop.value, common_schema.QuantityFact2):
+    if bound is None:
         return None
-    if not _evidence_kinds(prop.value.sources) & SOURCE_KINDS:
+    if (
+        not isinstance(prop.value, common_schema.QuantityFact2)
+        or not _evidence_kinds(prop.value.sources) & SOURCE_KINDS
+    ):
         return prop.name, Outcome.unknown
     operator, limit = bound
     bounded = common_schema.Criterion(
@@ -131,9 +134,9 @@ def _transparency_of(prop: materials_schema.Property) -> tuple[str, Outcome] | N
 
 def _stock_gaps(ctx: Context, view: PartView) -> list[str]:
     """What the stock's material profile leaves out: a grade that identifies it, and optical readings that
-    establish transparency. Transparency needs every stated light transmission and haze to establish it, each
-    backed by a datasheet, supplier or test source: one that contradicts it, straddles its bound or has no
-    source leaves it unknown, however many others pass."""
+    establish transparency. Transparency needs every recorded light transmission and haze to establish it, each
+    backed by a datasheet, supplier or test source: one that contradicts it, straddles its bound, is recorded as
+    unknown or has no source leaves it unknown, however many others pass."""
     material = view.cpart.material_profile
     profile = ctx.materials.get(material) if isinstance(material, str) else None
     if profile is None:
@@ -151,7 +154,7 @@ def _stock_gaps(ctx: Context, view: PartView) -> list[str]:
     if inconclusive:
         gaps.append(
             f"the {', '.join(inconclusive)} of the stock does not establish transparency "
-            "(it straddles the bound or has no datasheet, supplier or test source)"
+            "(it straddles the bound, is not known, or has no datasheet, supplier or test source)"
         )
     return gaps
 

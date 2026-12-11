@@ -244,6 +244,16 @@ def test_recorded_purchase_criteria_make_a_purchased_window_feasible(
             Outcome.unknown,
             "light_transmission of the stock does not establish transparency",
         ),
+        # Nor for a reading recorded with its value unknown: a recorded unknown is not an absent reading.
+        (
+            [
+                prop("haze", quantity(2, "percent"), temperature=None),
+                prop("light_transmission", quantity(92, "percent"), temperature=None)
+                | {"value": {"status": "unknown", "reason": "TST: the datasheet does not give it"}},
+            ],
+            Outcome.unknown,
+            "light_transmission of the stock does not establish transparency",
+        ),
         (
             [
                 prop("haze", quantity(2, "percent"), temperature=None),
