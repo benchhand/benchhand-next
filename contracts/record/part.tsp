@@ -13,7 +13,7 @@ namespace Records.Part;
 /** One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */
 @summary("benchhand part record (design/parts/<PN>/part.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/part.schema.json")
-@extension("x-version", "1.5.0")
+@extension("x-version", "1.6.0")
 @extension(
   "allOf",
   #[
@@ -649,6 +649,9 @@ model setup {
 
     @extension("x-dimension", "length")
     thickness?: Common.quantity_fact;
+
+    /** the stock's coating or film, "none" for uncoated stock; a cutting approval must name the same */
+    coating?: Common.text_fact;
 
     state?: Common.text;
     supplier?: Common.text;
