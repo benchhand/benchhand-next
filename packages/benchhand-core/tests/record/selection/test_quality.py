@@ -251,6 +251,9 @@ def test_a_sourced_heat_criterion_eliminates_the_printable_route(lamp_arm: Path)
         assert [e.outcome for e in results(found, subject)] == [Outcome.pass_], subject
 
 
+UNRESOLVED = "does not say whether a design allowable is needed"
+
+
 @pytest.mark.parametrize(
     "service, basis, expected, said",
     [
@@ -258,9 +261,9 @@ def test_a_sourced_heat_criterion_eliminates_the_printable_route(lamp_arm: Path)
         ("safety_critical", "supplier_typical", Outcome.unknown, "needs a justified design allowable"),
         ("production", "allowable", Outcome.pass_, ""),
         ("working_prototype", "supplier_typical", Outcome.pass_, ""),
-        (None, "supplier_typical", Outcome.unknown, "does not say whether a design allowable is needed"),
+        (None, "supplier_typical", Outcome.unknown, UNRESOLVED),
         # No class: whether an allowable is needed is unresolved, so not even an allowable passes.
-        (None, "allowable", Outcome.unknown, "does not say whether a design allowable is needed"),
+        (None, "allowable", Outcome.unknown, UNRESOLVED),
     ],
 )
 def test_typical_values_cannot_pass_production_service(
@@ -298,13 +301,16 @@ def test_typical_values_cannot_pass_production_service(
     assert said in reason
 
 
+@pytest.mark.parametrize("limit", [100, 500])
 @pytest.mark.parametrize("basis", ["supplier_typical", "allowable"])
-def test_a_refused_service_class_table_leaves_the_allowable_need_unknown(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, basis: str
+@pytest.mark.parametrize("unresolved", ["no_class", "refused_table"])
+def test_an_unresolved_allowable_policy_neither_passes_nor_fails_a_stress_value(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, unresolved: str, basis: str, limit: float
 ) -> None:
-    """The table gives no policy for a known class, so whether an allowable is needed is unknown and neither a
-    typical value nor a passing allowable can pass."""
-    monkeypatch.setattr(quality, "shipped", lambda: ScopeTable(None))
+    """The use case states no class, or the table gives no policy for a known one, so whether an allowable is
+    needed is unknown: the 300 MPa value, typical or allowable, neither passes 100 MPa nor fails 500 MPa."""
+    if unresolved == "refused_table":
+        monkeypatch.setattr(quality, "shipped", lambda: ScopeTable(None))
     profile = grade_material(
         "tst_alloy_i",
         "wrought",
@@ -318,7 +324,7 @@ def test_a_refused_service_class_table_leaves_the_allowable_need_unknown(
                 requirement(
                     "REQ-001",
                     subjects=[{"PN": FIRST_PART}],
-                    acceptance=[criterion("yield_strength", ">=", 100, "MPa")],
+                    acceptance=[criterion("yield_strength", ">=", limit, "MPa")],
                 )
             ],
             materials=[profile],
@@ -332,12 +338,13 @@ def test_a_refused_service_class_table_leaves_the_allowable_need_unknown(
             ],
         ),
     )
-    set_use_case(lamp_arm, service_class="working_prototype", temperature=(15, 35))
+    service = None if unresolved == "no_class" else "working_prototype"
+    set_use_case(lamp_arm, service_class=service, temperature=(15, 35))
 
     outcome, reason = outcome_of(entry(judgement(lamp_arm), FIRST_PART, "machined"))
 
     assert outcome is Outcome.unknown
-    assert "does not say whether a design allowable is needed" in reason
+    assert UNRESOLVED in reason
 
 
 def test_a_typical_value_that_fails_fails_a_production_requirement_too(lamp_arm: Path) -> None:

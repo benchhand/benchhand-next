@@ -8,7 +8,7 @@ operating temperature and, for a production or safety-critical service, a design
 
 - a typical value never passes a stress criterion of a production service, and family guidance never passes any;
 - when the use case's service class does not say whether a design allowable is needed (no class, or a refused
-  service-class table), no value passes a stress criterion, an allowable included: the result is unknown;
+  service-class table), no value passes or fails a stress criterion, an allowable included: the result is unknown;
 - a value tested at another temperature than the operating one is never used for it, and a property that depends
   on the operating temperature is unknown while the use case states none;
 - a value passes a criterion only under the test conditions the criterion states (a conditioning, a test
@@ -361,13 +361,7 @@ def _typical(
             typical,
             [*texts, "even the typical value fails, so no allowable of this profile can pass it"],
         )
-    if wanted.allowable:
-        note = "this service class needs a justified design allowable; a typical value cannot pass it"
-    else:
-        note = (
-            "the use case's service class does not say whether a design allowable is needed, "
-            "so a typical value cannot pass it"
-        )
+    note = "this service class needs a justified design allowable; a typical value cannot pass it"
     return Outcome.unknown, typical, [*why, *texts, note]
 
 
@@ -389,8 +383,8 @@ def _judge_variants(
 ) -> tuple[Outcome, list[Property], list[str]]:
     """The outcome of a material-property criterion on `profile`, the values it rests on and why. Every relevant
     variant must resolve and pass for a pass; one resolved variant that fails fails it, whatever the others are.
-    An allowable is asked for unless the use case's service class says it is not needed."""
-    strict = wanted.allowable is not False
+    The allowable policy is resolved here: an allowable is asked for when the service class needs one."""
+    strict = wanted.allowable is True
     resolved = _resolve(profile, criterion.property, wanted, allowable=strict)
     if not resolved.found and strict:
         return _typical(profile, criterion, wanted, resolved.reasons)
@@ -414,21 +408,22 @@ def _judge_variants(
 def _judge(
     profile: MaterialProfile, criterion: common_schema.Criterion, wanted: Terms
 ) -> tuple[Outcome, list[Property], list[str]]:
-    """`_judge_variants`, but unknown when the criterion states a condition that cannot be matched to a value,
-    when the property depends on the operating temperature and the use case states none (no tested temperature
-    can then be matched to it), and, for a pass, when the service class leaves the allowable policy unresolved."""
+    """`_judge_variants`, but unknown before any value is judged when the criterion states a condition that cannot
+    be matched to a value, or when the service class leaves the allowable policy unresolved; and unknown when the
+    property depends on the operating temperature and the use case states none (no tested temperature can then be
+    matched to it)."""
     if wanted.unmatched:
         note = f"the criterion states conditions that cannot be matched to a value: {', '.join(wanted.unmatched)}"
+        return Outcome.unknown, [], [note]
+    if wanted.allowable is None:
+        note = (
+            "the use case's service class does not say whether a design allowable is needed, "
+            "so no value can pass or fail a stress criterion"
+        )
         return Outcome.unknown, [], [note]
     outcome, found, reasons = _judge_variants(profile, criterion, wanted)
     if wanted.temperature_unknown and outcome is not Outcome.unknown:
         note = "the operating temperature is unknown, so no tested temperature can be matched to it"
-        return Outcome.unknown, found, [*reasons, note]
-    if wanted.allowable is None and outcome is Outcome.pass_:
-        note = (
-            "the use case's service class does not say whether a design allowable is needed, "
-            "so no value can pass a stress criterion"
-        )
         return Outcome.unknown, found, [*reasons, note]
     return outcome, found, reasons
 
