@@ -34,6 +34,7 @@ from benchhand_core.record.errors import (
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.rules import roles
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK, completeness
@@ -396,7 +397,8 @@ def test_an_approved_gate_records_its_approval_unless_its_policy_mode_is_auto(
     expected = (
         {("decision.approval_missing", "design/decisions/DR-021-test.md", "/approval")} if blocks else set()
     )
-    assert found(validate(lamp_arm)) == expected
+    # the loaded flow declares `parts`: a policy entry for a gate it doesn't declare exempts nothing
+    assert found(validate(lamp_arm, asks_user={"parts": True})) == expected
 
 
 @pytest.mark.parametrize("policy", [None, {"policy_version": 1, "default": "chat", "decision": "DR-010"}])
@@ -433,6 +435,55 @@ def test_a_key_gate_decision_through_channel_auto_is_a_finding_whatever_the_poli
     assert gate in finding.message
     assert "DR-021" not in finding.message
     assert finding.subject == "DR-021"
+
+
+@pytest.mark.parametrize("gate", ["layout_freeze", "design_freeze"])
+def test_a_void_with_an_approval_through_channel_auto_is_one_finding(lamp_arm: Path, gate: str) -> None:
+    """FR-047: a VOID the user names carries the user's approval, and the engine's own VOID carries none."""
+    front = {
+        "kind": "gate",
+        "status": "void",
+        "gate": gate,
+        "stage": "layout",
+        "approval": {"channel": "auto"},
+    }
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Withdrawn", "date": "2026-11-21", **front})
+
+    findings = [item for item in validate(lamp_arm) if item.path == "design/decisions/DR-021-test.md"]
+
+    assert [(item.code, item.pointer) for item in findings] == [("decision.void_auto", "/approval/channel")]
+
+
+@pytest.mark.parametrize("gate", ["layout_freeze", "design_freeze"])
+def test_a_void_through_channel_auto_is_one_void_auto_finding_with_the_policy_past_a_work_bound(
+    lamp_arm: Path, gate: str
+) -> None:
+    """FR-047 holds whatever the policy says, or whether it could be read; a key gate adds no second finding."""
+    (lamp_arm / "design/policy.yaml").write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
+    front = {
+        "kind": "gate",
+        "status": "void",
+        "gate": gate,
+        "stage": "layout",
+        "approval": {"channel": "auto"},
+    }
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Withdrawn", "date": "2026-11-21", **front})
+
+    findings = [item for item in validate(lamp_arm) if item.path == "design/decisions/DR-021-test.md"]
+
+    assert [(item.code, item.pointer) for item in findings] == [("decision.void_auto", "/approval/channel")]
+
+
+def test_a_void_with_a_person_approval_or_none_is_no_finding(lamp_arm: Path) -> None:
+    person = {"channel": "chat", "by": "the user", "quote": "Withdraw the freeze."}
+    front = {"kind": "gate", "status": "void", "gate": "layout_freeze", "stage": "layout"}
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Withdrawn", "date": "2026-11-21", **front})
+    write_decision(
+        lamp_arm,
+        {"id": "DR-022", "title": "Withdrawn too", "date": "2026-11-21", **front, "approval": person},
+    )
+
+    assert found(validate(lamp_arm)) == set()
 
 
 def test_a_middle_gate_decision_through_channel_auto_is_fine_under_a_cited_auto_policy(

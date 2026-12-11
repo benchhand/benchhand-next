@@ -155,7 +155,6 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
         ("flow.impact", "bhn-wn9bm"),
         ("provider.cli", "bhn-mol-psm3.3"),
         ("provider.cli_admin", "bhn-mol-psm3.3"),
-        ("recheck.stamp", "bhn-0to62"),
         ("recheck.verify", "bhn-ribeo"),
         ("rules.compile", "bhn-iby0"),
         ("selection.assess", "bhn-299p8"),
