@@ -37,8 +37,11 @@ with `decision.target_ambiguous`, with one `next_actions` entry per candidate st
 step and no edge is refused with `decision.transition_undeclared`. An edge that passes through no gate has no
 decision to record, so a request that resolves to it is refused the same way.
 
-A bad channel and a blank `by` or `quote` break the request contract, and spec 011's validation refuses them with
-`chain.validation.argument_invalid` before this module runs (FR-072).
+An approval that reaches the writer, an approval, a user VOID or the release step alike, is checked before anything
+is rendered. A channel that is not `app` or `chat` is refused with `decision.request_channel` (`auto` is only the
+engine's, and `form` is not used), and a `by` or `quote` empty after `strip()` with `decision.request_blank`. Spec
+011's validation refuses the same requests with `chain.validation.argument_invalid`; these refusals hold for a
+caller that reaches the writer without it (FR-002, FR-072).
 """
 
 from __future__ import annotations
@@ -76,7 +79,11 @@ _UNDECLARED = "the flow declares no recorded step or edge from the current stage
 _UNDECLARED_ACTION = (
     "Repeat the call with a `to` that a recorded step or an edge from the current stage names."
 )
-_REMOVED = "the loaded flow no longer declares the edge of the recorded step"
+_CHANNEL = "the approval's channel is not a human one: only `app` or `chat` records a person's approval"
+_CHANNEL_ACTION = "Repeat the call with the user's approval through channel app or chat."
+_BLANK = "the approval's `by` and `quote` must each hold a character that is not whitespace"
+_BLANK_ACTION = "Ask the user, then repeat the call with who decided and their words."
+_HUMAN_CHANNELS = frozenset({"app", "chat"})
 _REMOVED_ACTION = "Change the flow back to declare the edge, or record a new step on an edge it declares."
 _NO_GATE = "the edge passes through no gate, so no decision records it"
 _NO_GATE_ACTION = "Repeat the call with a `to` whose edge passes through a gate."
@@ -144,6 +151,14 @@ def _approval_missing(request: TransitionRequest, step: _Step | None, message: s
     reason = "The user's approval is missing: ask the user, then repeat the call with it."
     call = _call(_arguments(request, step), reason, needs_user=True)
     return _refuse("decision.approval_missing", message, "/approval", _APPROVAL_ACTION, (call,))
+
+
+def _request_channel() -> GateDecisionError:
+    return _refuse("decision.request_channel", _CHANNEL, "/approval/channel", _CHANNEL_ACTION)
+
+
+def _request_blank(field: str) -> GateDecisionError:
+    return _refuse("decision.request_blank", _BLANK, f"/approval/{field}", _BLANK_ACTION)
 
 
 def _void_unmatched() -> GateDecisionError:
@@ -253,7 +268,10 @@ def _declared(context: RequestContext, step: _Step) -> _Step:
         for edge in context.flow.edges
     ):
         return step
-    raise _undeclared(_REMOVED, _REMOVED_ACTION)
+    edge = f"{step.transition.from_.value} to {step.transition.to.value}"
+    raise _undeclared(
+        f"the loaded flow no longer declares gate {step.gate} on the edge {edge}", _REMOVED_ACTION
+    )
 
 
 # --- the decision --------------------------------------------------------------------------------------------
@@ -281,10 +299,18 @@ def _titled(gate: str, what: str, version: str | None) -> str:
 
 
 def _human(request: TransitionRequest) -> Approval | None:
+    """The user's approval the request carries, or None when it carries none. The writer refuses one that isn't a
+    person's: a channel other than `app` or `chat`, or a blank `by` or `quote`, before anything is rendered."""
     given = request.approval
     if given is None:
         return None
-    return Approval(channel=Channel(given.channel.value), by=given.by, quote=given.quote)
+    channel = getattr(given.channel, "value", given.channel)
+    if channel not in _HUMAN_CHANNELS:
+        raise _request_channel()
+    for field in ("by", "quote"):
+        if not getattr(given, field).strip():
+            raise _request_blank(field)
+    return Approval(channel=Channel(channel), by=given.by, quote=given.quote)
 
 
 def _auto(context: RequestContext, gate: str) -> tuple[Approval, str | None, str]:

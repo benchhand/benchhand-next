@@ -17,7 +17,7 @@ from typing import Any
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
 
-from benchhand_core.flow.policy import GateMode, effective_gate_mode
+from benchhand_core.flow.policy import GateMode, effective_gate_mode, undeclared_gates
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import Decision, Policy, Product, as_json
@@ -193,10 +193,18 @@ def _gate_approvals(
 GATE_APPROVAL_CHECK = "gate-approval check"
 
 
+def _eligible(policy: Policy | None, asks_user: Mapping[str, bool]) -> Policy | None:
+    """`policy`, unless it holds an entry for a gate the flow doesn't declare: the decision writer refuses such a
+    policy, so it takes no policy and requires the approval, and Validate grants no exemption from it either."""
+    return None if policy is not None and undeclared_gates(policy, asks_user) else policy
+
+
 def check(read: RecordRead, asks_user: Mapping[str, bool] | None = None) -> list[Finding]:
     """The decision references and approvals. With design/policy.yaml past a work bound no gate's mode is known, and
     no default stands in for it: the gate-approval check is named as skipped on the policy. `asks_user` is the loaded
-    flow's `asks_user` per gate (`flow.policy.asks_user_by_gate`); a gate it doesn't name asks."""
+    flow's `asks_user` per gate (`flow.policy.asks_user_by_gate`); a gate it doesn't name asks. A policy with an entry
+    for a gate that map doesn't name, or any entry when no map is given, is no policy: the decision writer refuses it,
+    so it exempts nothing here either."""
     findings = [
         finding
         for path, document in _cited(read)
@@ -210,5 +218,7 @@ def check(read: RecordRead, asks_user: Mapping[str, bool] | None = None) -> list
         findings.append(info("record.check_skipped", documents.POLICY.path, message))
         findings.extend(_auto_gate_findings(read.decisions))  # no mode is needed for either
     else:
-        findings.extend(_gate_approvals(read.decisions, read.policy, asks_user or {}))
+        findings.extend(
+            _gate_approvals(read.decisions, _eligible(read.policy, asks_user or {}), asks_user or {})
+        )
     return findings

@@ -16,9 +16,10 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_contracts.models.flow.flow_schema import TransitionRequest
+from benchhand_contracts.models.flow.flow_schema import TransitionApproval, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
+from benchhand_contracts.models.record.policy_schema import Mode
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decision_request import (
     RequestContext,
@@ -28,7 +29,7 @@ from benchhand_core.flow.decision_request import (
 from benchhand_core.flow.decision_writer import FlowDecisionWriter, GateDecisionError
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.loader import load_flow
-from benchhand_core.flow.policy import PolicyService, Source, asks_user_by_gate
+from benchhand_core.flow.policy import GateMode, PolicyService, Source, asks_user_by_gate
 from benchhand_core.record import documents, store
 from benchhand_core.record.model import Decision, as_json
 from benchhand_core.record.validate import validate
@@ -245,6 +246,27 @@ def test_a_malformed_policy_file_requires_the_approval_of_an_agent_owned_step(
     assert refusal.finding.code == "decision.approval_missing"
 
 
+def test_a_policy_file_with_an_unrecognised_mode_requires_the_approval_of_an_agent_owned_step(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    _write_policy(lamp_arm, DEFAULT_POLICY | {"gates": {"detail": {"mode": "maybe"}}})
+    load = _load(lamp_arm, hybrid)
+    assert load.policy is None and load.findings
+    context = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY)
+
+    refusal = _refused(lamp_arm, context, _request(to="bom", version="v3"))
+
+    assert refusal.finding.code == "decision.approval_missing"
+
+
+def test_a_gate_mode_that_is_no_mode_needs_the_approval_whatever_asks_user_says() -> None:
+    unknown: Any = "maybe"
+    for source in (Source.default, Source.gate):
+        assert GateMode(unknown, source, None, asks_user=False).needs_approval
+        assert GateMode(unknown, source, None, asks_user=True).needs_approval
+    assert not GateMode(Mode.auto, Source.gate, "DR-010", asks_user=True).needs_approval
+
+
 def test_a_valid_policy_exempts_the_agent_owned_step_and_an_auto_mode_gate_only(
     lamp_arm: Path, hybrid: Flow
 ) -> None:
@@ -299,6 +321,74 @@ def test_the_retry_of_a_void_without_an_approval_keeps_the_listing_digest(
         "decision": "void",
         "listing_sha256": LISTING,
     }
+
+
+# --- an approval that is no person's (FR-002, FR-072) --------------------------------------------------------
+
+
+def _unvalidated(**approval: Any) -> Any:
+    """The fields of a request whose approval skips the contract's validation, as a caller that reaches the writer
+    without spec 011's validation gives it."""
+    fields: dict[str, Any] = APPROVAL | approval
+    return TransitionApproval.model_construct(None, **fields)
+
+
+def _bypassing(approval: Any, **fields: Any) -> TransitionRequest:
+    """A request that skips the contract's validation, so that an approval it refuses can reach the writer."""
+    return TransitionRequest.model_construct(approval=approval, **fields)
+
+
+NOT_HUMAN = [{"channel": "auto"}, {"channel": "form"}, {"channel": "voice"}, {"channel": None}]
+BLANK = [{"by": ""}, {"by": "  \t\n"}, {"quote": ""}, {"quote": " \u00a0 "}]
+
+
+def _every_approval_path(
+    lamp_arm: Path, hybrid: Flow, fields: dict[str, Any], code: str, pointer: str
+) -> None:
+    approval = _unvalidated(**fields)
+    recorded = [_provisional(12, "layout_freeze", ("layout", "parts"))]
+    cases = [
+        (Stage.specify, [], _bypassing(approval, to=Stage.concept, version="v3")),
+        (Stage.parts, recorded, _bypassing(approval, decision="void", version="v3")),
+        (
+            Stage.release,
+            [],
+            _bypassing(
+                approval,
+                to=Stage.release,
+                version="v3",
+                decision={"gate": "release", "status": "approved"},
+            ),
+        ),
+    ]
+    for stage, decisions, request in cases:
+        context = _context(lamp_arm, hybrid, stage, decisions)
+        refusal = _refused(lamp_arm, context, request)
+        assert refusal.finding.code == code and refusal.finding.pointer == pointer
+
+
+@pytest.mark.parametrize("fields", NOT_HUMAN)
+def test_an_approval_through_a_channel_that_is_no_person_is_refused_before_anything_is_written(
+    lamp_arm: Path, hybrid: Flow, fields: dict[str, Any]
+) -> None:
+    before = _tree(lamp_arm)
+
+    _every_approval_path(lamp_arm, hybrid, fields, "decision.request_channel", "/approval/channel")
+
+    assert _tree(lamp_arm) == before
+
+
+@pytest.mark.parametrize("fields", BLANK)
+def test_an_approval_with_a_blank_by_or_quote_is_refused_before_anything_is_written(
+    lamp_arm: Path, hybrid: Flow, fields: dict[str, Any]
+) -> None:
+    before = _tree(lamp_arm)
+
+    _every_approval_path(
+        lamp_arm, hybrid, fields, "decision.request_blank", f"/approval/{next(iter(fields))}"
+    )
+
+    assert _tree(lamp_arm) == before
 
 
 # --- the target (FR-062) -------------------------------------------------------------------------------------
@@ -394,6 +484,8 @@ def test_a_recorded_step_on_an_edge_the_loaded_flow_no_longer_declares_is_refuse
     for fields in ({"approval": APPROVAL}, {"decision": "void", "approval": APPROVAL}, {"to": "parts"}):
         refusal = _refused(lamp_arm, context, _request(version="v3", **fields))
         assert refusal.finding.code == "decision.transition_undeclared"
+        assert "gate layout_freeze" in refusal.finding.message
+        assert "layout to parts" in refusal.finding.message
     assert not list((lamp_arm / documents.DECISIONS_DIR).glob("DR-*withdrawn*"))
 
 
@@ -525,3 +617,29 @@ def test_an_agent_owned_step_the_writer_records_as_auto_is_no_validate_finding(
     assert own(validate(lamp_arm, asks_user=asks_user_by_gate(hybrid))) == []
     # without the flow's `asks_user` every gate asks, so the same record is a finding
     assert own(validate(lamp_arm)) == [("decision.approval_channel", "/approval/channel")]
+
+
+def test_a_policy_with_an_entry_for_an_undeclared_gate_exempts_nothing_in_the_writer_or_in_validate(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    _write_policy(lamp_arm, DEFAULT_POLICY | {"default": "ask"})
+    context = _context(lamp_arm, hybrid, Stage.detail)
+    front = _front(_write(lamp_arm, decision_for_request(context, _request(to="bom", version="v3"))))
+    assert front.approval is not None and front.approval.channel is Channel.auto
+    asks_user = asks_user_by_gate(hybrid)
+
+    def own(findings: list[Any]) -> list[tuple[str, str | None]]:
+        return [(f.code, f.pointer) for f in findings if (f.path or "").startswith("design/decisions/DR-")]
+
+    assert own(validate(lamp_arm, asks_user=asks_user)) == []
+
+    retired = DEFAULT_POLICY | {"default": "ask", "gates": {"retired_gate": {"mode": "ask"}}}
+    _write_policy(lamp_arm, retired)
+    load = _load(lamp_arm, hybrid)
+    assert load.policy is None and load.findings
+    refused = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY)
+    refusal = _refused(lamp_arm, refused, _request(to="bom", version="v3"))
+    assert refusal.finding.code == "decision.approval_missing"
+    assert own(validate(lamp_arm, asks_user=asks_user)) == [
+        ("decision.approval_channel", "/approval/channel")
+    ]

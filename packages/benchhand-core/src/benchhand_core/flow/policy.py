@@ -304,11 +304,17 @@ def asks_user_by_gate(flow: Flow) -> dict[str, bool]:
     return {gate.id: gate.asks_user is not False for gate in flow.gates}
 
 
+def undeclared_gates(policy: Policy, declared: Mapping[str, bool]) -> tuple[str, ...]:
+    """The gates of `policy`'s own entries that the loaded flow doesn't declare (`declared`, from
+    `asks_user_by_gate`), in the file's order. A policy with one is no policy: `PolicyService.load` refuses it, and
+    record validation grants no exemption from it, so the writer and Validate agree on which policy exempts."""
+    return tuple(gate for gate in (policy.gates or {}) if gate not in declared)
+
+
 def _undeclared(policy: Policy, declared: Mapping[str, bool]) -> tuple[Finding, ...]:
     return tuple(
         error(POLICY_UNDECLARED_GATE, POLICY, _UNDECLARED, pointer="/gates", subject=gate)
-        for gate in (policy.gates or {})
-        if gate not in declared
+        for gate in undeclared_gates(policy, declared)
     )
 
 

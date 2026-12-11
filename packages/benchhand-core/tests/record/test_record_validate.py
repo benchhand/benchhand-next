@@ -397,7 +397,8 @@ def test_an_approved_gate_records_its_approval_unless_its_policy_mode_is_auto(
     expected = (
         {("decision.approval_missing", "design/decisions/DR-021-test.md", "/approval")} if blocks else set()
     )
-    assert found(validate(lamp_arm)) == expected
+    # the loaded flow declares `parts`: a policy entry for a gate it doesn't declare exempts nothing
+    assert found(validate(lamp_arm, asks_user={"parts": True})) == expected
 
 
 @pytest.mark.parametrize("policy", [None, {"policy_version": 1, "default": "chat", "decision": "DR-010"}])
