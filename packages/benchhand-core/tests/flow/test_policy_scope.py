@@ -17,13 +17,15 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_contracts.models.record.decision_schema import DesignDecision
+from benchhand_contracts.models.record.decision_schema import DesignDecision, PolicyScope
 from benchhand_contracts.models.record.policy_schema import Mode, Rigor
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.policy import GateModeChange, PolicyService, RigorChange
 from benchhand_core.record import store
+from benchhand_core.record.model import Decision
+from benchhand_core.record.rules import policy_scope
 from benchhand_core.record.validate import validate
 
 from .test_decision_request import _flow, _tree
@@ -163,3 +165,89 @@ def test_a_policy_decision_with_no_policy_file_gets_no_finding(lamp_arm: Path, l
     (lamp_arm / POLICY).unlink()
 
     assert _scoped(lamp_arm) == []
+
+
+def test_no_policy_file_means_no_policy_scope_finding_even_for_a_broken_chain(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """A change made between two recorded ones breaks the chain; with the file gone nothing is compared."""
+    _set(lamp_arm, legacy, RigorChange(Rigor.regulated, "Regulated."))
+    (lamp_arm / POLICY).write_text(
+        yaml.safe_dump({"policy_version": 1, "rigor": "standard"}), encoding="utf-8"
+    )
+    second = _set(lamp_arm, legacy, RigorChange(Rigor.regulated, "Regulated again."))
+    assert [item.subject for item in _scoped(lamp_arm)] == [
+        second
+    ]  # the chain is broken while the file stands
+    (lamp_arm / POLICY).unlink()
+
+    assert _scoped(lamp_arm) == []
+
+
+def test_a_policy_file_that_links_outside_the_project_is_read_as_no_file(
+    lamp_arm: Path, legacy: Flow, tmp_path: Path
+) -> None:
+    """Validate reads design/policy.yaml as the policy loader does, inside the project only."""
+    _set(lamp_arm, legacy, RigorChange(Rigor.regulated, "Regulated."))
+    outside = tmp_path / "elsewhere.yaml"
+    outside.write_text("policy_version: 1\nrigor: standard\n", encoding="utf-8")
+    (lamp_arm / POLICY).unlink()
+    (lamp_arm / POLICY).symlink_to(outside)
+
+    assert _scoped(lamp_arm) == []
+
+
+# --- a scope built around the schema never crashes Validate (ADR-0017 bypass) --------------------------------
+
+
+def _scoped_with(root: Path, edits: dict[str, Any]) -> list[Any]:
+    """The policy-scope findings of the record as read, where each decision of `edits` holds the given `policy`."""
+    read = store.read_record(root)
+    for decision_id, policy in edits.items():
+        decision = read.decisions[decision_id]
+        fields = {name: getattr(decision.front, name) for name in decision.front.model_fields_set}
+        front = type(decision.front).model_construct(**fields | {"policy": policy})
+        read.decisions[decision_id] = Decision(decision.slug, front, decision.body)
+    return policy_scope.check(root, read)
+
+
+GOOD = "ab" * 32
+UNREADABLE = [
+    pytest.param([], id="list"),
+    pytest.param(7, id="int"),
+    pytest.param({}, id="dict"),
+    pytest.param(PolicyScope.model_construct(before=GOOD, after=None), id="after None"),
+    pytest.param(PolicyScope.model_construct(before=GOOD, after=[]), id="after list"),
+    pytest.param(PolicyScope.model_construct(before=7, after=GOOD), id="before int"),
+    pytest.param(PolicyScope.model_construct(before=GOOD, after="AB" * 32), id="after not lowercase hex"),
+    pytest.param(PolicyScope.model_construct(before=GOOD, after="ab" * 31), id="after too short"),
+]
+
+
+@pytest.mark.parametrize("policy", UNREADABLE)
+def test_a_scope_that_cannot_be_read_is_one_finding_and_no_hand_edit_verdict(
+    lamp_arm: Path, legacy: Flow, policy: Any
+) -> None:
+    only = _set(lamp_arm, legacy, RigorChange(Rigor.regulated, "Regulated."))
+
+    (finding,) = _scoped_with(lamp_arm, {only: policy})
+
+    assert (finding.code, finding.subject, finding.pointer) == ("decision.policy_scope", only, "/policy")
+    assert "unreadable" in finding.message
+    assert finding.path != POLICY
+
+
+@pytest.mark.parametrize("policy", UNREADABLE)
+def test_an_unreadable_scope_in_a_chain_breaks_no_other_comparison(
+    lamp_arm: Path, legacy: Flow, policy: Any
+) -> None:
+    first = _set(lamp_arm, legacy, RigorChange(Rigor.regulated, "Regulated."))
+    second = _set(lamp_arm, legacy, RigorChange(Rigor.standard, "Standard again."))
+    third = _set(lamp_arm, legacy, RigorChange(Rigor.regulated, "Regulated once more."))
+
+    middle = _scoped_with(lamp_arm, {second: policy})
+    last = _scoped_with(lamp_arm, {third: policy})
+
+    assert [item.subject for item in middle] == [second]
+    assert [item.subject for item in last] == [third]
+    assert first not in {item.subject for item in middle + last}
