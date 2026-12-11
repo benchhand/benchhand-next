@@ -106,11 +106,15 @@ class NoSide:
     """No side is formed, and the findings say why. `refused` is set only when `since_version` names no sealed
     version (`impact.version_unknown`), which refuses the whole call (FR-064). Otherwise the comparison reports
     the findings (FR-031, FR-070). `since` names the sealed version when its manifest read and its snapshot did
-    not, so the comparison still names the version and its carry-forward candidates."""
+    not, so the comparison still names the version and its carry-forward candidates. `parts` holds the part
+    numbers the current record read before its side failed to form, which an unread input may affect (FR-070);
+    `parts_complete` is False when a part folder did not read, so those are not all the parts it may affect."""
 
     findings: tuple[Finding, ...]
     refused: bool = False
     since: Since | None = None
+    parts: tuple[str, ...] = ()
+    parts_complete: bool = True
 
 
 def _inventory_problems(record: Record, placed: Inventory, findings: list[Finding]) -> tuple[Finding, ...]:
@@ -189,21 +193,30 @@ def current_side(root: Path, record: Record) -> Side | NoSide:
     return replace(found, files={path: file_state(root, path) for path in cited})
 
 
+def _read_parts(read: RecordRead, findings: Iterable[Finding]) -> dict[str, Any]:
+    """The part numbers `read` holds, as `NoSide` fields, with `parts_complete` False when the parts folder or a
+    part folder did not read, which leaves the list short: the parts that did read are kept all the same."""
+    short = bool(read.refused_parts) or any(
+        found.path == _PARTS or (found.path or "").startswith(f"{_PARTS}/") for found in findings
+    )
+    return {"parts": tuple(sorted(read.parts)), "parts_complete": not short}
+
+
 def current_read_side(root: Path, read: RecordRead) -> Side | NoSide:
     """The current record of the project at `root` as `read_record` read it. When the selection document alone
     did not read, the side is formed from the rest and names it `unread`: no fingerprint domain reads the
     selection, so only the selection is not compared (FR-070). Any other error gives no side, and a side that then
-    fails to form still names the selection among its findings."""
+    fails to form still names the selection among its findings. No side keeps the part numbers that read."""
     findings = tuple(found for failure in read.errors for found in failure.findings())
     if any(found.path != _SELECTION for found in findings):
-        return NoSide(findings)
+        return NoSide(findings, **_read_parts(read, findings))
     found = current_side(root, replace(read, errors=[]).record())
     if isinstance(found, Side):
         return replace(found, unread=findings)
-    return replace(found, findings=(*findings, *found.findings))
+    return replace(found, findings=(*findings, *found.findings), **_read_parts(read, findings))
 
 
-def _is_label(version: str) -> bool:
+def is_version_label(version: str) -> bool:
     """Whether `version` is a version label (record/common `version`), which a path may be built from."""
     try:
         Version.model_validate(version)
@@ -299,7 +312,7 @@ def version_side(root: Path, current: Record, version: str, *, legacy_record: bo
 
     STUB(bhn-bhx6m): reads the prototype's version folder through spec 007's `read_snapshot` and
     `version_geometry` until spec 003's sealed-version reader replaces them."""
-    if not _is_label(version):
+    if not is_version_label(version):
         return _not_a_label(version)
     with legacy_tree(ProjectLayout(root, legacy_record=legacy_record)) as tree:
         return _version_side(tree, current, version)

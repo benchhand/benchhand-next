@@ -20,8 +20,8 @@ read is still a `Side`: only the selection is not compared, and the comparison i
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, Literal
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
 
 from benchhand_contracts.models.record.change_impact_schema import (
     BenchhandChangeImpactFlowImpactPayloadProvisional as ChangeImpact,
@@ -37,6 +37,9 @@ from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import ASSEMBLY, Occurrence
 from benchhand_core.record.selection.digest import input_digest
 from benchhand_core.record.selection.occurrences import INTERFACES, Placement, occurrence_of
+
+if TYPE_CHECKING:
+    from benchhand_core.record.impact.reopen import Reopened
 
 ImpactStatus = Literal["unchanged", "impact", "incomplete"]
 CARRY_FORWARD_NOTE = (
@@ -66,17 +69,21 @@ class SelectionComparison:
 
 @dataclass(frozen=True)
 class UnreadInput:
-    """An input of a side that could not be read, by project-relative path, with the subjects it might affect."""
+    """An input of a side that could not be read, by project-relative path, with the subjects it might affect.
+    `subjects_unknown` is set when a side that was not formed did not read all its part folders: `subjects` then
+    holds only the subjects that are known, and the input may affect others."""
 
     input: str
     subjects: tuple[str, ...]
+    subjects_unknown: bool = False
 
 
 @dataclass(frozen=True)
 class Impact:
     """The whole comparison, never cut (FR-056). `changed` holds the subjects on both sides, each with the domains
-    that changed; a subject on one side only is an addition or a removal (FR-057). `since` is the earlier side's
-    sealed version, absent for an in-process comparison of two records."""
+    that changed; a subject on one side only is an addition or a removal (FR-057). `removed_domains` holds each
+    removal with every domain the earlier side recorded for it, which reopens stages (FR-058). `since` is the
+    earlier side's sealed version, absent for an in-process comparison of two records."""
 
     status: ImpactStatus
     changed: Mapping[str, tuple[str, ...]]
@@ -89,6 +96,7 @@ class Impact:
     since: Since | None = None
     incomplete: tuple[UnreadInput, ...] = ()
     findings: tuple[Finding, ...] = ()
+    removed_domains: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def _evidence(
@@ -191,9 +199,8 @@ def _compared(before: Side, after: Side) -> Impact:
     compared and the comparison `incomplete`; every fingerprint, the stale evidence and the carry-forward stand,
     because no fingerprint domain reads the selection (FR-070)."""
     old, new = before.fingerprints(), after.fingerprints()
-    changed = {
-        key: domains for key, domains in fp.changed_domains(old, new).items() if key in old and key in new
-    }
+    differ = fp.changed_domains(old, new)
+    changed = {key: domains for key, domains in differ.items() if key in old and key in new}
     additions, removals = tuple(sorted(new.keys() - old.keys())), tuple(sorted(old.keys() - new.keys()))
     record = view(after.record)
     obligations = [
@@ -214,6 +221,7 @@ def _compared(before: Side, after: Side) -> Impact:
         before.since,
         _unread_inputs(unread, (before, after)),
         (*unread, *_unresolved_references(before, after)),
+        {key: differ.get(key, ()) for key in removals},
     )
 
 
@@ -227,19 +235,27 @@ def _decided_parts(record: Record) -> set[str]:
     return {pn for pn in parts if isinstance(pn, str)}
 
 
-def _unread_inputs(unread: Iterable[Finding], read: Sequence[Side]) -> tuple[UnreadInput, ...]:
+def _unread_inputs(
+    unread: Iterable[Finding], read: Sequence[Side], unformed: Sequence[NoSide] = ()
+) -> tuple[UnreadInput, ...]:
     """Each input the findings of an unread side or document name, with the subjects it might affect on the sides
-    that were read: the decision-bearing parts for the selection document, and every subject for any other input
-    (FR-070)."""
+    that were read: the decision-bearing parts for the selection document, and for any other input every subject,
+    with each part a side that was not formed read (`NoSide.parts`), and the subjects marked unknown when it did
+    not read them all (FR-070)."""
     paths = dict.fromkeys(found.path for found in unread if found.path)
     if not paths:
         return ()
     decided = sorted(set().union(*(_decided_parts(side.record) for side in read)))
     every: list[str] = []
     if not all(path.endswith(_SELECTION_INPUT) for path in paths):
-        every = sorted(set(decided).union(*(side.fingerprints() for side in read)))
+        parts = {fp.subject_key({"PN": pn}) for side in unformed for pn in side.parts or ()}
+        every = sorted(set(decided).union(parts, *(side.fingerprints() for side in read)))
+    unknown = any(not side.parts_complete for side in unformed)
     return tuple(
-        UnreadInput(path, tuple(decided if path.endswith(_SELECTION_INPUT) else every)) for path in paths
+        UnreadInput(path, tuple(decided))
+        if path.endswith(_SELECTION_INPUT)
+        else UnreadInput(path, tuple(every), subjects_unknown=unknown)
+        for path in paths
     )
 
 
@@ -247,6 +263,7 @@ def _incomplete(before: Side | NoSide, after: Side | NoSide) -> Impact:
     """A comparison with a side that could not be read: no domain change is proved, the selection is not
     compared, and the current side's stale evidence and carry-forward stand as computed (FR-070, FR-076)."""
     read = [side for side in (before, after) if isinstance(side, Side)]
+    unformed = [side for side in (before, after) if isinstance(side, NoSide)]
     unread = [
         found
         for side in (before, after)
@@ -267,7 +284,7 @@ def _incomplete(before: Side | NoSide, after: Side | NoSide) -> Impact:
         carry_forward,
         SelectionComparison(compared=False),
         since,
-        _unread_inputs(unread, read),
+        _unread_inputs(unread, read, unformed),
         (*unread, *_unresolved_references(before, after)),
     )
 
@@ -296,10 +313,11 @@ def _cut_map(
     return {key: list(domains) for key, domains in _cut(name, sorted(entries.items()), truncated)}
 
 
-def payload(impact: Impact) -> ChangeImpact:
-    """The `flow.impact` payload of `impact`: each list and map sorted by its key (subject key, obligation id,
-    evidence id or input path) and cut at IMPACT_MAX_ENTRIES, with `truncated` naming each cut list and the count
-    left out (FR-056). Each unread input's `subjects` is cut at the same bound; `truncated["incomplete"]` counts
+def payload(impact: Impact, reopened: Reopened) -> ChangeImpact:
+    """The `flow.impact` payload of `impact` and what it reopens (`record/impact/reopen.py`): each list and map
+    sorted by its key (subject key, obligation id, evidence id, input path or PN) and cut at IMPACT_MAX_ENTRIES,
+    with `truncated` naming each cut list and the count left out (FR-056). Both are computed whole before the
+    cut. Each unread input's `subjects` is cut at the same bound; `truncated["incomplete"]` counts
     those subjects too, summed with the inputs the cut of `incomplete` left out. Findings have no key and keep
     their order. A reader treats a non-empty `truncated` as an incomplete result."""
     truncated: dict[str, int] = {}
@@ -322,8 +340,10 @@ def payload(impact: Impact) -> ChangeImpact:
             {"input": unread.input, "subjects": list(unread.subjects[:IMPACT_MAX_ENTRIES])}
             for unread in incomplete
         ],
-        # B5(bhn-7894a): the window of stages a gate treats as not passed, from the stages' recheck_domains.
-        "recheck": {"status": "incomplete" if impact.status == "incomplete" else "complete", "stages": []},
+        "recheck": {
+            "status": "incomplete" if impact.status == "incomplete" else "complete",
+            "stages": list(reopened.recheck_stages),
+        },
         "changed": _cut_map("changed", impact.changed, truncated),
         "additions": _cut("additions", sorted(impact.additions), truncated),
         "removals": _cut("removals", sorted(impact.removals), truncated),
@@ -332,9 +352,12 @@ def payload(impact: Impact) -> ChangeImpact:
         "carry_forward": [{"evidence": item.evidence, "note": item.note} for item in carry_forward],
         "selection": {"compared": impact.selection.compared}
         | ({} if impact.selection.changed is None else {"changed": impact.selection.changed}),
-        # B5(bhn-7894a): the changed parts and their dependents after design freeze.
-        "affected_parts": [],
-        "findings": [as_json(found) for found in _cut("findings", impact.findings, truncated)],
+        "affected_parts": _cut("affected_parts", sorted(reopened.affected_parts), truncated),
+        "findings": [
+            as_json(found) for found in _cut("findings", (*impact.findings, *reopened.findings), truncated)
+        ],
         "truncated": truncated,
     }
+    if reopened.proposed_recheck_from is not None:
+        data["proposed_recheck_from"] = reopened.proposed_recheck_from
     return ChangeImpact.model_validate(data)

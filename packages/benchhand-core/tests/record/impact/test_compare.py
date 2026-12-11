@@ -71,7 +71,7 @@ ports it or the reason it has none. "same name" is a test of this module under t
 | PurchaseMountingStaleness.test_an_occurrence_view_lists_occurrences_by_id_with_placement_and_operations | not ported: the prototype's public `part_occurrences` view has no counterpart; spec 007 forms the view inside the occurrences fingerprint (`mounting_inputs`), which test_a_moved_occurrence_stales_the_mounting_check and test_an_added_occurrence_with_its_operation_stales_the_mounting_check exercise |
 | PurchaseMountingStaleness.test_a_broken_inventory_never_fingerprints_like_a_valid_one | test_sides.py, same name |
 | EvidenceAndFlow.test_changed_evidence_is_stale_and_unchanged_evidence_is_only_a_carry_forward_candidate | same name |
-| EvidenceAndFlow.test_a_reopened_stage_never_raises_the_recheck_threshold | not ported: the recheck threshold and stage window are B5's (bhn-7894a); `payload` leaves `recheck.stages` empty |
+| EvidenceAndFlow.test_a_reopened_stage_never_raises_the_recheck_threshold | test_reopen.py, same name |
 | Selection.test_a_changed_selection_input_reopens_the_confirmed_choice | the comparison half: test_a_material_change_since_a_built_version_is_reported_and_nothing_is_written (selection changed); the assessment going stale: selection/test_digest.py test_a_recorded_assessment_goes_stale_when_its_inputs_change. The decisions it reopens are the approvals spec's |
 | Selection.test_a_colour_change_keeps_a_confirmed_selection_current | selection/test_digest.py test_a_colour_change_keeps_the_assessment_current. The decisions it reopens are the approvals spec's |
 | Selection.test_a_material_profile_change_still_reopens_a_confirmed_selection | same name |
@@ -115,6 +115,7 @@ from benchhand_core.record.impact.compare import (
     payload,
 )
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
+from benchhand_core.record.impact.reopen import TEST_FLOW, Reopened, reopen
 from benchhand_core.record.impact.sides import (
     NoSide,
     Side,
@@ -1159,9 +1160,10 @@ def test_without_digests_the_selection_is_not_compared(lamp_arm: Path) -> None:
     before = read_side(lamp_arm)
     (lamp_arm / "design" / SELECTION).unlink()
     other_grade(lamp_arm)
-    result = compared(lamp_arm, before, read_side(lamp_arm))
+    after = read_side(lamp_arm)
+    result = compared(lamp_arm, before, after)
     assert result.selection == SelectionComparison(compared=False)
-    assert payload(result).selection.changed is None
+    assert payload(result, reopen(result, before, after, TEST_FLOW)).selection.changed is None
 
 
 # --- class Cli ------------------------------------------------------------------------------------------------
@@ -1428,6 +1430,9 @@ def test_a_refused_side_raises(lamp_arm: Path) -> None:
 # --- the payload (FR-056) -------------------------------------------------------------------------------------
 
 
+NOTHING_REOPENED = Reopened(None, (), (), ())
+
+
 def wide(count: int) -> Impact:
     """A comparison with `count` changed subjects and stale obligations, listed in reverse key order."""
     keys = [f"TST-{number:04d}" for number in reversed(range(1, count + 1))]
@@ -1450,7 +1455,7 @@ def test_the_payload_cuts_each_list_at_the_bound_and_the_in_process_result_keeps
     assert last in result.changed and len(result.stale_obligations) == count, (
         "the in-process result is never cut"
     )
-    shown = payload(result)
+    shown = payload(result, NOTHING_REOPENED)
     assert len(shown.changed) == len(shown.stale_obligations) == IMPACT_MAX_ENTRIES
     assert list(shown.changed) == sorted(shown.changed) and "TST-0001" in shown.changed
     assert last not in shown.changed
@@ -1470,7 +1475,7 @@ def test_the_payload_cuts_each_unread_input_s_subjects_and_counts_them_under_inc
     result = Impact(
         "incomplete", {}, (), (), {}, {}, (), SelectionComparison(compared=False), incomplete=tuple(unread)
     )
-    shown = payload(result)
+    shown = payload(result, NOTHING_REOPENED)
     assert len(shown.incomplete) == IMPACT_MAX_ENTRIES
     assert all(len(item.subjects) == IMPACT_MAX_ENTRIES for item in shown.incomplete)
     assert {name.value: omitted for name, omitted in shown.truncated.items()} == {
@@ -1501,11 +1506,11 @@ def test_an_over_limit_comparison_through_the_payload_cuts_the_subjects_of_its_u
     (lamp_arm / "design" / SELECTION).write_text("status: [not, a, status\n", encoding="utf-8")
     current = current_read_side(lamp_arm, read_record(lamp_arm))
     assert isinstance(current, Side)
-    result = compared(lamp_arm, sealed_v1(lamp_arm, current.record), current)
+    result = compared(lamp_arm, earlier := sealed_v1(lamp_arm, current.record), current)
     assert [unread.input for unread in result.incomplete] == [f"design/{SELECTION}"]
     subjects = result.incomplete[0].subjects
     assert len(subjects) == IMPACT_MAX_ENTRIES + 6
-    shown = payload(result)
+    shown = payload(result, reopen(result, earlier, current, TEST_FLOW))
     assert ChangeImpact.model_validate(shown.model_dump(mode="json", by_alias=True, exclude_none=True))
     assert list(shown.incomplete[0].subjects) == sorted(subjects)[:IMPACT_MAX_ENTRIES]
     assert {name.value: omitted for name, omitted in shown.truncated.items()} == {"incomplete": 6}
@@ -1514,8 +1519,11 @@ def test_an_over_limit_comparison_through_the_payload_cuts_the_subjects_of_its_u
 def test_the_payload_of_a_comparison_within_the_bound_is_whole(lamp_arm: Path) -> None:
     built_with_ledger(lamp_arm)
     other_grade(lamp_arm)
-    result = since_v1(lamp_arm)
-    shown = payload(result).model_dump(mode="json", by_alias=True, exclude_none=True)
+    earlier, current = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
+    result = compared(lamp_arm, earlier, current)
+    shown = payload(result, reopen(result, earlier, current, TEST_FLOW)).model_dump(
+        mode="json", by_alias=True, exclude_none=True
+    )
     assert shown["truncated"] == {}
     assert shown["status"] == "impact"
     assert shown["since"]["version"] == "v1"
@@ -1566,8 +1574,9 @@ def test_one_comparison_against_a_sealed_50_part_record_runs_under_2_s(
         wall, cpu = time.perf_counter(), time.process_time()
         current = load_record(lamp_arm)
         sealed = version_side(lamp_arm, current, "v1", legacy_record=True)
-        result = compare(sealed, current_side(lamp_arm, current))
-        payload(result)
+        after = current_side(lamp_arm, current)
+        result = compare(sealed, after)
+        payload(result, reopen(result, sealed, after, TEST_FLOW))
         return time.process_time() - cpu, time.perf_counter() - wall, result
 
     runs = [run() for _ in range(3)]
