@@ -633,8 +633,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   new. (Source: SEC-004.)
 - **FR-050**: Simple cases, journeys and agent runs MUST have a fixed memory cap per suite, frozen by the dry run
   (FR-028). Outside F8 to F10, one case MUST run at a time. The runner MUST read each child's output up to a fixed
-  byte bound, and hold a round's scratch, kept examples and logs included, under a fixed total. At either limit the
-  step MUST stop, keep its bounded evidence, and leave each case whose checks weren't observed `incomplete`.
+  byte bound, and hold a round's scratch, kept examples and logs included, under a fixed total. At any limit, cap or
+  the deadline, the step MUST stop and keep its bounded evidence. A started case whose checks weren't observed is
+  `incomplete` and keeps any O2 failure it observed; work never started is `unrun`.
   (Source: SEC-005, SEC-006; harness CHK011.)
 
 ### Fuzz budgets

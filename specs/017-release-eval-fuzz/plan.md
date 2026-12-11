@@ -385,8 +385,8 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
    then.
 
 A round is complete when each step ran to its end within the 24-hour deadline. A step that stops early, or is
-still running at the deadline, is cleaned up under spec FR-049 and leaves its cases `unrun`, and the round's
-verdict is "incomplete".
+still running at the deadline, is cleaned up under spec FR-049. Its started cases with unobserved checks are
+`incomplete`, keeping any O2 failure, its unstarted work is `unrun` (FR-050), and the verdict is "incomplete".
 
 ### The agent tasks
 
@@ -528,7 +528,7 @@ write.
   cycle's process group, so an orphan is a finding before the cleanup hides it.
 - **Budgets that don't fit 24 hours.** The budgets are estimates. Mitigation: the dry run before rc.10 freezes
   them with 30% headroom, F1 samples its tools by risk when they still don't fit, and the 24-hour deadline leaves
-  anything unfinished `unrun` (lead question Q9).
+  anything unfinished `incomplete` or `unrun` (lead question Q9).
 
 ## Constitution Check (after design)
 
