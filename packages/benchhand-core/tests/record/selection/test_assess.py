@@ -383,6 +383,21 @@ def test_a_value_of_the_wrong_shape_gives_one_schema_finding_and_no_report(lamp_
     assert (finding.code, finding.path) == ("record.schema", "design/manufacturing/selection.yaml")
 
 
+def test_a_document_with_several_violations_gives_only_the_loaders_first_finding(lamp_arm: Path) -> None:
+    """SC-006: `selection.yaml` holding `{}` lacks both `status` and `candidates`. The loader reports each
+    violation; `assess()` returns exactly one finding, the loader's first."""
+    (lamp_arm / DESIGN / "manufacturing/selection.yaml").write_text("{}\n", encoding="utf-8")
+    loaded = read_typed(lamp_arm)
+    assert len(loaded.findings) >= 2, loaded.findings
+
+    found = run(lamp_arm)
+
+    assert found.report is None
+    assert found.findings == loaded.findings[:1]
+    [finding] = found.findings
+    assert (finding.code, finding.path) == ("record.schema", "design/manufacturing/selection.yaml")
+
+
 def test_a_record_of_an_unsupported_version_gives_one_finding_and_no_report(lamp_arm: Path) -> None:
     """`test_selection.py` lines 584 to 598: the record is refused by its version and not assessed."""
     product = lamp_arm / DESIGN / "product.yaml"

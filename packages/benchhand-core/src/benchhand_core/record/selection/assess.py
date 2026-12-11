@@ -110,9 +110,10 @@ def assess_record(record: Record) -> SelectionAssessment:
 
 
 def assess(root: Path) -> SelectionRun:
-    """The selection assessment of the project at `root`, or the loader's findings when its record fails its
-    contract or has an unsupported version. It takes no lock and writes nothing."""
+    """The selection assessment of the project at `root`, or the loader's first finding, in the loader's own
+    order, when its record fails its contract or has an unsupported version: a malformed document is one
+    finding, however many violations it holds. It takes no lock and writes nothing."""
     read = read_typed(root)
     if read.record is None:
-        return SelectionRun(None, read.findings)
+        return SelectionRun(None, read.findings[:1])
     return SelectionRun(assess_record(read.record))
