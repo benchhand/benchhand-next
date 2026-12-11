@@ -8,6 +8,7 @@ material, machine, supplier, number and source is a synthetic TST value invented
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -271,6 +272,22 @@ def judgement(root: Path, *, ready: bool = True) -> Judgement:
     read = read_typed(root)
     assert read.record is not None, read.findings
     return judge(context(read.record), ready=ready)
+
+
+def tree_digest(root: Path) -> dict[str, str]:
+    return {
+        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def read_only_judgement(root: Path) -> Judgement:
+    """`judgement(root)`, checking that the record tree is byte-identical after it (FR-006, SC-005)."""
+    before = tree_digest(root)
+    found = judgement(root)
+    assert tree_digest(root) == before, "the selection rules never write the record"
+    return found
 
 
 def rules_context(root: Path) -> Context:

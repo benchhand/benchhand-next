@@ -44,6 +44,7 @@ from .support import (
     material,
     prop,
     quantity,
+    read_only_judgement,
     requirement,
     results,
     set_use_case,
@@ -88,7 +89,7 @@ def assessed(
     )
     write_record(lamp_arm, fixture)
     set_use_case(lamp_arm, service_class=service, temperature=temperature)
-    return entry(judgement(lamp_arm), FIRST_PART, "printed")
+    return entry(read_only_judgement(lamp_arm), FIRST_PART, "printed")
 
 
 def outcome_of(found: SelectionCandidate, ident: str = "REQ-001") -> tuple[Outcome, str]:

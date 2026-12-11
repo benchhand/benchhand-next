@@ -13,7 +13,6 @@ Every case runs through `run`, which checks that the record tree is byte-identic
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 from collections.abc import Callable
@@ -53,20 +52,13 @@ from .support import (
     requirement,
     set_part,
     step,
+    tree_digest,
     write_record,
 )
 
 SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/selection-assessment.schema.json"
 STRENGTH = criterion("yield_strength", ">=", 100, "MPa")
 STIFFNESS = criterion("youngs_modulus", ">=", 2, "GPa")
-
-
-def tree_digest(root: Path) -> dict[str, str]:
-    return {
-        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted(root.rglob("*"))
-        if path.is_file()
-    }
 
 
 def run(root: Path) -> SelectionRun:
