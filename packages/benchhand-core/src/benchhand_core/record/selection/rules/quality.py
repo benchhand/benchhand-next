@@ -13,8 +13,8 @@ operating temperature and, for a production or safety-critical service, a design
   on the operating temperature is unknown while the use case states none;
 - a value passes a criterion only under the test conditions the criterion states (a conditioning, a test
   temperature, an elongation's gauge), and an elongation that states no gauge is unknown; a stated condition
-  the code cannot match to the value makes the result unknown, and a stated test temperature is never replaced
-  by the operating temperature;
+  the code cannot match to the value makes the result unknown, and a stated test temperature is checked as well
+  as the operating temperature, never in its place;
 - every recorded variant (conditioning, orientation) of the property must resolve and pass for a pass; one
   resolved variant that fails fails the criterion whatever the others are, and otherwise one that does not
   resolve, whose value is unknown or that straddles the limit leaves the result unknown.
@@ -116,14 +116,15 @@ CONDITIONING_WORDS = {
 @dataclass(frozen=True)
 class Terms:
     """What a property must be resolved under: the form the route gives the part; the operating temperature when
-    the property depends on it (the criterion's own test temperature when it states one), and whether the use case
-    leaves it unknown; whether a design allowable is needed (None: the policy is unresolved, the use case's service
-    class does not say); and the test conditions the criterion states, with the words of them that cannot be
-    matched."""
+    the property depends on it, and whether the use case leaves it unknown; the test temperature the criterion
+    states, which a value must cover as well, never instead; whether a design allowable is needed (None: the
+    policy is unresolved, the use case's service class does not say); and the other test conditions the criterion
+    states, with the words of them that cannot be matched."""
 
     form: materials_schema.Form | None
-    temperature: Quantity | None
+    operating: Quantity | None
     temperature_unknown: bool
+    tested: Quantity | None
     allowable: bool | None
     conditioning: frozenset[materials_schema.Conditioning] = frozenset()
     gauges: frozenset[materials_schema.Gauge] = frozenset()
@@ -219,8 +220,9 @@ def terms(ctx: Context, view: PartView, criterion: common_schema.Criterion) -> T
     conditions = stated_conditions(criterion)
     return Terms(
         form=FORM_OF_KIND.get(shaping_kind(view) or ""),
-        temperature=conditions.temperature or (operating if qualified else None),
-        temperature_unknown=qualified and operating is None and conditions.temperature is None,
+        operating=operating if qualified else None,
+        temperature_unknown=qualified and operating is None,
+        tested=conditions.temperature,
         allowable=needs_allowable(use_case) if "stress" in MATERIAL_PROPERTIES[name] else False,
         conditioning=conditions.conditioning,
         gauges=conditions.gauges,
@@ -239,13 +241,16 @@ def _orientation(prop: Property) -> str | None:
 
 
 def _temperature_gap(prop: Property, wanted: Terms) -> str | None:
-    if wanted.temperature is None:
-        return None
+    """Why the value's test temperature covers neither the operating temperature nor the criterion's stated one:
+    it must cover each that is known."""
     tested = prop.conditions.temperature
-    if isinstance(tested, common_schema.QuantityFact2) and covers(tested.value, wanted.temperature):
-        return None
     was = show(tested.value) if isinstance(tested, common_schema.QuantityFact2) else "an unstated temperature"
-    return f"tested at {was}, {show(wanted.temperature)} requested"
+    for asked in (wanted.operating, wanted.tested):
+        if asked is None:
+            continue
+        if not isinstance(tested, common_schema.QuantityFact2) or not covers(tested.value, asked):
+            return f"tested at {was}, {show(asked)} requested"
+    return None
 
 
 def _conditions_gap(prop: Property, wanted: Terms) -> str | None:
@@ -421,7 +426,7 @@ def _uncertainty(profile: MaterialProfile, basis: common_schema.Basis, name: str
     notes = [f"{basis.value} value from a {profile.level.value} profile"]
     if profile.typical_not_allowable:
         notes.append("typical, not a design allowable")
-    if wanted.temperature is None and name in TEMPERATURE_QUALIFIED:
+    if wanted.operating is None and name in TEMPERATURE_QUALIFIED:
         notes.append("the operating temperature is unknown, so the tested temperature governs")
     return "; ".join(notes)
 

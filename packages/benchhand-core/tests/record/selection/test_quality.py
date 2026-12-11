@@ -208,6 +208,32 @@ def test_an_unknown_operating_temperature_makes_a_strength_result_unknown(
 
 
 @pytest.mark.parametrize(
+    "operating, said",
+    [
+        (None, "the operating temperature is unknown"),
+        ((60, 60), "tested at 23..23 deg_C, 60..60 deg_C requested"),
+    ],
+)
+def test_a_stated_test_temperature_never_stands_in_for_the_operating_one(
+    lamp_arm: Path, operating: tuple[float, float] | None, said: str
+) -> None:
+    """The value was tested at 23 deg_C and the criterion states `dry, 23 deg_C`: that matches the stated test
+    temperature, but the part works at an unknown temperature, or at 60 deg_C, which the value does not cover."""
+    profile = grade_material(
+        "tst_polymer_c",
+        properties=[prop("yield_strength", quantity(40, "MPa"), temperature=(23, 23), orientation="XY")],
+    )
+    stated = criterion("yield_strength", ">=", 15, "MPa", conditions="dry, 23 deg_C")
+
+    found = assessed(lamp_arm, profile, [stated], temperature=operating)
+
+    outcome, reason = outcome_of(found)
+    assert outcome is Outcome.unknown
+    assert said in reason
+    assert found.status is Status13.conditional
+
+
+@pytest.mark.parametrize(
     "level, value, expected, said",
     [
         ("family", 40, Outcome.unknown, "family guidance"),
