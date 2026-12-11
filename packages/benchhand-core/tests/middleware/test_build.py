@@ -46,7 +46,7 @@ class Inputs:
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
 
-    def report_config(self, call: CallState) -> Envelope | None:
+    def report_config(self, call: CallState) -> None:
         return None
 
 
@@ -119,6 +119,16 @@ def test_the_shipped_registry_loads_with_the_real_wiring() -> None:
     assert set(registry.view(Surface.cli)) <= set(SHIPPED_TOOLS)
 
 
+def test_jobs_start_is_listed_only_behind_its_flag_and_the_other_jobs_tools_are_not_gated() -> None:
+    # Spec 014, FR-035: with jobs-start off, jobs.start is not listed; jobs.status, result and cancel don't wait on it.
+    off, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
+    on, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags={"jobs-start"})
+
+    assert "jobs.start" not in off.view(Surface.cli)
+    assert {"jobs.status", "jobs.result", "jobs.cancel"} <= set(off.view(Surface.cli))
+    assert "jobs.start" in on.view(Surface.cli)
+
+
 def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_flag(tmp_path: Path) -> None:
     off, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
     assert "flow.migrate" not in off.view(Surface.cli)
@@ -142,8 +152,11 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
         ("config.set", "bhn-4fhw"),
         ("env.doctor", "bhn-95yf"),
         ("env.setup", "bhn-wqqi"),
-        ("provider.trust", "bhn-kfd6"),
+        ("flow.impact", "bhn-wn9bm"),
+        ("provider.cli", "bhn-mol-psm3.3"),
+        ("provider.cli_admin", "bhn-mol-psm3.3"),
         ("rules.compile", "bhn-iby0"),
+        ("selection.assess", "bhn-299p8"),
     ],
 )
 def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
@@ -165,9 +178,11 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
 
 
 STUB_ARGUMENTS = {
-    "config.get": {"name": "jobs.result_max_bytes"},
-    "config.set": {"name": "jobs.result_max_bytes", "value": 1, "target": "user"},
-    "provider.trust": {"location": "providers/manifest.yaml"},
+    "config.get": {"name": "jobs.log_max_bytes"},
+    "config.set": {"name": "jobs.log_max_bytes", "value": 1, "target": "user"},
+    "flow.impact": {"since_version": "v2"},
+    "provider.cli": {"provider": "solver-calculix", "command": "probe"},
+    "provider.cli_admin": {"provider": "solver-calculix", "command": "rebuild"},
     "rules.compile": {"root": "design/rules"},
 }
 """The arguments a tool needs beyond an empty object, to pass its input schema."""
