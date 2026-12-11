@@ -25,7 +25,14 @@ from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.guidelines import digests_for
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
-from benchhand_core.record.rules.assembly import AssemblyTooLargeError, Inventory, refuse_too_large
+from benchhand_core.record.finding import pointer
+from benchhand_core.record.rules.assembly import (
+    AssemblyTooLargeError,
+    Inventory,
+    Occurrence,
+    refuse_too_large,
+)
+from benchhand_core.record.selection.occurrences import INTERFACES, Placement, occurrence_of
 
 DOMAINS = (
     "use_case",
@@ -465,10 +472,29 @@ class _Values:
             "geometry": {pn: self.part_values(pn).get("geometry") for pn in sorted(self.record.parts)},
         }
 
+    def _end_part(self, end: object) -> str | None:
+        """The part an interface end or an operation's `part` or `into` names: a PN as it is, and an `@occurrence`
+        through the occurrence resolver that selection and impact share (spec 013 FR-025, IR-068). None for any
+        other end, such as a descriptive word, and for an occurrence that resolves to no part or through a refused
+        inventory. The resolver's findings are dropped here; impact reports each unresolved reference."""
+        if not isinstance(end, str):
+            return None
+        if end in self.record.parts:
+            return end
+        if not end.startswith("@") or self.inventory is None or self.inventory.refused:
+            return None
+        found = occurrence_of(Placement(self.inventory, ()), end, pointer("interfaces"), path=INTERFACES)
+        return found.pn if isinstance(found, Occurrence) and found.pn in self.record.parts else None
+
+    def _interface_ends(self, interface: JsonMap) -> set[str]:
+        """The parts an interface's from, to and pair ends name."""
+        ends = (interface.get("from"), interface.get("to"), *items(interface.get("pair")))
+        return {pn for pn in map(self._end_part, ends) if pn is not None}
+
     def interfaces_of(self, pn: str) -> set[str]:
         found = set()
         for if_id, interface in self.record.interfaces.items():
-            members = {interface.get("from"), interface.get("to"), *items(interface.get("pair"))}
+            members = self._interface_ends(interface)
             members |= {mapping(s).get("PN") for s in items(_get(interface, "functional", "surfaces"))}
             if pn in members:
                 found.add(if_id)
@@ -490,12 +516,12 @@ class _Values:
         """impact.py:413."""
         parts = self.record.parts
         if key in self.record.interfaces:
-            interface = self.record.interfaces[key]
-            ends = (interface.get("from"), interface.get("to"), *items(interface.get("pair")))
-            return sorted({p for p in ends if isinstance(p, str) and p in parts})
+            return sorted(self._interface_ends(self.record.interfaces[key]))
         if key.startswith("op:"):
             op = next((o for o in self.operations if o.get("id") == key[3:]), {})
-            return sorted({p for p in (op.get("part"), op.get("into")) if isinstance(p, str) and p in parts})
+            return sorted(
+                {pn for pn in map(self._end_part, (op.get("part"), op.get("into"))) if pn is not None}
+            )
         if key in self.record.requirements:
             linked = sorted(pn for pn in parts if any(r.get("id") == key for r in self.requirements_for(pn)))
             return linked or sorted(parts)
