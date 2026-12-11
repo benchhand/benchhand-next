@@ -69,20 +69,20 @@ def _same_provider(operation: part_schema.Operation, step: Step) -> bool:
 
 def _purchase(view: PartView) -> Purchase | None:
     """The purchase criteria of the bought item: the candidate step's own when it carries any, for a declared or a
-    proposed part. Only a step with none falls back to the part record's, and only on the record's own route and
-    from the same provider (or both naming none); a purchased alternative never borrows the recorded item's
-    grade."""
+    proposed part. Only a step with none falls back to the part record's, and only when that is unambiguous: the
+    record's own route and material, exactly one purchased step on each side, and the same provider (or both
+    naming none). A purchased alternative never borrows the recorded item's grade."""
     own = next((s.purchase for s in view.cpart.route if s.purchase is not None), None)
     if own is not None or view.cpart.proposed is not None or not recorded_route(view):
         return own
     intent = view.part.intent if view.part is not None else None
     if intent is None or not isinstance(intent.route, part_schema.Route):
         return None
-    recorded = next((op for op in intent.route.root if op.kind.root == "purchased" and op.purchase), None)
-    bought = next((s for s in view.cpart.route if s.kind.root == "purchased"), None)
-    if recorded is None or bought is None or not _same_provider(recorded, bought):
+    recorded = [op for op in intent.route.root if op.kind.root == "purchased"]
+    bought = [s for s in view.cpart.route if s.kind.root == "purchased"]
+    if len(recorded) != 1 or len(bought) != 1 or not _same_provider(recorded[0], bought[0]):
         return None
-    return recorded.purchase
+    return recorded[0].purchase
 
 
 def _purchase_gaps(purchase: Purchase | None, *, proposed: bool) -> list[str]:

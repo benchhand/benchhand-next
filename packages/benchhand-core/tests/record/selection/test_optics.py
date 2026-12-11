@@ -349,6 +349,55 @@ def test_a_purchased_step_borrows_the_recorded_grade_only_from_the_same_provider
     assert [e.outcome for e in results(bought, "see_through")] == [expected]
 
 
+@pytest.mark.parametrize("graded_first", [False, True])
+def test_a_purchased_step_borrows_no_recorded_grade_when_the_purchase_is_ambiguous(
+    lamp_arm: Path, graded_first: bool
+) -> None:
+    """The record buys twice: an outsourced blank whose grade is unknown, and a local window with the grade,
+    after the blank or before it. The candidate buys locally and then outsourced, so with the blank first its
+    providers are the record's reversed. Either way, which bought item has the grade is ambiguous, so none is
+    lent."""
+    blank = {
+        "id": "buy_blank",
+        "kind": "purchased",
+        "title": "Buy the blank",
+        "provider": "outsourced",
+        "purchase": PURCHASE | {"optical": {"status": "unknown", "reason": "no grade stated"}},
+    }
+    window = {
+        "id": "buy",
+        "kind": "purchased",
+        "title": "Buy the window",
+        "provider": "local",
+        "purchase": PURCHASE,
+    }
+
+    def buy_twice(data: dict[str, Any]) -> None:
+        data["intent"]["material_profile"] = "tst_clear_bar"
+        data["intent"]["route"] = [window, blank] if graded_first else [blank, window]
+
+    fixture = window_candidates()
+    fixture.candidates = [
+        candidate(
+            "bought",
+            [
+                cpart(
+                    FIRST_PART,
+                    "tst_clear_bar",
+                    step("purchased", None, "local"),
+                    step("purchased", None, "outsourced"),
+                )
+            ],
+        )
+    ]
+    write_record(lamp_arm, fixture)
+    set_part(lamp_arm, FIRST_PART, make_transparent(buy_twice))
+
+    bought = entry(judgement(lamp_arm), FIRST_PART, "bought")
+
+    assert [e.outcome for e in results(bought, "see_through")] == [Outcome.unknown]
+
+
 def printed_window(**override: object) -> Fixture:
     """One printed candidate with an authored pass, so the part's transparency is the only thing under test."""
     fixture = Fixture(
