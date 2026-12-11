@@ -192,12 +192,15 @@ def current_side(root: Path, record: Record) -> Side | NoSide:
 def current_read_side(root: Path, read: RecordRead) -> Side | NoSide:
     """The current record of the project at `root` as `read_record` read it. When the selection document alone
     did not read, the side is formed from the rest and names it `unread`: no fingerprint domain reads the
-    selection, so only the selection is not compared (FR-070). Any other error gives no side."""
+    selection, so only the selection is not compared (FR-070). Any other error gives no side, and a side that then
+    fails to form still names the selection among its findings."""
     findings = tuple(found for failure in read.errors for found in failure.findings())
     if any(found.path != _SELECTION for found in findings):
         return NoSide(findings)
     found = current_side(root, replace(read, errors=[]).record())
-    return replace(found, unread=findings) if isinstance(found, Side) else found
+    if isinstance(found, Side):
+        return replace(found, unread=findings)
+    return replace(found, findings=(*findings, *found.findings))
 
 
 def _is_label(version: str) -> bool:

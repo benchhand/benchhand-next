@@ -153,28 +153,30 @@ def _operation_references(record: Record) -> Iterator[_Reference]:
                 yield ASSEMBLY, pointer("operations", index, key), end, None
 
 
-def _unresolved(side: Side, label: str) -> Iterator[Finding]:
+def _unresolved(side: Side, label: str) -> Iterator[tuple[str | None, Finding]]:
     """One `selection.occurrence_unresolved` finding on each reference the fingerprints of `side` resolve that
     names no occurrence, through the resolver selection reads (FR-025, IR-068). Each is qualified by `label`, the
-    side, and lies under the snapshot folder of a sealed side."""
+    side, and lies under the snapshot folder of a sealed side. Each comes with the PN the reference must be an
+    occurrence of, which tells two lookups of one reference apart."""
     placed = Placement(side.inventory, ())
     for path, at, ref, pn in (*_interface_references(side.record), *_operation_references(side.record)):
         resolved = occurrence_of(placed, ref, at, path=path, pn=pn)
         if not isinstance(resolved, Occurrence):
             for found in resolved:
-                yield side.located(found.model_copy(update={"message": f"{label} side: {found.message}"}))
+                yield pn, side.located(found.model_copy(update={"message": f"{label} side: {found.message}"}))
 
 
 def _unresolved_references(before: Side | NoSide, after: Side | NoSide) -> tuple[Finding, ...]:
     """The unresolved references of each side that was read, each reported once: a reference at the same path
-    and pointer on both sides, as two in-process records name it, is reported as the current side's."""
+    and pointer on both sides, as two in-process records name it, is reported as the current side's, unless the
+    two sides require it to be an occurrence of different parts."""
     found = [
         *(_unresolved(after, "current") if isinstance(after, Side) else ()),
         *(_unresolved(before, "earlier") if isinstance(before, Side) else ()),
     ]
-    once: dict[tuple[str | None, str | None, str | None], Finding] = {}
-    for item in found:
-        once.setdefault((item.path, item.pointer, item.subject), item)
+    once: dict[tuple[str | None, str | None, str | None, str | None], Finding] = {}
+    for pn, item in found:
+        once.setdefault((item.path, item.pointer, item.subject, pn), item)
     return tuple(once.values())
 
 
@@ -229,9 +231,13 @@ def _unread_inputs(unread: Iterable[Finding], read: Sequence[Side]) -> tuple[Unr
     """Each input the findings of an unread side or document name, with the subjects it might affect on the sides
     that were read: the decision-bearing parts for the selection document, and every subject for any other input
     (FR-070)."""
-    decided = sorted(set().union(*(_decided_parts(side.record) for side in read)))
-    every = sorted(set(decided).union(*(side.fingerprints() for side in read)))
     paths = dict.fromkeys(found.path for found in unread if found.path)
+    if not paths:
+        return ()
+    decided = sorted(set().union(*(_decided_parts(side.record) for side in read)))
+    every: list[str] = []
+    if not all(path.endswith(_SELECTION_INPUT) for path in paths):
+        every = sorted(set(decided).union(*(side.fingerprints() for side in read)))
     return tuple(
         UnreadInput(path, tuple(decided if path.endswith(_SELECTION_INPUT) else every)) for path in paths
     )

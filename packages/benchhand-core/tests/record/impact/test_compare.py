@@ -86,6 +86,7 @@ ports it or the reason it has none. "same name" is a test of this module under t
 from __future__ import annotations
 
 import copy
+import os
 import shutil
 import time
 from collections.abc import Callable
@@ -1379,6 +1380,28 @@ def test_an_unreadable_current_selection_alone_leaves_the_rest_of_the_comparison
     assert result.carry_forward == readable.carry_forward != ()
     assert (result.changed, result.stale_obligations) == (readable.changed, readable.stale_obligations)
     assert {found.path for found in result.findings} == {f"design/{SELECTION}"}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_a_current_selection_and_model_that_do_not_read_are_both_named(lamp_arm: Path) -> None:
+    """FR-070 and the contract's `incomplete`: when the selection and a model source both fail to read, the
+    comparison names both inputs, not only the one that stopped the side forming."""
+    built_with_ledger(lamp_arm)
+    earlier = sealed_v1(lamp_arm, load_record(lamp_arm))
+    (lamp_arm / "design" / SELECTION).write_text("status: [not, a, status\n", encoding="utf-8")
+    model = lamp_arm / "design/parts/LMP-0001/model.py"
+    model.chmod(0)
+    try:
+        current = current_read_side(lamp_arm, read_record(lamp_arm))
+    finally:
+        model.chmod(0o644)
+    assert isinstance(current, NoSide)
+    result = compared(lamp_arm, earlier, current)
+    assert result.status == "incomplete"
+    assert {entry.input for entry in result.incomplete} == {
+        f"design/{SELECTION}",
+        "design/parts/LMP-0001/model.py",
+    }
 
 
 def test_a_broken_current_inventory_is_incomplete_and_names_every_subject(lamp_arm: Path) -> None:
