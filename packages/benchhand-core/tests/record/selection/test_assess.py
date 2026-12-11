@@ -200,6 +200,34 @@ def test_a_ready_use_case_lets_a_final_candidate_be_the_final_primary(lamp_arm: 
     assert (decision.recommendation.primary, decision.recommendation.conditional) == ("machined", False)
 
 
+def test_a_must_requirement_on_a_renamed_occurrence_keeps_the_recommendation_conditional(
+    lamp_arm: Path,
+) -> None:
+    """A must requirement scoped to a PN and an occurrence that no longer resolves (it was renamed) is never
+    dropped: whether it is on the candidate part is unknown, so the candidate and the recommendation are
+    conditional, even with a ready use case, every other constraint met and an authored pass on it."""
+    chosen = machined("machined", FIRST_PART, "pass")
+    chosen["evaluations"].append(evaluation("REQ-003", "pass", STRENGTH))
+    fixture = bracket(chosen)
+    renamed = requirement(
+        "REQ-003", subjects=[{"PN": FIRST_PART, "occurrence": "@renamed-away"}], acceptance=[STRENGTH]
+    )
+    fixture.requirements.append(renamed)
+    write_record(lamp_arm, fixture)
+    ready_use_case(lamp_arm)
+
+    found = run(lamp_arm)
+
+    assert found.report is not None, found.findings
+    assert found.report.use_case.ready is True
+    [decision] = found.report.decisions
+    [entry] = decision.candidates
+    assert (entry.id, entry.status) == ("machined", Status13.conditional)
+    assert (decision.recommendation.primary, decision.recommendation.conditional) == ("machined", True)
+    assert "REQ-003" in decision.recommendation.reason
+    assert "selection.occurrence_unresolved" in {f.code for f in found.report.findings}
+
+
 @pytest.mark.parametrize("flag", ["material_to_choice", "safety_relevant"])
 def test_an_open_question_material_to_the_choice_or_safety_keeps_the_recommendation_conditional(
     lamp_arm: Path, flag: str
