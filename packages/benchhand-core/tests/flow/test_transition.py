@@ -277,6 +277,28 @@ def test_the_release_decision_with_no_transition_is_approved(lamp_arm: Path, flo
     assert _approved_on(context, "release", None)
 
 
+def test_a_decision_with_no_transition_does_not_approve_a_non_release_gate_on_no_edge(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    # FR-017, FR-057: only the release gate, on no edge at the last stage, is approved with no transition. A
+    # variant gate the flow puts on no edge approves nothing, in the activation's gates and as prev_human_gate.
+    edgeless_variant = replace(
+        flow,
+        flow=flow.flow.model_copy(
+            update={"edges": [edge for edge in flow.flow.edges if edge.gate != "variant"]}
+        ),
+    )
+    _decide(lamp_arm, 11, "variant", "approved", version=None, stage="concept")
+    context = _derive(lamp_arm, edgeless_variant, NoLateFacts())
+    activation = gate_activation(context, "layout_freeze", edge=("layout", "parts"))
+    item = next(item for item in activation.gates.items if item.id == "variant")
+    previous = activation.prev_human_gate
+
+    assert {gate.id: gate for gate in context.gates}["variant"].state == "approved"
+    assert not item.approved
+    assert previous is not None and (previous.id, previous.approved) == ("variant", False)
+
+
 def _with_edge(flow: LoadedFlow, edge: dict[str, str]) -> LoadedFlow:
     """`flow` with one more declared edge."""
     return replace(

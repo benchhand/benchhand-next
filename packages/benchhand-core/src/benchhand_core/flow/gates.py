@@ -20,8 +20,8 @@ records and the results again.
 A gate is approved for an edge only by a decision for that edge (spec 012, FR-017): a derived gate keeps the
 transition of the decision it rests on, and reads approved only when that transition is one of the edges it is judged
 on. A gate decision with no transition, the `record/decision` 2.0.0 shape, keeps its state in the gate's history and
-approves no edge (FR-063). Only a gate on no edge, the release gate, is approved by a decision with no transition
-(FR-054).
+approves no edge (FR-063). Only the release gate, on no edge at the last stage (FR-057), is approved by a decision
+with no transition (FR-054); any other gate on no edge approves nothing.
 """
 
 from __future__ import annotations
@@ -77,8 +77,8 @@ Edge = tuple[str, str]
 class DerivedGate:
     """One gate's derived state, and the decision it rests on: None for an open gate and for a pending VOID.
     `transition` is that decision's edge, None when it names none. `edges` are the transitions that approve the
-    gate: its declared edges, `{None}` for a gate on no edge, and only the judged edge in a gate activation
-    (`judged_on`)."""
+    gate: its declared edges, `{None}` for the release gate on no edge, the empty set for any other gate on no edge,
+    and only the judged edge in a gate activation (`judged_on`)."""
 
     id: str
     kind: Kind
@@ -199,15 +199,24 @@ def _no_full_step(kind: Kind, decision: GateDecision) -> bool:
 
 
 _NO_EDGE: frozenset[Edge | None] = frozenset({None})
+_RELEASE_STAGE = STAGES[-1]
 
 
 def _declared_edges(flow: LoadedFlow) -> dict[str, frozenset[Edge | None]]:
-    """Each gate's declared edges, by gate id; a gate on no edge is absent."""
+    """Each gate's declared edges, by gate id. Only the release gate, on no edge at the last stage (FR-057), takes
+    `{None}`; any other gate on no edge takes the empty set and approves nothing (FR-017)."""
     edges: dict[str, set[Edge | None]] = {}
     for edge in flow.flow.edges:
         if edge.gate is not None:
             edges.setdefault(edge.gate, set()).add((edge.from_.value, edge.to.value))
-    return {gate: frozenset(found) for gate, found in edges.items()}
+    return {
+        gate.id: frozenset(edges[gate.id])
+        if gate.id in edges
+        else _NO_EDGE
+        if gate.stage is _RELEASE_STAGE
+        else frozenset()
+        for gate in flow.flow.gates
+    }
 
 
 def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, DerivedGate]:
@@ -222,7 +231,7 @@ def _replay(flow: LoadedFlow, record: Record, cel: FlowCel) -> dict[str, Derived
             kind=Kind(gate.kind),
             stage=gate.stage,
             state="open",
-            edges=edges.get(gate.id, _NO_EDGE),
+            edges=edges[gate.id],
         )
         for gate in flow.flow.gates
     }
