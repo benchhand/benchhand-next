@@ -4,7 +4,7 @@
 
 """Spec 013's fixed bounds of ``recheck.stamp`` and ``recheck.verify`` (FR-041, FR-048, FR-052, FR-061, FR-072;
 ADR-0024, amendment). Each is a constant, not a setting. The values are estimates that the spec's review gate
-measures. Stamp and verify are not built yet (B6); the project lock keeps its own bounded wait (ADR-0026)."""
+measures. Verify is not built yet (B6); the project lock keeps its own bounded wait (ADR-0026)."""
 
 from __future__ import annotations
 
