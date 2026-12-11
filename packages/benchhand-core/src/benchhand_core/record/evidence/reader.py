@@ -68,7 +68,13 @@ from benchhand_core.record.evidence.guideline_files import discover as discover_
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM, safe_name
 from benchhand_core.record.evidence.paths import SEALED_ROOT, PathQuery, disposition_queries, entry_queries
-from benchhand_core.record.evidence.source import FileReader, FileSource, SealedNotReadError, WorkingTree
+from benchhand_core.record.evidence.source import (
+    UNLISTED,
+    FileReader,
+    FileSource,
+    SealedNotReadError,
+    WorkingTree,
+)
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
@@ -561,23 +567,27 @@ def _file_state(source: FileSource, path: str) -> FileState:
         return FileState(problem="does not read")
 
 
-def _sources(source: FileSource, *, strict: bool = False) -> tuple[list[str], bool]:
-    """(every file below the sources directory (evidence.py:1306-1313), whether the walk met an unsafe name). `strict`
-    raises OSError for a folder that does not read, which the default walk skips. A sources directory that
-    resolves outside the project, or can't be resolved, is not listed: it is itself the one path returned,
-    which the inventory then refuses. A file or folder whose name `safe_name` refuses is not listed or entered;
-    the walk reports it, and `_acceptance_files` records `UNSAFE_SOURCE`, which the inventory refuses."""
+def _sources(source: FileSource, *, strict: bool = False) -> tuple[list[str], bool, list[str]]:
+    """(every file below the sources directory (evidence.py:1306-1313), whether the walk met an unsafe name, the
+    folders below it that exist and do not list, which the inventory then refuses). `strict` raises OSError for
+    such a folder instead. A sources directory that resolves outside the project, or can't be resolved, is not
+    listed: it is itself the one path returned, which the inventory then refuses. A file or folder whose name
+    `safe_name` refuses is not listed or entered; the walk reports it, and `_acceptance_files` records
+    `UNSAFE_SOURCE`, which the inventory refuses."""
     found: list[str] = []
     unsafe = False
+    unlisted: list[str] = []
     try:
-        for rel, folders, names in source.walk(SOURCES_DIR, strict=strict):
+        for rel, folders, names in source.walk(SOURCES_DIR, unlisted.append):
             refused = [name for name in (*folders, *names) if not safe_name(name)]
             folders[:] = [name for name in folders if safe_name(name)]
             found += [f"{rel}/{name}" for name in names if safe_name(name)]
             unsafe = unsafe or bool(refused)
     except PathOutsideRootError:
-        return [SOURCES_DIR], False
-    return found, unsafe
+        return [SOURCES_DIR], False, []
+    if strict and unlisted:
+        raise OSError(f"{unlisted[0]} {UNLISTED}")
+    return found, unsafe, unlisted
 
 
 def ledger_queries(record: RecordView) -> set[PathQuery]:
@@ -629,12 +639,13 @@ def _acceptance_files(
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
     that exist and every file below the sources directory (`strict` as _sources). A bundle manifest packet
     collection read is taken from that read, not opened again (FR-039)."""
-    sources, unsafe = _sources(source, strict=strict)
+    sources, unsafe, unlisted = _sources(source, strict=strict)
     wanted = cited_paths(record, collected.bound) | set(LEDGER_FILES) | set(sources)
     read = collected.manifests
     files = {path: read[path] if path in read else _file_state(source, path) for path in sorted(wanted)}
     if unsafe:
         files[UNSAFE_SOURCE] = FileState(problem=UNSAFE_PROBLEM)
+    files.update({folder: FileState(problem=UNLISTED) for folder in unlisted})
     return {
         path: state
         for path, state in files.items()

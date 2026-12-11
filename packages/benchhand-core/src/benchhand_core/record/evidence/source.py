@@ -21,7 +21,7 @@ import hashlib
 import os
 import posixpath
 import stat
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
@@ -65,12 +65,15 @@ class FileSource(FileReader, Protocol):
         enters the inventory; any other file streamed, with no size limit."""
         ...
 
-    def walk(self, folder: str, /, *, strict: bool) -> Iterator[tuple[str, list[str], list[str]]]:
+    def walk(
+        self, folder: str, /, onerror: Callable[[str], None]
+    ) -> Iterator[tuple[str, list[str], list[str]]]:
         """`os.walk` below the project folder `folder`, top down, with `followlinks=False`: each folder as its
         project path, the names of the folders and of the other entries in it. The caller prunes the list of
         folders to keep a folder from being entered. A link to a folder is listed as a folder and not entered.
-        A folder that does not exist holds nothing; one that does not list is skipped, or with `strict` raises
-        its OSError. PathOutsideRootError when `folder` resolves outside the project or can't be resolved."""
+        A folder that does not exist holds nothing; one that exists and does not list (`folder` a file
+        included) is not yielded, and `onerror` is called with its project path. PathOutsideRootError when
+        `folder` resolves outside the project or can't be resolved."""
         ...
 
     def is_link(self, path: str, /) -> bool:
@@ -80,6 +83,10 @@ class FileSource(FileReader, Protocol):
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         """Where each cited path lies and whether the path rules accept it."""
         ...
+
+
+UNLISTED = "does not list"
+"""Why a folder that exists is not read: it cannot be listed."""
 
 
 class SealedNotReadError(OSError):
@@ -141,14 +148,20 @@ class WorkingTree:
             return self._hw().names(path)
         return sorted(os.listdir(inside(self.root, path)))
 
-    def walk(self, folder: str, /, *, strict: bool) -> Iterator[tuple[str, list[str], list[str]]]:
+    def walk(
+        self, folder: str, /, onerror: Callable[[str], None]
+    ) -> Iterator[tuple[str, list[str], list[str]]]:
         try:
             inside(self.root, folder)
         except OSError as error:  # a path that can't be resolved is refused as one that leaves the project
             raise PathOutsideRootError(folder) from error
-        for directory, folders, names in os.walk(
-            self.root / folder, onerror=_raise_unless_missing if strict else None, followlinks=False
-        ):
+
+        def unlisted(error: OSError) -> None:
+            if not isinstance(error, FileNotFoundError):  # a folder removed during the walk held nothing
+                listed = self.root / folder if error.filename is None else Path(os.fsdecode(error.filename))
+                onerror(listed.relative_to(self.root).as_posix())
+
+        for directory, folders, names in os.walk(self.root / folder, onerror=unlisted, followlinks=False):
             yield Path(directory).relative_to(self.root).as_posix(), folders, names
 
     def is_link(self, path: str) -> bool:
@@ -156,13 +169,6 @@ class WorkingTree:
 
     def verdicts(self, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
         return judge_all(self.root, queries)
-
-
-def _raise_unless_missing(error: OSError) -> None:
-    """os.walk's onerror for a walk that fails closed: a folder that does not read stops it; a folder that does
-    not exist (the sources directory, or one removed during the walk) holds nothing."""
-    if not isinstance(error, FileNotFoundError):
-        raise error
 
 
 # A stand-in project folder for the lexical location rule: a cited path is judged inside the project only when
@@ -215,7 +221,9 @@ class FixedFiles:
             raise NotADirectoryError(path)
         raise FileNotFoundError(path)
 
-    def walk(self, folder: str, /, *, strict: bool) -> Iterator[tuple[str, list[str], list[str]]]:
+    def walk(
+        self, folder: str, /, onerror: Callable[[str], None]
+    ) -> Iterator[tuple[str, list[str], list[str]]]:
         pending = [folder]
         while pending:
             current = pending.pop(0)
@@ -224,8 +232,7 @@ class FixedFiles:
             except FileNotFoundError:
                 continue
             except OSError:
-                if strict:
-                    raise
+                onerror(current)
                 continue
             folders = [name for name in names if self.kind(f"{current}/{name}") == "folder"]
             yield current, folders, [name for name in names if name not in folders]

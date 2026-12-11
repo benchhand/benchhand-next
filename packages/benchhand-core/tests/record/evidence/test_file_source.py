@@ -182,8 +182,8 @@ class EditingWhileRead:
     def names(self, path: str, /) -> list[str]:
         return self.inner.names(path)
 
-    def walk(self, folder: str, /, *, strict: bool) -> Any:
-        return self.inner.walk(folder, strict=strict)
+    def walk(self, folder: str, /, onerror: Callable[[str], None]) -> Any:
+        return self.inner.walk(folder, onerror)
 
     def is_link(self, path: str, /) -> bool:
         return self.inner.is_link(path)
@@ -224,6 +224,60 @@ def test_a_fixed_source_over_an_emptied_working_tree_still_assesses(project: Pat
 
 
 SOURCES = "design/manufacturing/sources"
+
+
+CURVES = f"{SOURCES}/curves"
+
+
+class UnlistedFolder(FixedFiles):
+    """Fixed files, one folder of which exists and does not list."""
+
+    def __init__(self, files: dict[str, bytes], unlisted: str) -> None:
+        super().__init__(files)
+        self.unlisted = unlisted
+
+    def names(self, path: str) -> list[str]:
+        if path == self.unlisted:
+            raise PermissionError(13, "Permission denied")
+        return super().names(path)
+
+
+def assert_unlisted_refused(root: Path, source: FileSource | None, folder: str) -> None:
+    """No digest forms beside the folder `folder` that does not list, in the assessment or the strict digest."""
+    record = load_record(root)
+    acceptance = assessment_of(root, source)["acceptance"]
+    if source is None:
+        digest = version_digest(root, record, "v1", legacy_record=True)
+    else:
+        digest = version_digest_from(source, record, "v1")
+
+    assert acceptance["status"] == "refused"
+    assert f"{folder} does not list" in acceptance["reason"].split("; ")
+    assert digest == VersionDigest(refusal=DigestRefusal.UNFORMED)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
+def test_a_sources_folder_the_working_tree_does_not_list_refuses_the_acceptance(project: Path) -> None:
+    (project / CURVES).chmod(0)
+    try:
+        assert_unlisted_refused(project, None, CURVES)
+    finally:
+        (project / CURVES).chmod(0o755)
+
+
+def test_a_sources_folder_a_fixed_source_does_not_list_refuses_the_acceptance(project: Path) -> None:
+    assert_unlisted_refused(project, UnlistedFolder(files_of(project), CURVES), CURVES)
+
+
+def test_a_sources_path_that_is_a_file_refuses_the_acceptance(project: Path) -> None:
+    for path in sorted((project / SOURCES).rglob("*"), reverse=True):
+        path.unlink() if path.is_file() else path.rmdir()
+    (project / SOURCES).rmdir()
+    (project / SOURCES).write_text("not a folder\n", encoding="utf-8")
+    held = {path: data for path, data in files_of(project).items() if not path.startswith(f"{SOURCES}/")}
+
+    assert_unlisted_refused(project, None, SOURCES)
+    assert_unlisted_refused(project, FixedFiles(held), SOURCES)
 
 
 def test_a_linked_source_takes_the_text_cap_of_the_file_it_resolves_to(project: Path) -> None:
@@ -314,8 +368,8 @@ class Unreadable:
     def names(self, path: str, /) -> list[str]:
         return self.inner.names(path)
 
-    def walk(self, folder: str, /, *, strict: bool) -> Any:
-        return self.inner.walk(folder, strict=strict)
+    def walk(self, folder: str, /, onerror: Callable[[str], None]) -> Any:
+        return self.inner.walk(folder, onerror)
 
     def is_link(self, path: str, /) -> bool:
         return self.inner.is_link(path)
@@ -434,12 +488,12 @@ def test_fixed_files_refuse_as_the_working_tree_does() -> None:
 def test_fixed_files_walk_prunes_like_os_walk() -> None:
     fixed = FixedFiles({**FILES, "design/sub/deep/c.txt": b"c"})
     seen = []
-    for folder, folders, names in fixed.walk("design", strict=True):
+    for folder, folders, names in fixed.walk("design", pytest.fail):
         seen.append((folder, sorted(folders), names))
         folders[:] = [name for name in folders if name != "deep"]
 
     assert seen == [("design", ["sub"], ["a.txt"]), ("design/sub", ["deep"], ["b.txt"])]
-    assert list(fixed.walk("design/none", strict=True)) == []
+    assert list(fixed.walk("design/none", pytest.fail)) == []
 
 
 def test_fixed_files_judge_citations_as_the_working_tree_does_without_git(project: Path) -> None:
