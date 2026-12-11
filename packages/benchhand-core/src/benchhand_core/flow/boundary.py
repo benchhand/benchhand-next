@@ -346,7 +346,7 @@ class WriteSession:
         self._refuse_link(old_path)
         self._refuse_unplain_index()
         with RecordTransaction(at, lock=self.lock) as transaction:
-            path, text = self._boundary.writer.render(decision)
+            path, text = self._boundary.writer.render_update(decision)
             _check_decision_path(path, decision.id)
             if path == old_path:
                 transaction.write(path, text)

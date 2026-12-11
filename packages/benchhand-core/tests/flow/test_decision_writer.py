@@ -1,0 +1,308 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The flow engine's decision writer, `FlowDecisionWriter`, through the write boundary (spec 012, AP-1, FR-005 to
+FR-008, FR-012, FR-015, FR-032, FR-044, FR-054; bead `bhn-pu2`).
+
+The numbering, naming, directory, refusal, round-trip and index cases are the prototype's
+`reference/skills/cad-record/tests/test_decision_records.py`, by the same names, run against the version 3 shape:
+a decision is a typed front matter and a body, and `WriteBoundary` gives it its number and writes it with the
+index in one record transaction."""
+
+from __future__ import annotations
+
+import datetime
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts.models.record.decision_schema import DesignDecision, GateDecision
+from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
+from benchhand_core.flow.decision_index import INDEX_PATH
+from benchhand_core.flow.decision_writer import FlowDecisionWriter
+from benchhand_core.flow.decisions import DecisionUpdate, slug_of, update_decision
+from benchhand_core.flow.findings import CONFLICT, EVIDENCE_DIGEST_MISSING, TRANSITION_MISSING
+from benchhand_core.record import documents, store
+from benchhand_core.record.formats import join_front_matter
+from benchhand_core.record.model import Decision, as_json
+
+DECISIONS = documents.DECISIONS_DIR
+DIGEST = "ab" * 32
+DAY = datetime.date(2026, 10, 26).isoformat()
+BODY = "# Press-fit pivot pins\n\n## Context and Problem Statement\n\nEach pin has clearance to every part.\n"
+EDGE = {"from": "layout", "to": "parts"}
+
+
+def design(title: str = "Press-fit pivot pins", **front: Any) -> Decision:
+    """A design decision; its id is a placeholder, which the boundary replaces with the number it allocates."""
+    fields = {"id": "DR-001", "kind": "design", "title": title, "date": DAY, "status": "accepted"} | front
+    return Decision(slug_of(title), DesignDecision.model_validate(fields), BODY)
+
+
+def gate(**front: Any) -> Decision:
+    fields = {
+        "id": "DR-001",
+        "kind": "gate",
+        "title": "Layout freeze of v3",
+        "date": DAY,
+        "status": "approved",
+        "gate": "layout_freeze",
+        "stage": "layout",
+        "version": "v3",
+        "transition": EDGE,
+        "evidence_sha256": DIGEST,
+        "approval": {"channel": "chat", "by": "the user", "quote": "Yes, freeze the layout."},
+    } | front
+    fields = {key: value for key, value in fields.items() if value is not None}
+    return Decision("layout-freeze-of-v3", GateDecision.model_validate(fields), BODY)
+
+
+def boundary(root: Path, writer: FlowDecisionWriter | None = None) -> WriteBoundary:
+    return WriteBoundary(root, writer or FlowDecisionWriter())
+
+
+def write(root: Path, decision: Decision, writer: FlowDecisionWriter | None = None) -> WriteOutcome:
+    with boundary(root, writer).write([]) as session:
+        return session.commit(decision, {})
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    """Every file of the project but its state folder `.benchhand/`, by relative path."""
+    found = {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+    return {path: data for path, data in found.items() if not path.startswith(".benchhand/")}
+
+
+def names(root: Path) -> list[str]:
+    return sorted(path.name for path in (root / DECISIONS).glob("DR-*.md"))
+
+
+def plant(root: Path, file_name: str, decision: Decision) -> None:
+    """A decision file put in place by hand, as an editor or an earlier tool would leave it."""
+    path = root / DECISIONS / file_name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(join_front_matter(as_json(decision.front), decision.body), encoding="utf-8")
+
+
+def index_rows(root: Path) -> list[str]:
+    return [
+        line
+        for line in (root / INDEX_PATH).read_text(encoding="utf-8").splitlines()
+        if line.startswith("| [DR-")
+    ]
+
+
+@pytest.fixture
+def empty(tmp_path: Path) -> Path:
+    """A project folder with no record at all."""
+    root = tmp_path / "project"
+    root.mkdir()
+    return root
+
+
+# --- numbering and naming (FR-006) ---------------------------------------------------------------------------
+
+
+def test_the_first_record_is_numbered_one_and_named_after_its_title(empty: Path) -> None:
+    outcome = write(empty, design())
+
+    assert outcome.findings == () and outcome.decision_id == "DR-001"
+    assert (empty / DECISIONS / "DR-001-press-fit-pivot-pins.md").is_file()
+
+
+def test_numbers_continue_after_the_highest_existing_record(empty: Path) -> None:
+    write(empty, design("Use aluminium"))
+    second = write(empty, design("Use steel"))
+    assert second.decision_id == "DR-002" and names(empty)[-1] == "DR-002-use-steel.md"
+
+    plant(empty, "DR-010-old.md", design("Old", id="DR-010"))
+    assert write(empty, design("Use brass")).decision_id == "DR-011"  # a gap is never reused
+
+
+@pytest.mark.parametrize(
+    ("landing", "code"),
+    [("DR-001-press-fit-pivot-pins.md", CONFLICT), ("DR-001-other.md", "decision.duplicate")],
+    ids=["the decision's own file name", "another file name with the same id"],
+)
+def test_an_explicit_number_that_is_taken_is_refused_and_the_record_stays(
+    empty: Path, landing: str, code: str
+) -> None:
+    """The boundary gives the number, so a number is taken only by a file that lands after the allocation: one at
+    the decision's own file name, or at another name with the same id. The write is refused and the file that landed
+    stands."""
+    landed = empty / DECISIONS / landing
+    saved = join_front_matter(as_json(design("Saved by hand").front), BODY)
+
+    class Landing(FlowDecisionWriter):
+        def render(self, decision: Decision) -> tuple[str, str]:
+            landed.parent.mkdir(parents=True, exist_ok=True)
+            landed.write_text(saved, encoding="utf-8")
+            return super().render(decision)
+
+    outcome = write(empty, design(), Landing())
+
+    assert not outcome.written and [finding.code for finding in outcome.findings] == [code]
+    assert names(empty) == [landing] and landed.read_text("utf-8") == saved
+
+
+def test_writing_creates_a_missing_directory(empty: Path) -> None:
+    assert not (empty / DECISIONS).exists()
+
+    assert write(empty, design()).written
+
+    assert names(empty) == ["DR-001-press-fit-pivot-pins.md"]
+
+
+def test_a_number_above_999_is_refused(empty: Path) -> None:
+    write(empty, design())
+    plant(empty, "DR-999-last.md", design("Last", id="DR-999"))
+    before = tree(empty)
+
+    outcome = write(empty, design("One too many"))
+
+    assert not outcome.written and [finding.code for finding in outcome.findings] == [
+        "decision.ids_exhausted"
+    ]
+    assert tree(empty) == before
+
+
+# --- refusals leave design/decisions/ as it was (FR-007) -----------------------------------------------------
+
+BAD_FRONT: dict[str, Callable[[Decision], Decision]] = {
+    "blank title": lambda d: Decision(d.slug, d.front.model_copy(update={"title": "  "}), d.body),
+    "date not a date": lambda d: Decision(d.slug, d.front.model_copy(update={"date": "soon"}), d.body),
+    "slug with upper case": lambda d: Decision("Upper", d.front, d.body),
+    "empty slug": lambda d: Decision("", d.front, d.body),
+    "slug ending in a dash": lambda d: Decision("x-", d.front, d.body),
+    "slug without ASCII letters": lambda d: Decision("\u4e2d\u6587", d.front, d.body),
+}
+
+
+@pytest.mark.parametrize("label", BAD_FRONT)
+def test_invalid_input_is_refused_before_anything_is_written(lamp_arm: Path, label: str) -> None:
+    decision = BAD_FRONT[label](design())
+    before = tree(lamp_arm)
+
+    outcome = write(lamp_arm, decision)
+
+    assert not outcome.written and outcome.decision_id is None
+    assert {finding.code for finding in outcome.findings} <= {"record.schema", "decision.file_name"}
+    assert outcome.findings and all(finding.path for finding in outcome.findings)
+    assert tree(lamp_arm) == before  # design/decisions/, index included, is byte-identical
+
+
+def test_a_refusal_names_the_field_with_a_code_the_path_and_an_action(lamp_arm: Path) -> None:
+    outcome = write(lamp_arm, gate(transition=None))
+
+    (finding,) = outcome.findings
+    assert finding.code == TRANSITION_MISSING
+    assert (
+        finding.path is not None
+        and finding.path.startswith(f"{DECISIONS}/DR-011-")
+        and finding.pointer == "/transition"
+    )
+    assert finding.action and "transition" in finding.action
+
+
+# --- a written decision reads back; the index (FR-008, FR-012) ----------------------------------------------
+
+
+def test_a_written_record_reads_back_equal_to_its_input(empty: Path) -> None:
+    inputs = {
+        "design": design(
+            "Press-fit pivot pins",
+            decision_makers=["Sjors", "Ana"],
+            consulted=["Machinist"],
+            chosen_options=["Press fit"],
+        ),
+        "gate": gate(),
+    }
+    for decision in inputs.values():
+        outcome = write(empty, decision)
+        assert outcome.decision_id is not None
+        read = store.read_decision(empty, f"{outcome.decision_id}-{decision.slug}.md")
+        wanted = as_json(decision.front) | {"id": outcome.decision_id}
+        assert (read.slug, as_json(read.front), read.body) == (decision.slug, wanted, decision.body)
+
+
+def test_the_index_is_not_read_as_a_record(lamp_arm: Path) -> None:
+    write(lamp_arm, design())
+
+    assert (lamp_arm / INDEX_PATH).is_file()
+    record = store.read_record(lamp_arm)
+    assert record.errors == [] and "index" not in record.decisions and "DR-011" in record.decisions
+
+
+def test_writing_regenerates_an_index_listing_every_record_by_number(empty: Path) -> None:
+    write(empty, design())
+    write(empty, design("Use aluminium", status="proposed", date="2026-11-01"))
+
+    assert index_rows(empty) == [
+        "| [DR-001](DR-001-press-fit-pivot-pins.md) | Press-fit pivot pins | accepted | 2026-10-26 |",
+        "| [DR-002](DR-002-use-aluminium.md) | Use aluminium | proposed | 2026-11-01 |",
+    ]
+
+
+def test_a_hand_edit_of_the_index_is_overwritten_by_the_next_write(empty: Path) -> None:
+    write(empty, design())
+    (empty / INDEX_PATH).write_text("hand edited", encoding="utf-8")
+
+    write(empty, design("Second"))
+
+    text = (empty / INDEX_PATH).read_text(encoding="utf-8")
+    assert "hand edited" not in text and "DR-002" in text
+
+
+# --- the gate decision's transition and evidence digest (FR-015, FR-032, FR-054) ---------------------------
+
+
+@pytest.mark.parametrize("status", ["approved", "provisional", "void"])
+def test_every_gate_decision_on_an_edge_carries_its_transition_and_its_evidence_digest(
+    empty: Path, status: str
+) -> None:
+    approval = {"channel": "auto"} if status == "provisional" else None
+    complete = gate(status=status, **({"approval": approval} if approval else {}))
+    assert write(empty, complete).written
+    read = store.read_decision(empty, names(empty)[0])
+    assert as_json(read.front)["transition"] == EDGE and as_json(read.front)["evidence_sha256"] == DIGEST
+
+    before = tree(empty)
+    for missing, code in (("transition", TRANSITION_MISSING), ("evidence_sha256", EVIDENCE_DIGEST_MISSING)):
+        outcome = write(
+            empty, gate(status=status, **{missing: None}, **({"approval": approval} if approval else {}))
+        )
+        assert [finding.code for finding in outcome.findings] == [code] and not outcome.written
+        assert tree(empty) == before
+
+
+def test_the_release_decision_on_no_edge_carries_no_transition_but_a_digest(empty: Path) -> None:
+    release = {"gate": "release", "stage": "release", "transition": None}
+
+    assert write(empty, gate(**release)).written
+    assert "transition" not in as_json(store.read_decision(empty, names(empty)[0]).front)
+
+    outcome = write(empty, gate(**release, evidence_sha256=None))
+    assert [finding.code for finding in outcome.findings] == [EVIDENCE_DIGEST_MISSING]
+
+
+def test_a_design_decision_needs_neither_field(empty: Path) -> None:
+    assert write(empty, design()).written
+
+
+def test_an_update_of_a_legacy_gate_decision_without_a_transition_still_succeeds(lamp_arm: Path) -> None:
+    """FR-054: a gate decision in the 2.0.0 shape has no transition or digest; a retitle and a status change take
+    it through the writer's update rule, which the new-decision rule doesn't reach."""
+    plant(lamp_arm, "DR-011-layout-freeze-of-v3.md", gate(transition=None, evidence_sha256=None, id="DR-011"))
+
+    outcome = update_decision(
+        boundary(lamp_arm), DecisionUpdate("DR-011", title="Layout freeze of v3 renamed", status="void")
+    )
+
+    assert outcome.findings == () and outcome.decision is not None
+    front = as_json(store.read_decision(lamp_arm, "DR-011-layout-freeze-of-v3-renamed.md").front)
+    assert front["status"] == "void" and "transition" not in front and "evidence_sha256" not in front

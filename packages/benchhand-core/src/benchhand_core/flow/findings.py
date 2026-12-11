@@ -84,6 +84,10 @@ MIGRATED_GATE = "flow.write.migrated_gate"
 UNKNOWN_DECISION = "flow.decision.unknown"
 READ_BACK = "flow.decision.read_back"
 
+# flow/decision_writer.py
+TRANSITION_MISSING = "flow.decision.transition_missing"
+EVIDENCE_DIGEST_MISSING = "flow.decision.evidence_digest_missing"
+
 # flow/files.py
 OUTSIDE_ROOT = "flow.file.outside_root"
 NOT_REGULAR = "flow.file.not_regular"
@@ -167,6 +171,8 @@ SUMMARIES: Mapping[str, str] = {
     MIGRATED_GATE: "only record migrate writes a migrated_gate trace",
     UNKNOWN_DECISION: "no decision file holds the id the call names",
     READ_BACK: "a decision update was committed, but the file read back after it differs from what it wrote",
+    TRANSITION_MISSING: "a gate decision on an edge names no transition",
+    EVIDENCE_DIGEST_MISSING: "a gate decision carries no evidence digest",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",
     UNVALIDATED: "the record can't be validated, so no evaluation reads it",
