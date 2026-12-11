@@ -340,74 +340,63 @@ def _resolve(profile: MaterialProfile, name: str, wanted: Terms, *, allowable: b
     return Resolved(found, reasons, complete=not reasons)
 
 
-def _verdicts(found: list[Property], criterion: common_schema.Criterion) -> list[tuple[Outcome, str]]:
-    return [
-        verdict(prop.value.value, criterion)
-        for prop in found
+PropertyJudgement = tuple[Outcome, list[Property], list[str]]
+
+
+def _aggregate(resolved: Resolved, criterion: common_schema.Criterion) -> PropertyJudgement:
+    """The one rule over a property's variants: any resolved variant that fails fails the criterion, and the
+    failing values are its evidence; a pass needs every variant resolved and passing; anything else is unknown,
+    with the bound's own reasons and those of the variants that did not resolve."""
+    judged = [
+        (prop, *verdict(prop.value.value, criterion))
+        for prop in resolved.found
         if isinstance(prop.value, common_schema.QuantityFact2)
     ]
+    failing = [(prop, text) for prop, outcome, text in judged if outcome is Outcome.fail]
+    if failing:
+        return Outcome.fail, [prop for prop, _ in failing], [text for _, text in failing]
+    texts = [text for _, _, text in judged]
+    if judged and resolved.complete and all(outcome is Outcome.pass_ for _, outcome, _ in judged):
+        return Outcome.pass_, resolved.found, texts
+    return Outcome.unknown, resolved.found, [*texts, *resolved.reasons]
 
 
 def _typical(
     profile: MaterialProfile, criterion: common_schema.Criterion, wanted: Terms, why: list[str]
-) -> tuple[Outcome, list[Property], list[str]]:
-    """A design allowable is, or may be, needed and the profile has none: a typical value can only fail it."""
-    typical = _resolve(profile, criterion.property, wanted, allowable=False).found
-    verdicts = _verdicts(typical, criterion)
-    texts = [text for _, text in verdicts]
-    if typical and all(outcome is Outcome.fail for outcome, _ in verdicts):
+) -> PropertyJudgement:
+    """A design allowable is needed and the profile has none: its typical values, under the same rule as any
+    variants, can only fail it."""
+    outcome, found, texts = _aggregate(
+        _resolve(profile, criterion.property, wanted, allowable=False), criterion
+    )
+    if outcome is Outcome.fail:
         return (
-            Outcome.fail,
-            typical,
+            outcome,
+            found,
             [*texts, "even the typical value fails, so no allowable of this profile can pass it"],
         )
     note = "this service class needs a justified design allowable; a typical value cannot pass it"
-    return Outcome.unknown, typical, [*why, *texts, note]
-
-
-def _unsettled(
-    resolved: Resolved, texts: list[str], *, all_pass: bool
-) -> tuple[Outcome, list[Property], list[str]]:
-    """Variants that all pass but not all resolve, or of which one neither passes nor fails, decide nothing: the
-    part's actual orientation and conditioning do."""
-    note = (
-        "a recorded variant does not resolve, and a pass needs every variant to pass"
-        if all_pass
-        else "a recorded variant passes or fails the limit only in part: the part's actual orientation and conditioning decide"
-    )
-    return Outcome.unknown, resolved.found, [*texts, *resolved.reasons, note]
+    return Outcome.unknown, found, [*why, *texts, note]
 
 
 def _judge_variants(
     profile: MaterialProfile, criterion: common_schema.Criterion, wanted: Terms
-) -> tuple[Outcome, list[Property], list[str]]:
-    """The outcome of a material-property criterion on `profile`, the values it rests on and why. Every relevant
-    variant must resolve and pass for a pass; one resolved variant that fails fails it, whatever the others are.
-    The allowable policy is resolved here: an allowable is asked for when the service class needs one."""
+) -> PropertyJudgement:
+    """The outcome of a material-property criterion on `profile` under `_aggregate`, the values it rests on and
+    why: on the design allowables when the service class needs them, else on any value. Family guidance never
+    passes."""
     strict = wanted.allowable is True
     resolved = _resolve(profile, criterion.property, wanted, allowable=strict)
     if not resolved.found and strict:
         return _typical(profile, criterion, wanted, resolved.reasons)
-    if not resolved.found:
-        return Outcome.unknown, [], resolved.reasons
-    verdicts = _verdicts(resolved.found, criterion)
-    texts = [text for _, text in verdicts]
-    outcomes = {outcome for outcome, _ in verdicts}
-    if Outcome.fail in outcomes:
-        return Outcome.fail, resolved.found, texts
-    if outcomes != {Outcome.pass_}:
-        return _unsettled(resolved, texts, all_pass=False)
-    if not resolved.complete:
-        return _unsettled(resolved, texts, all_pass=True)
-    if profile.level is materials_schema.Level.family:
+    outcome, found, texts = _aggregate(resolved, criterion)
+    if outcome is Outcome.pass_ and profile.level is materials_schema.Level.family:
         note = f"{profile.id} is family guidance: only a grade profile with sourced evidence can pass a requirement"
-        return Outcome.unknown, resolved.found, [*texts, note]
-    return Outcome.pass_, resolved.found, texts
+        return Outcome.unknown, found, [*texts, note]
+    return outcome, found, texts
 
 
-def _judge(
-    profile: MaterialProfile, criterion: common_schema.Criterion, wanted: Terms
-) -> tuple[Outcome, list[Property], list[str]]:
+def _judge(profile: MaterialProfile, criterion: common_schema.Criterion, wanted: Terms) -> PropertyJudgement:
     """`_judge_variants`, but unknown before any value is judged when the criterion states a condition that cannot
     be matched to a value, or when the service class leaves the allowable policy unresolved; and unknown when the
     property depends on the operating temperature and the use case states none (no tested temperature can then be

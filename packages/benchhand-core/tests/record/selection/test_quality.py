@@ -358,18 +358,50 @@ def test_a_typical_value_that_fails_fails_a_production_requirement_too(lamp_arm:
     assert found.status is Status13.eliminated
 
 
+def cited_z_datasheet() -> list[dict[str, Any]]:
+    """XY 40 MPa and Z 26.667 MPa, the Z value from its own datasheet."""
+    xy, z = printed_strength(40, 26.667)
+    z["value"]["sources"] = [z["value"]["sources"][0] | {"reference": "TST Z datasheet"}]
+    return [xy, z]
+
+
 def test_one_failing_variant_fails_the_criterion_whatever_the_others_are(lamp_arm: Path) -> None:
     """XY 40 MPa and Z 26.667 MPa: both meet 20, neither meets 50, and Z fails 30 while XY passes it."""
-    profile = grade_material("tst_polymer_c", properties=printed_strength(40, 26.667))
+    profile = grade_material("tst_polymer_c", properties=cited_z_datasheet())
 
     verdicts = {
-        limit: outcome_of(assessed(lamp_arm, profile, [criterion("yield_strength", ">=", limit, "MPa")]))
+        limit: assessed(lamp_arm, profile, [criterion("yield_strength", ">=", limit, "MPa")])
         for limit in (20, 30, 50)
     }
 
-    assert verdicts[20][0] is Outcome.pass_
-    assert verdicts[50][0] is Outcome.fail
-    assert verdicts[30][0] is Outcome.fail
+    assert [outcome_of(verdicts[limit])[0] for limit in (20, 30, 50)] == [
+        Outcome.pass_,
+        Outcome.fail,
+        Outcome.fail,
+    ]
+    # The failure cites the failing variant, Z, never the passing XY value or its source.
+    [mixed] = results(verdicts[30], "REQ-001")
+    assert mixed.value is not None
+    assert mixed.value.root.value == 26.667  # type: ignore[union-attr]
+    assert mixed.source is not None
+    assert mixed.source.reference == "TST Z datasheet"
+    assert "40 MPa" not in (mixed.reason or "")
+
+
+def test_a_typical_only_profile_fails_a_production_requirement_on_one_failing_variant(lamp_arm: Path) -> None:
+    """The production service needs an allowable and the profile holds typical values only: they fall under the
+    same rule as any variants, so Z 26.667 MPa fails 30 MPa although XY 40 MPa meets it."""
+    profile = grade_material("tst_polymer_g", properties=cited_z_datasheet())
+
+    found = assessed(lamp_arm, profile, [criterion("yield_strength", ">=", 30, "MPa")], service="production")
+
+    [strength] = results(found, "REQ-001")
+    assert strength.outcome is Outcome.fail
+    assert strength.value is not None
+    assert strength.value.root.value == 26.667  # type: ignore[union-attr]
+    assert strength.source is not None
+    assert strength.source.reference == "TST Z datasheet"
+    assert found.status is Status13.eliminated
 
 
 UNKNOWN_VALUE = {"status": "unknown", "reason": "TST: the datasheet does not give it"}
@@ -418,7 +450,8 @@ def test_a_variant_that_straddles_the_limit_is_unknown(lamp_arm: Path) -> None:
 
     outcome, reason = outcome_of(found)
     assert outcome is Outcome.unknown
-    assert "passes or fails the limit only in part" in reason
+    assert "25..35 MPa against yield_strength >= 30 MPa: the interval straddles the limit" in reason
+    assert "only in part" not in reason
 
 
 def test_a_property_recorded_only_as_unknown_is_unknown_not_absent(lamp_arm: Path) -> None:
