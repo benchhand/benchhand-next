@@ -220,6 +220,33 @@ def test_a_must_requirement_on_a_renamed_occurrence_keeps_the_recommendation_con
     assert "selection.occurrence_unresolved" in {f.code for f in found.report.findings}
 
 
+def test_a_must_requirement_also_scoped_to_a_known_part_stays_conditional_when_one_occurrence_is_renamed(
+    lamp_arm: Path,
+) -> None:
+    """A second subject that names the part directly makes the requirement apply, but the renamed occurrence
+    still leaves its scope unknown: the authored pass doesn't make the candidate or the recommendation final."""
+    chosen = machined("machined", FIRST_PART, "pass")
+    chosen["evaluations"].append(evaluation("REQ-003", "pass", STRENGTH))
+    fixture = bracket(chosen)
+    mixed = requirement(
+        "REQ-003",
+        subjects=[{"PN": FIRST_PART}, {"PN": FIRST_PART, "occurrence": "@renamed-away"}],
+        acceptance=[STRENGTH],
+    )
+    fixture.requirements.append(mixed)
+    write_record(lamp_arm, fixture)
+    ready_use_case(lamp_arm)
+
+    found = run(lamp_arm)
+
+    assert found.report is not None, found.findings
+    [decision] = found.report.decisions
+    [entry] = decision.candidates
+    assert (entry.id, entry.status) == ("machined", Status13.conditional)
+    assert (decision.recommendation.primary, decision.recommendation.conditional) == ("machined", True)
+    assert "selection.occurrence_unresolved" in {f.code for f in found.report.findings}
+
+
 @pytest.mark.parametrize("flag", ["material_to_choice", "safety_relevant"])
 def test_an_open_question_material_to_the_choice_or_safety_keeps_the_recommendation_conditional(
     lamp_arm: Path, flag: str

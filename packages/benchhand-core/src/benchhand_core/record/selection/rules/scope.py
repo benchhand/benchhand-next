@@ -68,7 +68,8 @@ def applies(ctx: Context, requirement: requirements_schema.Requirement, view: Pa
 
 
 def scope_unknown(ctx: Context, requirement: requirements_schema.Requirement, view: PartView) -> bool:
-    """Whether `requirement` may be on the candidate part `view` but its parts are not all known: a reference
-    that scopes it names no occurrence, so it is not found to apply. Such a requirement is never dropped; it
-    counts as applying, with an unknown result (fail closed)."""
-    return requirement.id in ctx.requirement_parts.unresolved and not applies(ctx, requirement, view)
+    """Whether a part `requirement` names can't be resolved: a reference that scopes it names no occurrence.
+    Such a requirement is never dropped, and its parts are not all known, so it has an unknown result on every
+    candidate part, whether or not another subject makes it apply there (fail closed)."""
+    del view  # the unresolved reference may name this part or another; either way the scope isn't known
+    return requirement.id in ctx.requirement_parts.unresolved

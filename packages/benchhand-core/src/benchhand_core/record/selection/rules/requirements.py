@@ -141,13 +141,14 @@ def _for_requirement(
 
 def requirement_results(ctx: Context, view: PartView) -> list[Judged]:
     """The results of every requirement that is on the candidate part, from the candidate's own evaluations. A
-    requirement whose scope can't be resolved is on it too, and unknown, whatever the candidate records."""
+    requirement whose scope can't be resolved is on it too, and has an unknown result besides, whatever the
+    candidate records, so it never lets the candidate be final."""
     found: list[Judged] = []
     for requirement in ctx.record.requirements.requirements:
         if applies(ctx, requirement, view):
             authored = [e for e in view.candidate.evaluations if e.requirement == requirement.id]
             found.extend(_for_requirement(ctx, view, requirement, authored))
-        elif scope_unknown(ctx, requirement, view):
+        if scope_unknown(ctx, requirement, view):
             reason = f"whether {requirement.id} is on {view.cpart.pn} is unknown: a part it names can't be resolved"
             found.append(_judged(requirement, Outcome.unknown, reason, None))
     return found
