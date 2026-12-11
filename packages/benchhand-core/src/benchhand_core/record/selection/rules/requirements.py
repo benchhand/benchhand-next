@@ -98,7 +98,7 @@ def _unmatched(
         stated = evaluation.criterion is not None and any(
             same_criterion(c, evaluation.criterion) for c in criteria
         )
-        if not stated and evaluation.outcome in (common_schema.Outcome.fail, common_schema.Outcome.unknown):
+        if not stated and _OUTCOMES[evaluation.outcome] in (Outcome.fail, Outcome.unknown):
             kept.append(_authored(requirement, evaluation))
     return kept
 
