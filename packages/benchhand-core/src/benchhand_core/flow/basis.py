@@ -116,14 +116,24 @@ def approach_items(record: Record) -> tuple[BasisItem, ...]:
     return basis_from_scope(CommitmentKind.approach, scope)
 
 
+def _by_name(items: Iterable[BasisItem]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for entry in items:
+        if entry.item in found:
+            raise ValueError(f"the basis names {entry.item} twice, so it holds no one sha256 for it")
+        found[entry.item] = entry.sha256
+    return found
+
+
 def changed_items(commitment: Commitment, versions_since: Iterable[Sequence[BasisItem]]) -> tuple[str, ...]:
     """The basis items of a brief or approach `commitment` that any version since lacks or holds with another
     sha256, in the basis order (FR-069). Each of `versions_since` is the commitment kind's items on one version
     after it. A version that restores the bytes doesn't undo an earlier change, and an item only a later version
-    holds, such as an added interface, is no change."""
-    basis = {entry.item: entry.sha256 for entry in commitment.basis}
+    holds, such as an added interface, is no change. A basis or a version that names one item twice raises
+    ValueError, as neither holds one sha256 for it."""
+    basis = _by_name(commitment.basis)
     changed: set[str] = set()
     for items in versions_since:
-        now = {entry.item: entry.sha256 for entry in items}
+        now = _by_name(items)
         changed.update(name for name, sha256 in basis.items() if now.get(name) != sha256)
     return tuple(name for name in basis if name in changed)

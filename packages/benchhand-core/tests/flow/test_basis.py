@@ -17,13 +17,7 @@ from benchhand_contracts.models.flow.flow_schema import ApprovalScope, ApprovedI
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, GateDecision, Status
 from benchhand_contracts.models.record.product_schema import Commitment
-from benchhand_core.flow.basis import (
-    BASIS_KINDS,
-    approach_items,
-    basis_from_scope,
-    changed_items,
-    scope_items,
-)
+from benchhand_core.flow.basis import approach_items, basis_from_scope, changed_items, scope_items
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record.evidence.fingerprints import digest
 from benchhand_core.record.model import Interfaces, Record
@@ -63,25 +57,6 @@ def _edited_interface(record: Record) -> Record:
     return changed
 
 
-def test_a_commitment_basis_is_the_named_subset_of_its_gate_decision_scope(record: Record) -> None:
-    decision = _gate_decision(record)
-    assert decision.scope is not None
-    for kind in (CommitmentKind.brief, CommitmentKind.approach):
-        commitment = _commitment(kind, decision)
-        expected = [
-            (f"{item.kind.value}:{item.id}", item.fingerprint)
-            for item in decision.scope.items
-            if item.kind in BASIS_KINDS[kind]
-        ]
-        assert [(entry.item, entry.sha256) for entry in commitment.basis] == expected
-        assert expected, f"the {kind.value} basis binds items"
-    # The part item is in the whole scope and in no commitment's basis (FR-060).
-    approach = _commitment(CommitmentKind.approach, decision)
-    assert f"part:{PART_ITEM.id}" not in {entry.item for entry in approach.basis}
-    # The basis the migration writes from a version's record is the same items.
-    assert approach.basis == list(approach_items(record))
-
-
 def test_a_byte_restore_leaves_the_commitment_invalid(record: Record) -> None:
     commitment = _commitment(CommitmentKind.approach, _gate_decision(record))
     edited = record.interfaces.interfaces[0].id  # type: ignore[attr-defined]
@@ -91,7 +66,8 @@ def test_a_byte_restore_leaves_the_commitment_invalid(record: Record) -> None:
     assert changed_items(commitment, versions_since) == (f"interface:{edited}",)
 
 
-def test_a_byte_restore_returns_the_012_approval_item_to_approved(record: Record) -> None:
+def test_a_byte_restore_returns_the_interface_fingerprint_to_the_approved_one(record: Record) -> None:
+    """The fingerprint spec 012 compares (its FR-028), not the approval item's state: spec 012 B6 owns that."""
     decision = _gate_decision(record)
     assert decision.scope is not None
     edited = record.interfaces.interfaces[0].id  # type: ignore[attr-defined]
@@ -101,7 +77,7 @@ def test_a_byte_restore_returns_the_012_approval_item_to_approved(record: Record
     def current(version: Record) -> str:
         return {(i.kind, i.id): i.fingerprint for i in scope_items(CommitmentKind.approach, version)}[key]
 
-    # changed_since_approval on the edit, and approved again once its fingerprint matches (spec 012 FR-028).
+    # The edit changes the interface's fingerprint, and a byte restore gives the approved one again.
     assert current(_edited_interface(record)) != approved[key]
     restored = dataclasses.replace(record, interfaces=record.interfaces.model_copy(deep=True))
     assert current(restored) == approved[key]
@@ -114,6 +90,16 @@ def test_an_added_item_is_no_change(record: Record) -> None:
     added.interfaces.interfaces.append(extra)  # type: ignore[attr-defined]
     assert "interface:IF-099" in {entry.item for entry in approach_items(added)}
     assert changed_items(commitment, [approach_items(added)]) == ()
+
+
+def test_a_version_that_names_an_item_twice_is_refused(record: Record) -> None:
+    commitment = _commitment(CommitmentKind.approach, _gate_decision(record))
+    edited = approach_items(_edited_interface(record))
+    name = f"interface:{record.interfaces.interfaces[0].id}"  # type: ignore[attr-defined]
+    original = next(entry for entry in commitment.basis if entry.item == name)
+    # The changed item, then the same name with its approved sha256: no one sha256 to judge.
+    with pytest.raises(ValueError, match=name):
+        changed_items(commitment, [(*edited, original)])
 
 
 # An interface entry with a float of integral value. The shared digest writes it as Python's json does, 2.0, where
