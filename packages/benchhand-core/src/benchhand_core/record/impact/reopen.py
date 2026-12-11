@@ -115,7 +115,7 @@ def reopened_stages(domains: Iterable[str], flow_stage: Stage, table: StageTable
 
 def recheck_window(domains: Iterable[str], flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
     """The stages a change of `domains` puts in the recheck window, in flow order: the stages it reopens, or every
-    stage at or before `flow_stage` when no stage names one of them (fail closed)."""
+    stage at or before `flow_stage` when one of `domains` is named by no stage (fail closed)."""
     if _unnamed(domains, table):
         return _up_to(flow_stage)
     return reopened_stages(domains, flow_stage, table)
