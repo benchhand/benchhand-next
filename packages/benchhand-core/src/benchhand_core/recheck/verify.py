@@ -7,8 +7,9 @@
 R11).
 
 ``verify`` reads one ``RecheckGit`` snapshot: the index tree in staged mode, HEAD's tree in committed mode. It
-reads the flow (``flow.stage`` and ``flow.recheck_from``) from that tree's ``design/product.yaml``, and the
-baseline's threshold from the baseline commit's, never from the working tree. The stamp itself is tool state
+reads the flow (``flow.stage`` and ``flow.recheck_from``) from that tree's ``design/product.yaml`` and checks
+that tree's decision files against their contract (FR-035), and reads the baseline's threshold from the baseline
+commit's product record, never from the working tree. The stamp itself is tool state
 outside the record, so it is read from its file. The record files that changed are the paths whose blob id
 differs between the stamp's manifest and the tree: added, edited and deleted. Neither the files' bytes nor their
 ``sha256`` are read.
@@ -31,14 +32,14 @@ The checks, in this order:
 
 A failing verdict is the payload with status ``fail`` and its findings. A result with no verdict is one finding:
 ``recheck.snapshot_moved`` and ``recheck.no_target`` (a committed verify of an unborn HEAD) are refusals;
-``recheck.malformed`` (a stamp or a product record that can't be read), ``recheck.read_limit``,
+``recheck.malformed`` (a stamp, a product record or a decision record that can't be read), ``recheck.read_limit``,
 ``recheck.snapshot_unavailable`` and ``recheck.git_unavailable`` are errors (FR-064). Each finding has severity
 ``error`` and a fixed message: none quotes Git's output or an OS error's text."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from benchhand_contracts import Finding
@@ -54,6 +55,7 @@ from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import parse_yaml
+from benchhand_core.record.store import decision_from_text
 from benchhand_core.storage.inside import FileOverCapError, inside, read_regular
 
 __all__ = [
@@ -112,6 +114,7 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     git = RecheckGit(root)
     snapshot = _snapshot(git, mode)
     judged = _judged_flow(git, snapshot)
+    _check_decisions(git, snapshot.files)
     stamp = _read_stamp(root)
     findings: list[Finding] = []
     baseline = _baseline_threshold(git, snapshot.baseline_commit, findings)
@@ -181,6 +184,20 @@ def _judged_flow(git: RecheckGit, snapshot: Snapshot) -> _Flow:
         message = f"{documents.PRODUCT.path} in the judged tree can't be read as a record with a flow stage"
         raise _Stop(_finding(MALFORMED, message, path=documents.PRODUCT.path))
     return flow
+
+
+def _check_decisions(git: RecheckGit, files: tuple[TrackedFile, ...]) -> None:
+    """FR-035, FR-037: each decision file of the judged tree, ``design/decisions/DR-*.md``, is read from that tree
+    and checked against its contract, one boundary per file. One that doesn't pass is ``recheck.malformed``."""
+    for file in files:
+        if not PurePosixPath(file.path).match(f"{documents.DECISIONS_DIR}/DR-*.md"):
+            continue
+        data = _read(git, file)
+        try:
+            decision_from_text(PurePosixPath(file.path).name, data.decode())
+        except Exception:  # noqa: BLE001 - any failure to read the decision refuses (fail closed)
+            message = f"{file.path} in the judged tree can't be read as a decision record"
+            raise _Stop(_finding(MALFORMED, message, path=file.path)) from None
 
 
 def _baseline_threshold(git: RecheckGit, commit: str | None, findings: list[Finding]) -> Stage | None:

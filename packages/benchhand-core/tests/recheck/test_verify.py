@@ -692,16 +692,46 @@ def test_a_decision_only_in_the_work_tree_never_counts(project: Path) -> None:
     assert _codes(_verdict(project)) == [STRAY_FILE]
 
 
-def test_an_edited_decision_makes_the_stamp_stale_and_is_never_parsed(project: Path) -> None:
-    """Ported from test_a_malformed_decision_record_is_a_refusal: verify judges the decision by its blob, so
-    a decision that no longer parses is a changed file, not a crash."""
+def test_a_decision_out_of_the_judged_tree_is_a_deleted_input_though_the_work_tree_keeps_it(
+    project: Path,
+) -> None:
+    """FR-035: a decision only in the work tree never counts. Taken out of the index, the decision the stamp binds
+    is missing from the judged tree, so the blob comparison lists it as deleted; the work tree's copy is only a
+    stray file in staged mode."""
     _stamped(project)
-    (project / _DECISION).write_text("not a record\n")
+    git(project, "rm", "-q", "--cached", _DECISION)
+    assert (project / _DECISION).is_file()
+
+    staged = _verdict(project)
+    _commit(project)
+    committed = _verdict(project, COMMITTED)
+
+    assert (staged.changed_inputs, _codes(staged)) == ([_DECISION], [STRAY_FILE, STAMP_STALE])
+    assert (committed.changed_inputs, _codes(committed)) == ([_DECISION], [STAMP_STALE])
+    assert (
+        committed.findings[0].message == f"the recheck stamp predates 1 record file(s): deleted {_DECISION}"
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["not a record\n", "---\nid: DR-001\n---\nno decision fields\n", "\xff"],
+    ids=["no front matter", "an invalid front matter", "not utf-8"],
+)
+def test_a_malformed_decision_in_the_judged_tree_gives_one_malformed_finding_in_each_mode(
+    project: Path, content: str
+) -> None:
+    """Ported from test_a_malformed_decision_record_is_a_refusal (FR-035, FR-037): verify reads the decision
+    from the tree it judges and checks it against its contract."""
+    _stamped(project)
+    (project / _DECISION).write_bytes(content.encode("latin-1"))
     git(project, "add", _DECISION)
 
-    verdict = _verdict(project)
+    staged = _no_verdict(project, MALFORMED)
+    _commit(project)
+    committed = _no_verdict(project, MALFORMED, COMMITTED)
 
-    assert (verdict.changed_inputs, _codes(verdict)) == ([_DECISION], [STAMP_STALE])
+    assert staged.path == committed.path == _DECISION
 
 
 def test_a_staged_change_outside_the_record_leaves_the_verdict_alone(project: Path) -> None:
