@@ -19,8 +19,7 @@ its payload, verdict, job or any other part that broke the contract. The validat
 a time, so the step checks again after each set it sorts, until nothing new appears. The result the step leaves is
 checked against the bundled schema again, and falls back to a plain error if a repair still breaks it. A result
 the step can't write or check at all is rebuilt from nothing the body gave, with ``UNREADABLE_RESULT`` as the last
-resort. No finding quotes an argument or result value: pointers come redacted, with every key no contract
-declares written as ``*``."""
+resort. No finding quotes an argument or result value; each names the value by its JSON pointer."""
 
 from __future__ import annotations
 
@@ -36,14 +35,14 @@ from typing import TYPE_CHECKING, Any
 from benchhand_contracts import ContractRefusal, ContractViolation, Envelope, schema_at, violations
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding, FindingArgument
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_contracts.validation import I_JSON_RULE, SCHEMA_SUFFIX, redacted_pointer
+from benchhand_contracts.validation import I_JSON_RULE, SCHEMA_SUFFIX, json_pointer
 from pydantic import BaseModel
 from referencing import Registry
+from referencing.jsonschema import DRAFT202012
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.middleware.findings import Placement, place_owned
-from benchhand_core.middleware.self_contained import bundle_resource
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, JsonObject, RefusedArgument
 from benchhand_core.record.contracts import CONTRACTS_URI
 from benchhand_core.record.finding import Finding, Severity, argument
@@ -179,7 +178,7 @@ class _ToolContract:
     @classmethod
     def of(cls, schemas: ToolSchemas) -> _ToolContract:
         output = copy.deepcopy(schemas.output_schema)
-        resource = bundle_resource(output)
+        resource = DRAFT202012.create_resource(output)
         output_id = output["$id"]
         registry = Registry().with_resource(output_id, resource)
         return cls(schemas.input.id, input_model(schemas.input.id), output_id, registry)
@@ -206,7 +205,7 @@ class ContractValidation:
         model = contract.model.model_validate_json(canonical_json(raw), strict=True)
         changed = _first_difference(model.model_dump(mode="python", by_alias=True, exclude_unset=True), raw)
         if changed is not None:
-            pointer = redacted_pointer(contract.input_id, changed)
+            pointer = json_pointer(changed)
             message = f"{_named(pointer)} would reach the tool as a different value from the one sent."
             code = codes.VALIDATION_ARGUMENT_NOT_JSON
             return _refuse(call, [_argument_finding(code, name, pointer, contract.input_id, message)])
@@ -291,7 +290,7 @@ def _outside_domain(raw: Any, input_id: str, subject: str) -> Iterator[Finding]:
         visit = pending.pop()
         problem = _domain_problem(visit.value)
         if problem is not None:
-            pointer = redacted_pointer(input_id, visit.parts)
+            pointer = json_pointer(visit.parts)
             message = f"{_named(pointer)} {problem}."
             yield _argument_finding(codes.VALIDATION_ARGUMENT_NOT_JSON, subject, pointer, input_id, message)
         pending.extend(reversed(list(_children(visit))))
@@ -337,7 +336,7 @@ def _text_problem(text: str) -> str | None:
 
 
 def _argument_invalid(violation: ContractViolation, subject: str) -> Finding:
-    pointer = violation.public_pointer
+    pointer = violation.pointer
     schema_path = violation.schema_path or violation.schema_id
     rule = schema_path.rpartition("/")[2]
     if violation.missing is not None:
@@ -628,7 +627,7 @@ def _first_valid(contract: _ToolContract, repairs: Sequence[_Repair]) -> tuple[E
 
 
 def _where(violation: ContractViolation) -> str:
-    return violation.public_pointer or _ROOT
+    return violation.pointer or _ROOT
 
 
 def _rule(violation: ContractViolation, schema_id: str) -> str:

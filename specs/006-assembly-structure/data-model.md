@@ -112,6 +112,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.envelope_part_unknown` | error | a `tool_access` `envelope_part` that names no part of the record | FR-053 |
 | `assembly.envelope_conflict` | error | a `tool_access` entry with both `envelope` and `envelope_part` | FR-053 |
 | `assembly.too_large` | error | a count past FR-055's budget; given alone, before the inventory is built | FR-055 |
+| `assembly.joint_tree` | error | a part that is the child of more than one joint (at the second joint's `child`), or joints that form a parent/child cycle (at the first joint of the cycle); only when every joint end resolves, and the inventory is not refused. A self joint stays `assembly.joint_reference`. Bead bhn-z5nd | FR-058 |
 | `assembly.step_reference` | error | a non-bench step's occurrence reference (its `part`, unless that is read as a unit key, its `into` or a `closes` entry) names no single occurrence of an inventory that isn't refused, so its order is unknown (fail closed); a bench step's unresolved base is `assembly.bench_misplaced` | FR-023 |
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
 | `assembly.direction_frame` | warning | research R14 | FR-028 |
@@ -164,7 +165,7 @@ The `fit-limits-mm` row is out of scope (spec, Out of scope).
   key (a subassembly's id, or a reserved group name) and a display label (a title, or the bracketed name), so
   the key never depends on a title (FR-036). It's a frozen dataclass that validate, the evidence
   generator and the BOM rule all read. Its values are the contract's unions, never a second spelling of them.
-- **Size budget** (`record/rules/assembly.py`): FR-055's limits, counted from the parsed record before any of
+- **Size budget** (`record/rules/assembly.py`): FR-055's depth setting and fixed count bounds, counted from the parsed record before any of
   the entities below is built. A refusal gives `assembly.too_large` and nothing else.
 - **Envelope placement** (`record/rules/assembly_steps.py`): for each `tool_access` entry, the operated
   occurrence's composed placement in the assembly frame (FR-054), which the Phase 4 access check applies.

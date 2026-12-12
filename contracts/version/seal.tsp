@@ -37,7 +37,7 @@ const VersionSealTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload */
 @summary("version.seal arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/version/seal.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", VersionSealTool)
 @extension("x-tool-payload", VersionSealPayload)
@@ -153,11 +153,22 @@ union managed_file {
   ".benchhand/.gitattributes",
 }
 
-/** An interrupted seal that this seal completed before its own (FR-060) */
+/** An interrupted seal that this seal completed before its own (FR-060). That completed lists the steps in the order of recovery_step is a tool rule, not a schema rule */
 model recovered_seal {
   /** The interrupted seal's version label */
   version: Records.Common.version;
-  // STUB(bhn-8r96): what recovery completed joins once the spec names its identifiers.
+
+  /** Each recovery step this seal performed on the interrupted seal; a step the interrupted seal had already finished is not listed, so it is empty when recovery found every step done */
+  @uniqueItems
+  completed: recovery_step[];
+}
+
+/** A step of FR-060 that recovery performs on an interrupted seal: claim, it wrote the missing label claim; carried_checks, it landed at least one check the intent lists; managed_files, it restored at least one managed file; staging_cleanup, it completed the staging cleanup, which removes the intent (a cleanup that failed with a warning is not listed) */
+union recovery_step {
+  "claim",
+  "carried_checks",
+  "managed_files",
+  "staging_cleanup",
 }
 
 /** A carried check's sealed folder: .benchhand/sealed/<kind>/<V>/<S>, with <S> one path segment, never . or .. */
@@ -212,7 +223,15 @@ scalar sealed_check_path extends string;
     managed_files_restored: #[".benchhand/.gitignore"],
     staging_removed: #["build-01JDQ3", "build-01JDQ2"],
     staging_retained_bytes: 1048576,
-    recovered: #{ version: "v3" },
+    recovered: #{
+      version: "v3",
+      completed: #[
+        "claim",
+        "carried_checks",
+        "managed_files",
+        "staging_cleanup"
+      ],
+    },
   }
 );
 @@example(

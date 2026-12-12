@@ -86,11 +86,12 @@ One staged check the seal didn't carry, by its staged identity. A version is nev
 
 In diagram 2.
 
-An interrupted seal that this seal completed before its own (FR-060)
+An interrupted seal that this seal completed before its own (FR-060). That completed lists the steps in the order of recovery_step is a tool rule, not a schema rule
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `version` | `version` | yes | The interrupted seal's version label |
+| `completed` | `recovery_step = claim\|carried_checks\|managed_files\|staging_cleanup[]` | yes | Each recovery step this seal performed on the interrupted seal; a step the interrupted seal had already finished is not listed, so it is empty when recovery found every step done |
 
 ## Enums
 
@@ -100,3 +101,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `not_carried_reason` | `other_build`, `changed_input`, `manifest_unverified`, `writer_unverified` | Why a seal didn't carry a staged check (FR-057, FR-062): other_build, it ran against another build; changed_input, an input it recorded differs from the seal's snapshot; manifest_unverified, its staged manifest doesn't verify; writer_unverified, the seal can't confirm benchhand's writer published it |
 | `managed_file` | `.benchhand/.gitignore`, `.benchhand/.gitattributes` | The two files benchhand manages (FR-026) |
+| `recovery_step` | `claim`, `carried_checks`, `managed_files`, `staging_cleanup` | A step of FR-060 that recovery performs on an interrupted seal: claim, it wrote the missing label claim; carried_checks, it landed at least one check the intent lists; managed_files, it restored at least one managed file; staging_cleanup, it completed the staging cleanup, which removes the intent (a cleanup that failed with a warning is not listed) |

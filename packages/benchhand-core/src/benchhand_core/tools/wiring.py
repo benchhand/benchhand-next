@@ -21,6 +21,8 @@ from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.record.finding import Severity
 from benchhand_core.tools.flow_migrate import flow_migrate_body
+from benchhand_core.tools.recheck_stamp import recheck_stamp_body
+from benchhand_core.tools.recheck_verify import recheck_verify_body
 
 TOOL_NOT_BUILT = "tool.not_built"
 """The code of the finding a stub body gives (provisional, from PR 124, bhn-5z9q)."""
@@ -63,6 +65,17 @@ def _flow_migrate(_inputs: RunInputs) -> ToolBody:
     return flow_migrate_body()
 
 
+def _recheck_stamp(_inputs: RunInputs) -> ToolBody:
+    """Spec 013's ``recheck.stamp`` body. It reads the project root from each call. Its evidence assessment fails
+    closed until spec 007 reads a pinned blob source (``recheck.stamp.pinned_assessment``)."""
+    return recheck_stamp_body()
+
+
+def _recheck_verify(_inputs: RunInputs) -> ToolBody:
+    """Spec 013's ``recheck.verify`` body. It reads the project root from each call."""
+    return recheck_verify_body()
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "config.get": _not_built("config.get"),  # STUB(bhn-4fhw)
@@ -70,9 +83,18 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.set": _not_built("config.set"),  # STUB(bhn-4fhw)
         "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
+        "flow.impact": _not_built("flow.impact"),  # STUB(bhn-wn9bm)
         "flow.migrate": _flow_migrate,
-        "provider.trust": _not_built("provider.trust"),  # STUB(bhn-kfd6)
+        "jobs.cancel": _not_built("jobs.cancel"),  # STUB(bhn-3ca0.1)
+        "jobs.result": _not_built("jobs.result"),  # STUB(bhn-3ca0.1)
+        "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
+        "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
+        "provider.cli": _not_built("provider.cli"),  # STUB(bhn-mol-psm3.3)
+        "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
+        "recheck.stamp": _recheck_stamp,
+        "recheck.verify": _recheck_verify,
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
+        "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
         "version.seal": _placeholder("version.seal"),  # STUB(bhn-mol-9jv.4)
     }
