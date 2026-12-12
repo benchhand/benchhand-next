@@ -31,6 +31,18 @@ def stdio_server_argv(benchhand: Path, project: Path) -> list[str]:
     return [str(benchhand), "mcp", "--project", str(project)]
 
 
+def _is_reply_to(line: bytes, request_id: int) -> bool:
+    """Whether ``line`` answers ``request_id``. A notification, a server request or a reply to another id is
+    skipped; a line that isn't a JSON object is taken, and O3 judges it."""
+    try:
+        message = json.loads(line)
+    except json.JSONDecodeError:
+        return True
+    if not isinstance(message, dict):
+        return True
+    return "method" not in message and message.get("id") == request_id
+
+
 @dataclass(frozen=True)
 class McpReply:
     """One JSON-RPC reply and the contained run that carried it. ``message`` is None when no whole reply came."""
@@ -62,8 +74,11 @@ class McpStdioSession:
         self._child.reap()
 
     def _send(self, method: str, params: dict[str, Any], deadline_seconds: float) -> McpReply:
-        request = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
-        run = self._child.request(json.dumps(request).encode(), deadline_seconds)
+        request_id = next(self._ids)
+        request = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+        run = self._child.request(
+            json.dumps(request).encode(), deadline_seconds, accept=lambda line: _is_reply_to(line, request_id)
+        )
         try:
             message = json.loads(run.stdout) if run.stdout else None
         except json.JSONDecodeError:

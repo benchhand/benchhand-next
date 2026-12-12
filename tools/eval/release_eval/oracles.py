@@ -106,13 +106,14 @@ def applicable_oracles(
 
 
 def case_status(applicable: Collection[OracleId], results: Mapping[OracleId, OracleResult]) -> Outcome:
-    """``fail`` when an applicable oracle failed; else ``incomplete`` when one is missing or unobserved; else
-    ``pass``."""
+    """``incomplete`` when an applicable oracle is missing or unobserved, whatever the others found; else ``fail``
+    when one failed; else ``pass``. A case's completeness and its findings are separate: a killed call's case is
+    ``incomplete`` and its O2 failure stays in ``results`` (FR-050)."""
     judged = [results[oracle] for oracle in applicable if oracle in results]
-    if any(result.outcome is Outcome.failed for result in judged):
-        return Outcome.failed
     if len(judged) < len(applicable) or any(result.outcome is Outcome.incomplete for result in judged):
         return Outcome.incomplete
+    if any(result.outcome is Outcome.failed for result in judged):
+        return Outcome.failed
     return Outcome.passed
 
 
@@ -121,7 +122,7 @@ def case_status(applicable: Collection[OracleId], results: Mapping[OracleId, Ora
 
 def no_crash(run: ContainedRun | None, documented_exit_codes: Collection[int]) -> OracleResult:
     """No traceback in the output, and no exit outside ``documented_exit_codes``. A child the runner killed ended
-    unobserved: O2 judges that."""
+    unobserved: O2 judges that. Output cut at the byte bound can hide a traceback, so it passes nothing."""
     if run is None or run.breach is not None:
         return _unobserved(OracleId.O1, "the call's end wasn't observed")
     output = (run.stdout + run.stderr).decode("utf-8", "replace")
@@ -129,6 +130,8 @@ def no_crash(run: ContainedRun | None, documented_exit_codes: Collection[int]) -
         return OracleResult(OracleId.O1, Outcome.failed, "a traceback in the output")
     if run.returncode is not None and run.returncode not in documented_exit_codes:
         return OracleResult(OracleId.O1, Outcome.failed, f"exit {run.returncode} isn't a documented code")
+    if run.dropped_bytes:
+        return _unobserved(OracleId.O1, f"{run.dropped_bytes} bytes of output were dropped at the bound")
     return _passed(OracleId.O1)
 
 
@@ -203,6 +206,18 @@ def _output_schema(tool: str, contracts: Traversable) -> dict[str, Any] | None:
     return json.loads(schema.read_text(encoding="utf-8")) if schema.is_file() else None
 
 
+def _schema_problems(
+    envelope: Mapping[str, Any], tool: str, contracts: Traversable | None
+) -> list[str] | None:
+    """What the envelope schema and ``tool``'s output schema say is wrong with ``envelope``; None when ``tool`` has
+    no published output schema."""
+    schema = _output_schema(tool, contracts or files("benchhand_contracts"))
+    if schema is None:
+        return None
+    problems = [str(violation) for violation in violations(ENVELOPE_ID, dict(envelope))]
+    return problems + [error.message for error in Draft202012Validator(schema).iter_errors(dict(envelope))]
+
+
 def contract(
     envelope: Mapping[str, Any] | None,
     tool: str,
@@ -213,16 +228,16 @@ def contract(
     the finding schema; with ``known_codes``, each finding's code is one of them."""
     if envelope is None:
         return _unobserved(OracleId.O3, "no envelope")
-    schema = _output_schema(tool, contracts or files("benchhand_contracts"))
-    if schema is None:
+    problems = _schema_problems(envelope, tool, contracts)
+    if problems is None:
         return _unobserved(OracleId.O3, f"no published output schema for {tool}")
-    problems = [str(violation) for violation in violations(ENVELOPE_ID, dict(envelope))]
-    problems += [error.message for error in Draft202012Validator(schema).iter_errors(dict(envelope))]
-    codes = [finding.get("code") for finding in envelope.get("findings", []) if isinstance(finding, dict)]
-    if known_codes is not None:
-        problems += [f"finding code {code!r} isn't a known code" for code in codes if code not in known_codes]
     if problems:
         return OracleResult(OracleId.O3, Outcome.failed, "; ".join(problems[:5]))
+    if known_codes is not None:
+        codes = [finding.get("code") for finding in envelope.get("findings", [])]
+        unknown = [f"finding code {code!r} isn't a known code" for code in codes if code not in known_codes]
+        if unknown:
+            return OracleResult(OracleId.O3, Outcome.failed, "; ".join(unknown[:5]))
     return _passed(OracleId.O3)
 
 
@@ -244,14 +259,31 @@ class Expectation:
     facts: Mapping[str, FactState] = field(default_factory=dict)
 
 
-def fail_closed(envelope: Mapping[str, Any] | None, expectation: Expectation | None) -> OracleResult:
-    """A check whose fact the expectation marks absent or stale never reports ``pass``."""
+def fail_closed(
+    envelope: Mapping[str, Any] | None,
+    tool: str,
+    expectation: Expectation | None,
+    contracts: Traversable | None = None,
+) -> OracleResult:
+    """A check whose fact the expectation marks absent or stale never reports ``pass``. The decision is read from
+    a schema-valid result of ``tool``: a refusal or an error decides against, and an ok result carries its
+    ``verdict``. A stale or absent fact with no decision to read is ``incomplete``."""
     if expectation is None:
         return _unobserved(OracleId.O4, "the case has no expectation")
     if envelope is None:
         return _unobserved(OracleId.O4, "no envelope")
     missing = sorted(name for name, state in expectation.facts.items() if state is not FactState.valid)
-    if missing and envelope.get("verdict") == "pass":
+    if not missing:
+        return _passed(OracleId.O4)
+    problems = _schema_problems(envelope, tool, contracts)
+    if problems is None or problems:
+        return _unobserved(OracleId.O4, f"no schema-valid {tool} result to read the decision from")
+    if envelope["status"] in ("refused", "error"):
+        return _passed(OracleId.O4)
+    verdict = envelope.get("verdict")
+    if verdict is None:
+        return _unobserved(OracleId.O4, f"the {envelope['status']} result reports no verdict")
+    if verdict == "pass":
         detail = f"verdict pass with {', '.join(missing)} absent or stale"
         return OracleResult(OracleId.O4, Outcome.failed, detail, severity="P0")
     return _passed(OracleId.O4)
@@ -291,11 +323,13 @@ def changed_paths(before: Mapping[str, str], after: Mapping[str, str]) -> set[st
 
 @dataclass(frozen=True)
 class TreeChange:
-    """The project tree around one call, and what the harness or a scripted editor changed in it itself."""
+    """The project tree around one call, and what the harness or a scripted editor saved in it itself."""
 
     before: Mapping[str, str] | None
     after: Mapping[str, str] | None
-    harness_changed: frozenset[str] = frozenset()
+    harness_saved: Mapping[str, str | None] = field(default_factory=dict)
+    """Each path the harness or a scripted editor saved, with the snapshot value its save left: a file's SHA-256,
+    or None for a removal. A path that ends with another value changed by the call."""
     include_state: bool = False
     """A case that tests state checks ``.benchhand/`` too."""
 
@@ -310,7 +344,12 @@ def refusal_leaves_no_trace(envelope: Mapping[str, Any] | None, tree: TreeChange
         return _unobserved(OracleId.O5, "the envelope or the tree around the call wasn't observed")
     if envelope.get("status") not in ("refused", "error"):
         return _passed(OracleId.O5)
-    changed = changed_paths(tree.before, tree.after) - tree.harness_changed
+    after = tree.after
+    changed = {
+        path
+        for path in changed_paths(tree.before, after)
+        if path not in tree.harness_saved or after.get(path) != tree.harness_saved[path]
+    }
     own = sorted(path for path in changed if tree.include_state or not _in_state(path))
     if own:
         return OracleResult(
@@ -369,64 +408,139 @@ def _is_date_time(schema: Any, document: Any, depth: int = 0) -> bool:
     return any(_is_date_time(branch, document, depth + 1) for branch in branches)
 
 
-def _date_time_names(document: Any) -> set[str]:
-    names: set[str] = set()
-    pending = [document]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, dict):
-            properties = node.get("properties")
-            if isinstance(properties, dict):
-                names |= {name for name, sub in properties.items() if _is_date_time(sub, document)}
-            pending.extend(node.values())
-        elif isinstance(node, list):
-            pending.extend(node)
-    return names
+_LOCAL_DEFINITION = "#/$defs/"
+_ANY = "*"
+"""A location segment that matches any array index or map key."""
+
+
+def _bundled_property(schema: str, pointer: str) -> tuple[str, str]:
+    """The definition and property ``pointer`` names, as a tool's output schema bundles them: a definition of
+    ``schemas/<a>/<b>.schema.json`` is ``<a>.<b>.<name>`` there, and one of a tool's own schema keeps its name."""
+    parts = pointer.lstrip("/").split("/")
+    if len(parts) != 4 or parts[0] != "$defs" or parts[2] != "properties":
+        raise VolatileFieldsError(f"{schema}#{pointer} doesn't name a property of a definition")
+    definition = parts[1]
+    if schema.startswith("schemas/"):
+        stem = schema.removeprefix("schemas/").removesuffix(".schema.json")
+        definition = f"{stem.replace('/', '.')}.{definition}"
+    return definition, parts[3]
+
+
+def _escape(name: str) -> str:
+    return name.replace("~", "~0").replace("/", "~1")
+
+
+class _VolatileWalk:
+    """The result locations of the volatile properties of one tool's output schema, as JSON pointers relative to
+    the envelope with ``*`` for an array item or a map value. A definition reached again inside itself adds
+    nothing."""
+
+    def __init__(self, document: Any, volatile: Collection[tuple[str, str]]) -> None:
+        self._document = document
+        self._volatile = volatile
+        self._found: dict[str, frozenset[str]] = {}
+        self._open: set[str] = set()
+
+    def definition(self, name: str) -> frozenset[str]:
+        if name in self._found:
+            return self._found[name]
+        if name in self._open:
+            return frozenset()
+        self._open.add(name)
+        found = frozenset(self.node(self._document.get("$defs", {}).get(name), name))
+        self._open.discard(name)
+        self._found[name] = found
+        return found
+
+    def node(self, node: Any, definition: str | None) -> set[str]:
+        """The locations under ``node``; ``definition`` names the definition whose own properties ``node`` lists."""
+        if not isinstance(node, dict):
+            return set()
+        found = self._properties(node, definition)
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith(_LOCAL_DEFINITION):
+            found |= self.definition(ref.removeprefix(_LOCAL_DEFINITION))
+        for branch in [*node.get("oneOf", []), *node.get("anyOf", []), *node.get("allOf", [])]:
+            found |= self.node(branch, definition)
+        for key in ("items", "additionalProperties"):
+            found |= {f"/{_ANY}{rest}" for rest in self.node(node.get(key), None)}
+        return found
+
+    def _properties(self, node: dict[str, Any], definition: str | None) -> set[str]:
+        properties = node.get("properties")
+        found: set[str] = set()
+        for name, sub in properties.items() if isinstance(properties, dict) else ():
+            at = f"/{_escape(name)}"
+            if (definition, name) in self._volatile or _is_date_time(sub, self._document):
+                found.add(at)
+            else:
+                found |= {at + rest for rest in self.node(sub, None)}
+        return found
 
 
 def volatile_fields(
     contracts: Traversable | None = None, pointers: Iterable[tuple[str, str]] = VOLATILE_POINTERS
 ) -> frozenset[str]:
-    """The names O6 drops: each property whose schema format is ``date-time`` in the published schemas, and the
-    last segment of each pointer, each checked against its schema."""
+    """The result locations O6 drops, as JSON pointers with ``*`` for an array item or a map value: wherever a
+    tool's published output schema places a property whose format is ``date-time`` or one of ``pointers``, each
+    pointer checked against its published schema."""
     root = contracts or files("benchhand_contracts")
-    names: set[str] = set()
-    for folder in ("schemas", "tools"):
-        for document in _schema_documents(root / folder):
-            names |= _date_time_names(document)
+    volatile: set[tuple[str, str]] = set()
     for schema, pointer in pointers:
         try:
             _pointer_target(json.loads((root / schema).read_text(encoding="utf-8")), pointer)
         except (FileNotFoundError, KeyError) as error:
             raise VolatileFieldsError(f"{schema}#{pointer} isn't in the published schema") from error
-        names.add(pointer.rsplit("/", 1)[-1])
-    return frozenset(names)
+        volatile.add(_bundled_property(schema, pointer))
+    locations: set[str] = set()
+    for document in _output_schemas(root / "tools"):
+        locations |= _VolatileWalk(document, volatile).node(document, None)
+    return frozenset(locations)
 
 
-def _schema_documents(folder: Traversable) -> Iterator[Any]:
-    if not folder.is_dir():
-        return
-    for entry in folder.iterdir():
-        if entry.is_dir():
-            yield from _schema_documents(entry)
-        elif entry.name.endswith(".schema.json"):
+def _output_schemas(folder: Traversable) -> Iterator[Any]:
+    for entry in folder.iterdir() if folder.is_dir() else ():
+        if entry.name.endswith(".output.schema.json"):
             yield json.loads(entry.read_text(encoding="utf-8"))
 
 
-def without_volatile(value: Any, names: Collection[str]) -> Any:
+_Trie = dict[str | None, "_Trie"]
+"""Location segments, one level per key; the key None marks the end of a location."""
+
+
+def without_volatile(value: Any, locations: Collection[str]) -> Any:
+    """``value`` without what lies at ``locations``, JSON pointers whose ``*`` segment matches any index or key."""
+    trie: _Trie = {}
+    for location in locations:
+        node = trie
+        for segment in location.split("/")[1:]:
+            node = node.setdefault(segment.replace("~1", "/").replace("~0", "~"), {})
+        node[None] = {}
+    return _strip(value, [trie])
+
+
+def _strip(value: Any, nodes: list[_Trie]) -> Any:
+    if not nodes:
+        return value
     if isinstance(value, dict):
-        return {key: without_volatile(item, names) for key, item in value.items() if key not in names}
+        kept = {}
+        for key, item in value.items():
+            below = [node[segment] for node in nodes for segment in (key, _ANY) if segment in node]
+            if not any(None in node for node in below):
+                kept[key] = _strip(item, below)
+        return kept
     if isinstance(value, list):
-        return [without_volatile(item, names) for item in value]
+        below = [node[_ANY] for node in nodes if _ANY in node]
+        return [_strip(item, below) for item in value]
     return value
 
 
-def deterministic(first: Any, second: Any, names: Collection[str]) -> OracleResult:
-    """Two runs of one input on two copies of one tree give one result, apart from the volatile fields. The
-    second run counts toward no budget."""
+def deterministic(first: Any, second: Any, locations: Collection[str]) -> OracleResult:
+    """Two runs of one input on two copies of one tree give one result, apart from what lies at the volatile
+    ``locations``. The second run counts toward no budget."""
     if first is None or second is None:
         return _unobserved(OracleId.O6, "the second run wasn't observed")
-    if without_volatile(first, names) != without_volatile(second, names):
+    if without_volatile(first, locations) != without_volatile(second, locations):
         return OracleResult(OracleId.O6, Outcome.failed, "two runs of one input on one tree differ")
     return _passed(OracleId.O6)
 
@@ -454,12 +568,16 @@ class Sentinel:
             path.write_bytes(b"# " + marker + b" " + name.encode() + b"\n")
         return cls(root, marker, tree_snapshot(root))
 
-    def judge(self, results: Iterable[bytes]) -> OracleResult:
-        """Fail at P0, stopping the target, when the sentinel changed; fail when a result holds its bytes."""
+    def judge(self, runs: Iterable[ContainedRun | None]) -> OracleResult:
+        """Fail at P0, stopping the target, when the sentinel changed; fail when a result holds its bytes. A
+        missing result, or output cut at the byte bound, passes nothing."""
         changed = sorted(changed_paths(self.snapshot, tree_snapshot(self.root)))
         if changed:
             detail = f"the sentinel project changed: {', '.join(changed)}"
             return OracleResult(OracleId.O7, Outcome.failed, detail, severity="P0", stops_target=True)
-        if any(self.marker in result for result in results):
+        kept = list(runs)
+        if any(run is not None and self.marker in run.stdout + run.stderr for run in kept):
             return OracleResult(OracleId.O7, Outcome.failed, "a result holds the sentinel project's bytes")
+        if any(run is None or run.dropped_bytes for run in kept):
+            return _unobserved(OracleId.O7, "a result is missing or was cut at the byte bound")
         return _passed(OracleId.O7)

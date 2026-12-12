@@ -119,6 +119,7 @@ def process_table() -> list[Process]:
 
 def launched_processes(table: Sequence[Process], group: int) -> list[Process]:
     """The live members of ``group`` and every live descendant of one, whatever group it moved to."""
+    # Cleanup assumes children stay in the group: one that leaves it and loses its parent is out of reach.
     children: dict[int, list[Process]] = {}
     for process in table:
         children.setdefault(process.ppid, []).append(process)
@@ -165,8 +166,8 @@ class ContainedRun:
 
 class _BoundedStream:
     """One child stream, read on a daemon thread. Bytes mode keeps the first ``bound`` bytes of the current
-    window; line mode queues each line cut to ``bound``. The rest is read and dropped, so the child never blocks
-    on a full pipe."""
+    window; line mode queues each line, and keeps the queued lines and the partial one within ``bound`` bytes in
+    total. The rest is read and dropped, so the child never blocks on a full pipe."""
 
     def __init__(self, stream: IO[bytes], bound: int, *, lines: bool) -> None:
         self._stream = stream
@@ -175,7 +176,8 @@ class _BoundedStream:
         self._lock = threading.Lock()
         self._kept = bytearray()
         self._dropped = 0
-        self.lines: queue.Queue[bytes] = queue.Queue()
+        self._queued_bytes = 0
+        self._queue: queue.Queue[bytes] = queue.Queue()
         self.closed = threading.Event()
         self._thread = threading.Thread(target=self._read, daemon=True)
         self._thread.start()
@@ -195,14 +197,26 @@ class _BoundedStream:
         while self._lines and b"\n" in chunk:
             head, _, chunk = chunk.partition(b"\n")
             self._keep(head)
-            self.lines.put(bytes(self._kept))
-            self._kept.clear()
+            if self._kept:
+                self._queue.put(bytes(self._kept))
+                self._queued_bytes += len(self._kept)
+                self._kept.clear()
         self._keep(chunk)
 
     def _keep(self, data: bytes) -> None:
-        room = max(self._bound - len(self._kept), 0)
+        room = max(self._bound - self._queued_bytes - len(self._kept), 0)
         self._kept += data[:room]
         self._dropped += max(len(data) - room, 0)
+
+    def next_line(self) -> bytes | None:
+        """The oldest queued line, which leaves the pending total, or None when none is queued."""
+        try:
+            line = self._queue.get_nowait()
+        except queue.Empty:
+            return None
+        with self._lock:
+            self._queued_bytes -= len(line)
+        return line
 
     def take(self) -> tuple[bytes, int]:
         """The bytes kept since the last take and the count dropped, and a fresh window."""
@@ -245,6 +259,13 @@ def _signal_processes(group: int, processes: Sequence[Process]) -> None:
             kill(target, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             continue
+
+
+def _write_all(stream: IO[bytes], data: bytes) -> None:
+    """Write and flush ``data``; a child that dies or is reaped mid-write ends it."""
+    with contextlib.suppress(OSError, ValueError):
+        stream.write(data)
+        stream.flush()
 
 
 class Lane:
@@ -310,20 +331,22 @@ class ContainedChild:
         self.reap()
 
     def _watch(self, deadline_seconds: float, done: Callable[[], bool]) -> tuple[Breach | None, float, int]:
+        """Sample the child until ``done`` or a breach, then check scratch once more: a child can write past the
+        total and exit between two samples (FR-050)."""
         watch = _Watch(self._limits, self._scratch_root, self.group)
         start = time.monotonic()
         end = start + deadline_seconds
         breach = None
-        while not done():
+        while breach is None and not done():
             breach = watch.breach(time.monotonic(), end)
-            if breach is not None:
-                self.reap()
-                if breach is Breach.scratch_total:
-                    self._lane.stopped = (
-                        f"the round's scratch passed {self._limits.scratch_total_bytes} bytes"
-                    )
-                break
-            time.sleep(SAMPLE_SECONDS)
+            if breach is None:
+                time.sleep(SAMPLE_SECONDS)
+        if breach is None and scratch_bytes(self._scratch_root) > self._limits.scratch_total_bytes:
+            breach = Breach.scratch_total
+        if breach is not None:
+            self.reap()
+            if breach is Breach.scratch_total:
+                self._lane.stopped = f"the round's scratch passed {self._limits.scratch_total_bytes} bytes"
         return breach, time.monotonic() - start, watch.peak_rss_bytes
 
     def run(self, deadline_seconds: float) -> ContainedRun:
@@ -346,34 +369,55 @@ class ContainedChild:
             returncode=self.process.returncode,
         )
 
-    def request(self, line: bytes, deadline_seconds: float) -> ContainedRun:
-        """Write ``line`` to a session child and wait for its next stdout line. A breach reaps the child; so does
-        its exit, which ``returncode`` then reports."""
+    def request(
+        self, line: bytes, deadline_seconds: float, accept: Callable[[bytes], bool] = lambda reply: True
+    ) -> ContainedRun:
+        """Write ``line`` to a session child and wait for the first stdout line ``accept`` takes, skipping the
+        others, all within ``deadline_seconds``. The write runs on its own thread, so a child that stops reading
+        still meets the deadline. A breach reaps the child; so does its exit, which ``returncode`` then reports."""
         if self.process.stdin is None:
             raise RuntimeError("Popen gave no stdin")
         replies: list[bytes] = []
 
         def replied() -> bool:
-            try:
-                replies.append(self._stdout.lines.get_nowait())
-            except queue.Empty:
-                return self.process.poll() is not None
-            return True
+            while (reply := self._stdout.next_line()) is not None:
+                if accept(reply):
+                    replies.append(reply)
+                    return True
+            return self.process.poll() is not None
 
-        self.process.stdin.write(line.rstrip(b"\n") + b"\n")
-        self.process.stdin.flush()
+        data = line.rstrip(b"\n") + b"\n"
+        threading.Thread(target=_write_all, args=(self.process.stdin, data), daemon=True).start()
         breach, elapsed, peak = self._watch(deadline_seconds, replied)
         if not replies:
             self.reap()
-        stderr, dropped = self._stderr.take()
+        _, dropped_out = self._stdout.take()
+        stderr, dropped_err = self._stderr.take()
         reply = replies[0] if replies else b""
-        return ContainedRun(breach, elapsed, peak, reply, stderr, dropped, returncode=self.process.poll())
+        return ContainedRun(
+            breach, elapsed, peak, reply, stderr, dropped_out + dropped_err, returncode=self.process.poll()
+        )
+
+    def _launched(self) -> list[Process]:
+        """The processes the child launched. When ``ps`` fails, the known group still gets its kill, and the lane
+        stops, since the cleanup can't be verified (FR-049)."""
+        try:
+            return launched_processes(process_table(), self.group)
+        except (OSError, subprocess.SubprocessError) as error:
+            _signal_processes(self.group, [])
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.process.wait(REAP_SECONDS)
+            reason = (
+                f"ps failed while cleaning up group {self.group}, so the cleanup can't be verified: {error}"
+            )
+            self._lane.stopped = reason
+            raise CleanupFailedError(reason) from error
 
     def reap(self) -> None:
         """Kill the group and every process it launched, wait for them, and stop the lane if one survives."""
         if self._reaped:
             return
-        launched = launched_processes(process_table(), self.group)
+        launched = self._launched()
         _signal_processes(self.group, launched)
         try:
             self.process.wait(REAP_SECONDS)
@@ -381,7 +425,7 @@ class ContainedChild:
             pass
         pids = {process.pid for process in launched} | {self.process.pid}
         end = time.monotonic() + REAP_SECONDS
-        while survivors := [p.pid for p in launched_processes(process_table(), self.group) if p.pid in pids]:
+        while survivors := [p.pid for p in self._launched() if p.pid in pids]:
             if time.monotonic() >= end:
                 reason = f"processes {sorted(survivors)} of group {self.group} outlived their kill"
                 self._lane.stopped = reason

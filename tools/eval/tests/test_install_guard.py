@@ -8,6 +8,7 @@ editable install, and name its path. Without the variable the session passes."""
 
 from __future__ import annotations
 
+import importlib.machinery
 import os
 import shutil
 import subprocess
@@ -77,6 +78,25 @@ def test_a_module_inside_site_packages_passes_and_one_outside_is_named(tmp_path:
     }
 
     assert checkout_modules(modules, [site]) == [f"benchhand_core: {modules['benchhand_core']}"]
+
+
+def test_the_guard_probes_a_package_only_an_import_finder_serves(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    origin = CHECKOUT / "packages" / "benchhand-core" / "src" / "benchhand_core" / "__init__.py"
+    finder_specs = {
+        "benchhand_core": importlib.machinery.ModuleSpec("benchhand_core", None, origin=str(origin))
+    }
+    for name in [name for name in sys.modules if name.startswith("benchhand")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(guard.pkgutil, "iter_modules", lambda: iter(()))
+    monkeypatch.setattr(guard.importlib.util, "find_spec", finder_specs.get)
+    monkeypatch.setattr(guard, "site_directories", lambda: (tmp_path / "site-packages",))
+
+    failure = guard.guard_failure()
+
+    assert failure is not None
+    assert f"benchhand_core: {origin}" in failure
 
 
 def test_the_guard_clears_pythonpath_and_virtual_env() -> None:

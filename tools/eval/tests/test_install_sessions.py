@@ -44,6 +44,30 @@ def test_a_session_initializes_and_reads_each_call_s_envelope(tmp_path: Path) ->
     assert reply.envelope == {"status": "ok", "tool": "version.parts"}
 
 
+NOTIFYING_SERVER = """import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    progress = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}}
+    print(json.dumps(progress), flush=True)
+    result = {"structuredContent": {"status": "ok", "id": message["id"]}}
+    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+"""
+
+
+def test_a_notification_before_the_reply_is_skipped(tmp_path: Path) -> None:
+    placement = Placement(tmp_path, tmp_path)
+    with McpStdioSession(
+        Lane(), [sys.executable, "-c", NOTIFYING_SERVER], placement, ChildLimits(CAP)
+    ) as session:
+        first = session.call_tool("version.parts", {}, deadline_seconds=30)
+        second = session.call_tool("version.parts", {}, deadline_seconds=30)
+
+    assert first.envelope == {"status": "ok", "id": 1}
+    assert second.envelope == {"status": "ok", "id": 2}
+
+
 @pytest.mark.skipif(
     not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
 )

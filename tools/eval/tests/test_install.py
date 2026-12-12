@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -23,11 +25,10 @@ from release_eval.install import (
     check_version,
     eval_root,
     install_candidate,
-    manifest_digest,
-    result_line,
     verify_wheels,
     write_manifest,
 )
+from release_eval.results import manifest_digest, result_line
 
 TAG = "rc/v0.3.0-rc.10"
 COMMIT = "a" * 40
@@ -154,6 +155,31 @@ def test_the_manifest_is_written_under_its_round_and_each_result_line_carries_it
     assert path == tmp_path / "eval" / "rc10" / "manifest.json"
     assert json.loads(path.read_text()) == installation.manifest.document()
     assert line["manifest"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_the_copied_suite_imports_the_result_helpers_with_inherited_paths_cleared(tmp_path: Path) -> None:
+    installation = install_candidate(TAG, tmp_path / "scratch", FakeTools())
+    environ = {key: value for key, value in os.environ.items() if key not in ("PYTHONPATH", "VIRTUAL_ENV")}
+    smoke = (
+        "import release_eval.results as results\n"
+        "print(results.__file__)\n"
+        "print(results.result_line('d' * 64, {'case': 'S013-US2-AS3'}))\n"
+    )
+
+    done = subprocess.run(
+        [sys.executable, "-c", smoke],
+        cwd=installation.suite,
+        env=environ,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+    assert done.returncode == 0, done.stderr
+    module, line = done.stdout.splitlines()
+    assert Path(module).is_relative_to(installation.suite)
+    assert json.loads(line)["manifest"] == "d" * 64
 
 
 def test_a_manifest_missing_a_field_is_refused(tmp_path: Path) -> None:

@@ -22,6 +22,15 @@ from pathlib import Path
 INSTALLED_RUN_VARIABLE = "BENCHHAND_EVAL_INSTALLED"
 CLEARED_VARIABLES = ("PYTHONPATH", "VIRTUAL_ENV")
 """What a benchhand child of an installed-wheel run never inherits (FR-002)."""
+BENCHHAND_PACKAGES = (
+    "benchhand",
+    "benchhand_contracts",
+    "benchhand_core",
+    "benchhand_provider",
+    "benchhand_sdk",
+)
+"""The workspace's import packages, probed by name: an editable install's import finder can serve one that no
+path entry lists."""
 
 
 def installed_run(environ: Mapping[str, str] = os.environ) -> bool:
@@ -40,17 +49,18 @@ def site_directories() -> tuple[Path, ...]:
 
 def benchhand_module_paths() -> dict[str, Path]:
     """Where each ``benchhand*`` module loads from: every one already imported, and every top-level one the
-    interpreter's path offers, found without importing it."""
+    interpreter's path offers or ``BENCHHAND_PACKAGES`` names, found without importing it."""
     found: dict[str, Path] = {}
     for name, module in list(sys.modules.items()):
         file = getattr(module, "__file__", None)
         if name.startswith("benchhand") and file:
             found[name] = Path(file).resolve()
-    for info in pkgutil.iter_modules():
-        if info.name.startswith("benchhand") and info.name not in found:
-            spec = importlib.util.find_spec(info.name)
+    offered = {info.name for info in pkgutil.iter_modules() if info.name.startswith("benchhand")}
+    for name in sorted(offered | set(BENCHHAND_PACKAGES)):
+        if name not in found:
+            spec = importlib.util.find_spec(name)
             if spec is not None and spec.origin:
-                found[info.name] = Path(spec.origin).resolve()
+                found[name] = Path(spec.origin).resolve()
     return found
 
 

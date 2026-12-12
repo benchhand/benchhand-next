@@ -12,7 +12,16 @@ import sys
 from pathlib import Path
 
 import pytest
-from release_eval.oracles import Outcome, bounded, declared_limit
+from release_eval.oracles import (
+    CaseKind,
+    OracleId,
+    Outcome,
+    applicable_oracles,
+    bounded,
+    case_status,
+    declared_limit,
+    no_crash,
+)
 from release_eval.runner import Breach, ChildLimits, Lane, Placement, launched_processes, process_table
 
 CAP = 150 << 20
@@ -52,7 +61,11 @@ def test_a_child_past_its_deadline_is_killed_and_recorded_as_o2(placement: Place
 
     assert run.breach is Breach.deadline
     assert not alive(child.process.pid)
-    assert bounded(run, declared_limit("selection.assess", None)).outcome is Outcome.failed
+    o2 = bounded(run, declared_limit("selection.assess", None))
+    assert o2.outcome is Outcome.failed
+    judged = {OracleId.O1: no_crash(run, {0}), OracleId.O2: o2}
+    assert case_status(applicable_oracles(CaseKind.simple), judged) is Outcome.incomplete
+    assert judged[OracleId.O2].outcome is Outcome.failed
 
 
 def test_a_fixture_whose_grandchild_passes_the_cap_is_killed_and_recorded_as_o2(placement: Placement) -> None:

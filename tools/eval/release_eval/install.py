@@ -14,7 +14,7 @@ environment outside the checkout, with the test dependencies at the versions ``u
 the environment clears ``PYTHONPATH``.
 
 The round manifest goes to ``.git/agent-scratch/eval/<round>/manifest.json``, and each result line carries the
-manifest's digest."""
+manifest's digest, with the helpers of ``release_eval.results``."""
 
 from __future__ import annotations
 
@@ -251,12 +251,3 @@ def write_manifest(root: Path, manifest: RoundManifest) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(manifest.document(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path
-
-
-def manifest_digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def result_line(digest: str, result: Mapping[str, Any]) -> str:
-    """One ``results.jsonl`` line: the result with the manifest's digest, which the report checks (FR-004)."""
-    return json.dumps({**result, "manifest": digest}, sort_keys=True)

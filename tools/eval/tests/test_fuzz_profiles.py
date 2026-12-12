@@ -8,6 +8,7 @@ with an unobserved oracle is incomplete, and each cell keeps its own count."""
 
 from __future__ import annotations
 
+import pytest
 from hypothesis import settings
 from release_eval.budget import (
     BudgetCounter,
@@ -33,10 +34,20 @@ def test_the_profiles_follow_the_ci_and_nightly_split() -> None:
     assert (ci.max_examples, ci.derandomize, ci.database) == (25, True, None)
     assert settings.get_profile("nightly").max_examples == 200
     assert not settings.get_profile("nightly").derandomize
-    assert target_budget("ci", "F1") == 25
-    assert target_budget("nightly", "F5") == 200
-    assert target_budget("round", "F1") == 2000
-    assert target_budget("round", "F5") == 500
+    assert target_budget("ci", "F1", "valid") == 25
+    assert target_budget("nightly", "F5", "path") == 200
+    assert target_budget("round", "F1", "valid") == 1000
+    assert target_budget("round", "F1", "invalid") == 1000
+    assert target_budget("round", "F5", "path") == 500
+
+
+def test_a_round_budget_is_keyed_by_target_and_cell_kind() -> None:
+    assert target_budget("round", "F4", "expression") == 2000
+    assert target_budget("round", "F4", "rule_list_or_bundle") == 200
+    assert target_budget("round", "F9", "service_kill") == 200
+    assert target_budget("round", "F9", "child_kill") == 50
+    with pytest.raises(KeyError, match="F4 has no bundle cells"):
+        target_budget("ci", "F4", "bundle")
 
 
 def test_hypothesis_profile_names_the_profile_and_ci_is_the_default() -> None:

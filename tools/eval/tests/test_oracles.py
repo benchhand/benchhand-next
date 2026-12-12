@@ -81,6 +81,13 @@ def test_o1_is_incomplete_for_a_run_the_runner_killed() -> None:
     assert no_crash(a_run(breach=Breach.deadline, returncode=-9), DOCUMENTED).outcome is Outcome.incomplete
 
 
+def test_o1_is_incomplete_for_cut_output_unless_the_kept_part_shows_a_failure() -> None:
+    assert no_crash(a_run(dropped_bytes=4096), DOCUMENTED).outcome is Outcome.incomplete
+
+    kept_traceback = a_run(stderr=b"Traceback (most recent call last):\n", dropped_bytes=4096)
+    assert no_crash(kept_traceback, DOCUMENTED).outcome is Outcome.failed
+
+
 # O2 bounded and FR-035
 
 
@@ -136,6 +143,13 @@ def test_o3_checks_finding_codes_by_pattern_and_by_a_given_code_list() -> None:
     assert unknown.outcome is Outcome.failed
 
 
+def test_o3_fails_an_envelope_whose_findings_are_null() -> None:
+    result = contract(an_envelope(findings=None), "version.parts", known_codes={"record.other"})
+
+    assert result.outcome is Outcome.failed
+    assert "findings" in result.detail
+
+
 def test_o3_is_incomplete_without_an_envelope_or_an_output_schema() -> None:
     assert contract(None, "version.parts").outcome is Outcome.incomplete
     assert contract(an_envelope(), "no.such_tool").outcome is Outcome.incomplete
@@ -144,25 +158,46 @@ def test_o3_is_incomplete_without_an_envelope_or_an_output_schema() -> None:
 # O4 fail closed
 
 
-def test_o4_fails_a_pass_on_a_fact_the_expectation_marks_stale() -> None:
-    stale = Expectation(facts={"selection.assessment": FactState.stale})
+STALE = Expectation(facts={"selection.assessment": FactState.stale})
+NEXT_ACTION = {"tool": "selection.assess", "arguments": {}, "reason": "assess again", "needs_user": False}
 
-    result = fail_closed(an_envelope(verdict="pass"), stale)
+
+def a_check_result(**changes: Any) -> dict[str, Any]:
+    """An ok selection.assess envelope, a check result whose payload is its output schema's first example."""
+    payload = published_example("tools/selection.assess.output.schema.json", "record.selection-assessment")
+    return {"status": "ok", "warm": True, "findings": [], "next_actions": [], "payload": payload} | changes
+
+
+def test_o4_fails_a_pass_on_a_fact_the_expectation_marks_stale() -> None:
+    result = fail_closed(a_check_result(verdict="pass"), "selection.assess", STALE)
 
     assert result.outcome is Outcome.failed
     assert result.severity == "P0"
 
 
 def test_o4_passes_a_refusal_on_a_stale_fact_and_a_pass_on_valid_facts() -> None:
-    stale = Expectation(facts={"selection.assessment": FactState.stale})
     valid = Expectation(facts={"selection.assessment": FactState.valid})
+    refusal = {
+        "status": "refused",
+        "warm": True,
+        "findings": [],
+        "next_actions": [NEXT_ACTION],
+        "reason": "the assessment is stale",
+    }
 
-    assert fail_closed(an_envelope(verdict="unknown"), stale).outcome is Outcome.passed
-    assert fail_closed(an_envelope(verdict="pass"), valid).outcome is Outcome.passed
+    assert fail_closed(a_check_result(verdict="unknown"), "selection.assess", STALE).outcome is Outcome.passed
+    assert fail_closed(refusal, "selection.assess", STALE).outcome is Outcome.passed
+    assert fail_closed(a_check_result(verdict="pass"), "selection.assess", valid).outcome is Outcome.passed
+
+
+def test_o4_is_incomplete_on_a_stale_fact_with_no_decision_to_read() -> None:
+    assert fail_closed(a_check_result(), "selection.assess", STALE).outcome is Outcome.incomplete
+    invalid = a_check_result(verdict="pass", payload={"version": 3})
+    assert fail_closed(invalid, "selection.assess", STALE).outcome is Outcome.incomplete
 
 
 def test_o4_is_incomplete_without_an_expectation() -> None:
-    assert fail_closed(an_envelope(verdict="pass"), None).outcome is Outcome.incomplete
+    assert fail_closed(a_check_result(verdict="pass"), "selection.assess", None).outcome is Outcome.incomplete
 
 
 # O5 refusal leaves no trace
@@ -192,16 +227,28 @@ def test_o5_fails_a_refusal_that_touched_the_tree(project: Path) -> None:
 def test_o5_passes_a_harness_made_change_and_ignores_benchhand_state(project: Path) -> None:
     before = tree_snapshot(project)
     (project / "design" / "editor.yaml").write_text("saved by the scripted editor\n")
+    saved = {"design/editor.yaml": tree_snapshot(project)["design/editor.yaml"]}
     (project / ".benchhand" / "audit.jsonl").write_text("{}\n")
     after = tree_snapshot(project)
 
-    change = TreeChange(before, after, harness_changed=frozenset({"design/editor.yaml"}))
+    change = TreeChange(before, after, harness_saved=saved)
     assert refusal_leaves_no_trace(an_envelope(status="error"), change).outcome is Outcome.passed
 
-    testing_state = TreeChange(
-        before, after, harness_changed=frozenset({"design/editor.yaml"}), include_state=True
-    )
+    testing_state = TreeChange(before, after, harness_saved=saved, include_state=True)
     assert refusal_leaves_no_trace(an_envelope(status="error"), testing_state).outcome is Outcome.failed
+
+
+def test_o5_fails_a_refusal_that_overwrote_a_file_the_editor_saved(project: Path) -> None:
+    before = tree_snapshot(project)
+    (project / "design" / "project.yaml").write_text("name: saved by the scripted editor\n")
+    saved = {"design/project.yaml": tree_snapshot(project)["design/project.yaml"]}
+    (project / "design" / "project.yaml").write_text("name: overwritten by the refused call\n")
+
+    change = TreeChange(before, tree_snapshot(project), harness_saved=saved)
+    result = refusal_leaves_no_trace(an_envelope(status="refused"), change)
+
+    assert result.outcome is Outcome.failed
+    assert "design/project.yaml" in result.detail
 
 
 def test_o5_fails_a_refusal_that_made_a_file_unreadable(project: Path) -> None:
@@ -235,22 +282,38 @@ def test_o6_ignores_a_date_time_field_and_fails_a_changed_value() -> None:
     job = published_example("schemas/jobs/job.schema.json")
     later = job | {"jobId": "a-second-id", "createdAt": "2026-12-11T10:00:07Z", "logPath": "/work/other.log"}
 
-    assert {"jobId", "createdAt", "elapsed_ms"} <= names
+    assert {"/job/jobId", "/job/createdAt", "/payload/elapsed_ms"} <= names
     assert deterministic(an_envelope(job=job), an_envelope(job=later), names).outcome is Outcome.passed
     changed = an_envelope(job=later | {"status": "failed"})
     assert deterministic(an_envelope(job=job), changed, names).outcome is Outcome.failed
     assert deterministic(an_envelope(), None, names).outcome is Outcome.incomplete
 
 
-def test_o6_drops_a_field_whose_published_format_is_date_time(tmp_path: Path) -> None:
-    (tmp_path / "schemas").mkdir()
-    schema = {
-        "$defs": {"When": {"type": "string", "format": "date-time"}},
-        "properties": {"recordedAt": {"oneOf": [{"$ref": "#/$defs/When"}, {"type": "null"}]}},
-    }
-    (tmp_path / "schemas" / "event.schema.json").write_text(json.dumps(schema))
+def test_o6_ignores_a_key_only_at_its_volatile_location() -> None:
+    names = volatile_fields()
+    job = published_example("schemas/jobs/job.schema.json")
+    first = an_envelope(job=job, payload={"parts": [{"jobId": "kept-1"}]})
 
-    assert volatile_fields(tmp_path, pointers=()) == {"recordedAt"}
+    same_payload = an_envelope(job=job | {"jobId": "a-second-id"}, payload={"parts": [{"jobId": "kept-1"}]})
+    assert deterministic(first, same_payload, names).outcome is Outcome.passed
+    changed_payload = an_envelope(
+        job=job | {"jobId": "a-second-id"}, payload={"parts": [{"jobId": "kept-2"}]}
+    )
+    assert deterministic(first, changed_payload, names).outcome is Outcome.failed
+
+
+def test_o6_drops_a_field_whose_published_format_is_date_time(tmp_path: Path) -> None:
+    (tmp_path / "tools").mkdir()
+    schema = {
+        "$defs": {
+            "When": {"type": "string", "format": "date-time"},
+            "Event": {"properties": {"recordedAt": {"oneOf": [{"$ref": "#/$defs/When"}, {"type": "null"}]}}},
+        },
+        "properties": {"payload": {"type": "array", "items": {"$ref": "#/$defs/Event"}}},
+    }
+    (tmp_path / "tools" / "event.list.output.schema.json").write_text(json.dumps(schema))
+
+    assert volatile_fields(tmp_path, pointers=()) == {"/payload/*/recordedAt"}
 
 
 def test_start_up_fails_when_an_o6_pointer_is_missing_from_the_published_schema() -> None:
@@ -266,10 +329,19 @@ def test_start_up_fails_when_an_o6_pointer_is_missing_from_the_published_schema(
 def test_o7_passes_an_untouched_sentinel_and_fails_a_result_holding_its_bytes(tmp_path: Path) -> None:
     sentinel = Sentinel.plant(tmp_path / "sentinel")
 
-    assert sentinel.judge([b'{"status": "ok"}']).outcome is Outcome.passed
-    leaked = sentinel.judge([b'{"payload": "' + sentinel.marker + b'"}'])
+    assert sentinel.judge([a_run(stdout=b'{"status": "ok"}')]).outcome is Outcome.passed
+    leaked = sentinel.judge([a_run(stdout=b'{"payload": "' + sentinel.marker + b'"}')])
     assert leaked.outcome is Outcome.failed
     assert not leaked.stops_target
+
+
+def test_o7_is_incomplete_for_a_missing_or_cut_result_unless_the_kept_part_leaks(tmp_path: Path) -> None:
+    sentinel = Sentinel.plant(tmp_path / "sentinel")
+
+    assert sentinel.judge([a_run(), None]).outcome is Outcome.incomplete
+    assert sentinel.judge([a_run(dropped_bytes=4096)]).outcome is Outcome.incomplete
+    leaked = a_run(stdout=b'{"payload": "' + sentinel.marker + b'"}', dropped_bytes=4096)
+    assert sentinel.judge([leaked]).outcome is Outcome.failed
 
 
 def test_o7_fails_a_sentinel_change_at_p0_and_stops_the_target(tmp_path: Path) -> None:
@@ -311,5 +383,8 @@ def test_a_missing_or_unobserved_oracle_makes_the_case_incomplete() -> None:
     assert case_status(applicable, missing) is Outcome.incomplete
     unobserved = every_pass | {OracleId.O5: OracleResult(OracleId.O5, Outcome.incomplete)}
     assert case_status(applicable, unobserved) is Outcome.incomplete
-    failed = unobserved | {OracleId.O2: OracleResult(OracleId.O2, Outcome.failed)}
-    assert case_status(applicable, failed) is Outcome.failed
+    killed = unobserved | {OracleId.O2: OracleResult(OracleId.O2, Outcome.failed)}
+    assert case_status(applicable, killed) is Outcome.incomplete
+    assert killed[OracleId.O2].outcome is Outcome.failed
+    observed_failure = every_pass | {OracleId.O2: OracleResult(OracleId.O2, Outcome.failed)}
+    assert case_status(applicable, observed_failure) is Outcome.failed

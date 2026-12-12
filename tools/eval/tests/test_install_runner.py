@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -130,6 +131,49 @@ def test_a_failed_cleanup_stops_the_lane_and_starts_no_replacement(
         child.process.wait(10)
 
 
+def test_a_failed_process_listing_still_kills_the_group_and_stops_the_lane(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = Lane()
+    child = lane.start([sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP))
+
+    def failing_ps() -> list[runner.Process]:
+        raise subprocess.CalledProcessError(1, ["ps"])
+
+    monkeypatch.setattr(runner, "process_table", failing_ps)
+    with pytest.raises(CleanupFailedError, match="ps failed"):
+        child.reap()
+    monkeypatch.undo()
+
+    assert child.process.poll() is not None
+    with pytest.raises(LaneStoppedError):
+        lane.start([sys.executable, "-c", "pass"], placement, ChildLimits(CAP))
+
+
+def test_a_request_to_a_child_that_stops_reading_meets_its_deadline(placement: Placement) -> None:
+    started = time.monotonic()
+    with Lane().start(
+        [sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP), session=True
+    ) as child:
+        run = child.request(b"x" * (4 << 20), deadline_seconds=1)
+
+    assert run.breach is Breach.deadline
+    assert time.monotonic() - started < 15
+    assert not alive(child.process.pid)
+
+
+def test_a_session_child_s_many_short_lines_keep_bounded_output(placement: Placement) -> None:
+    chatty = "import sys, time\nsys.stdout.write('x\\n' * 100000)\nsys.stdout.flush()\ntime.sleep(60)\n"
+    limits = ChildLimits(CAP, output_bound_bytes=1024)
+
+    with Lane().start([sys.executable, "-c", chatty], placement, limits, session=True) as child:
+        time.sleep(1)
+        run = child.request(b"", deadline_seconds=30)
+
+    assert run.stdout == b"x"
+    assert run.dropped_bytes > 90000
+
+
 def test_a_noisy_child_keeps_bounded_output(placement: Placement) -> None:
     noisy = "import sys\nfor _ in range(2000):\n    sys.stdout.write('x' * 4096)\n    sys.stderr.write('y' * 4096)\n"
     limits = ChildLimits(CAP, output_bound_bytes=1024)
@@ -162,6 +206,22 @@ def test_a_noisy_child_stops_its_step_at_the_scratch_total_and_leaves_its_case_i
     assert o2.outcome is Outcome.incomplete
     applicable = applicable_oracles(CaseKind.simple)
     assert case_status(applicable, {OracleId.O2: o2}) is Outcome.incomplete
+
+
+def test_a_child_that_writes_past_the_scratch_total_and_exits_at_once_stops_the_lane(
+    placement: Placement,
+) -> None:
+    writer = "open('big.bin', 'wb').write(b'z' * (3 << 20))\n"
+    limits = ChildLimits(CAP, scratch_total_bytes=2 << 20)
+
+    lane = Lane()
+    with lane.start([sys.executable, "-c", writer], placement, limits) as child:
+        run = child.run(deadline_seconds=60)
+
+    assert run.returncode == 0
+    assert run.breach is Breach.scratch_total
+    with pytest.raises(LaneStoppedError, match="scratch"):
+        lane.start([sys.executable, "-c", "pass"], placement, limits)
 
 
 def test_a_damage_path_through_a_link_back_to_its_source_is_refused_before_the_source_changes(

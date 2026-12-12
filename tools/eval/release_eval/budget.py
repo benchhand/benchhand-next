@@ -25,22 +25,27 @@ from release_eval.oracles import OracleId, OracleResult, Outcome
 PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
 DEFAULT_PROFILE = "ci"
 PROFILE_EXAMPLES = {"ci": 25, "nightly": 200}
-ROUND_BUDGETS = {
-    "F1": 2000,
-    "F2": 2000,
-    "F3": 1000,
-    "F4": 2000,
-    "F5": 500,
-    "F6": 500,
-    "F7": 0,
-    "F8": 200,
-    "F9": 250,
-    "F10": 200,
+ROUND_BUDGETS: dict[tuple[str, str], int] = {
+    ("F1", "valid"): 1000,
+    ("F1", "invalid"): 1000,
+    ("F2", "document"): 2000,
+    ("F3", "document"): 1000,
+    ("F4", "expression"): 2000,
+    ("F4", "rule_list_or_bundle"): 200,
+    ("F5", "path"): 500,
+    ("F6", "random"): 500,
+    ("F7", "matrix"): 0,
+    ("F8", "interleaving"): 200,
+    ("F8", "two_session"): 50,
+    ("F9", "service_kill"): 200,
+    ("F9", "child_kill"): 50,
+    ("F10", "race"): 200,
 }
-"""The generated examples per cell at the ``round`` profile, from the spec's Fuzz budgets: F1 per tool, valid and
-invalid together; F2 and F3 per file kind; F4 per scope profile; F5 per path parameter; F6 its random
-combinations beyond the full matrix; F7 its matrix alone; F8 its random interleavings per write tool; F9 its
-service and child kills; F10 its start-cancel races. The dry run freezes them before rc.10."""
+"""The generated examples per cell at the ``round`` profile, by target and cell kind, from the spec's Fuzz
+budgets: F1 valid and invalid argument sets per tool; F2 and F3 documents per file kind; F4 expressions per scope
+profile, and mutated rule lists or bundles; F5 per path parameter; F6 its random combinations beyond the full
+matrix; F7 its matrix alone; F8 random interleavings per write tool, and two-session runs; F9 service kills and
+child kills; F10 start-cancel races. The dry run freezes them before rc.10."""
 
 
 def register_profiles(settings: Any) -> None:
@@ -60,10 +65,12 @@ def load_profile(settings: Any, environ: Mapping[str, str]) -> str:
     return name
 
 
-def target_budget(profile: str, target: str) -> int:
-    """The examples one cell of ``target`` runs at ``profile``."""
+def target_budget(profile: str, target: str, kind: str) -> int:
+    """The examples one cell of ``target`` and ``kind`` runs at ``profile``."""
+    if (target, kind) not in ROUND_BUDGETS:
+        raise KeyError(f"{target} has no {kind} cells")
     if profile == "round":
-        return ROUND_BUDGETS[target]
+        return ROUND_BUDGETS[target, kind]
     return PROFILE_EXAMPLES[profile]
 
 

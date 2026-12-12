@@ -26,6 +26,6 @@ def pytest_configure(config: pytest.Config) -> None:
 
 @pytest.fixture(scope="session")
 def o6_volatile_fields() -> frozenset[str]:
-    """The fields O6 drops, read once at start-up: a pointer missing from the published schemas fails the
-    session (research R6)."""
+    """The result locations O6 drops, as JSON pointers, read once at start-up: a pointer missing from the
+    published schemas fails the session (research R6)."""
     return VOLATILE_FIELDS
