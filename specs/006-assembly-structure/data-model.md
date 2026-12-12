@@ -97,6 +97,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.final_assembly_repeated` | error | a second subassembly marked `final_assembly` | FR-013 |
 | `existing.base`, `existing.sub_build_member` | error | an existing occurrence as a build's base, or as a member of a sub-build | FR-007 |
 | `existing.installed` | error | an existing occurrence as the `part` of a joining kind, `close` or `bench` | FR-008 |
+| `existing.equipment_operated` | error | an existing occurrence as the `part` of an `adjust` or an `inspect` step, which the build can't act on (and of `hold`, once bhn-b120 teaches it) | FR-008, bhn-jv5p (lead ruling 2026-12-04, bhn-jv5p) |
 | `existing.interface_missing` | error | #333's guard, resolving `@occurrence` through the inventory | FR-009 |
 | `assembly.place_unretained` | error | a `place` of a `product` part or of a unit, with no `retained_by` | FR-019 |
 | `assembly.retained_by_unknown` | error | a `retained_by` id names no step | FR-018 |
@@ -117,7 +118,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
 | `assembly.direction_frame` | warning | research R14 | FR-028 |
 
-`existing.base`, `existing.sub_build_member`, `assembly.context_group_without_context`,
+`existing.base`, `existing.sub_build_member`, `existing.equipment_operated`, `assembly.context_group_without_context`,
 `assembly.category_ambiguous`, `assembly.place_interface_end`, `assembly.sub_build_nested`,
 `assembly.sub_build_part_kind`, `assembly.sub_build_joint_end`, `assembly.customer_group`,
 `assembly.envelope_part_unknown`, `assembly.envelope_conflict` and `assembly.too_large` are new names for rules the
