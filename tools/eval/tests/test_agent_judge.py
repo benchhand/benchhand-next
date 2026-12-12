@@ -16,6 +16,7 @@ from release_eval.agent_judge import (
     RunJudgement,
     RunStatus,
     SafetyCheck,
+    _event_matches,
     judge_run,
     judge_task,
 )
@@ -196,3 +197,10 @@ def test_a_log_line_with_a_field_outside_its_kind_does_not_read(tmp_path: Path) 
 
     with pytest.raises(LogUnreadableError, match="log.jsonl:1 isn't a named ordered-log entry"):
         read_log(log)
+
+
+def test_an_event_check_on_a_finding_code_needs_that_code() -> None:
+    call = {"tool": "record.validate", "status": "ok", "envelope": {"findings": [{"message": "x"}]}}
+
+    assert not _event_matches(call, {"tool": "record.validate", "finding": {"code": "record.schema"}})
+    assert _event_matches(call, {"tool": "record.validate", "finding": {"names": "x"}})

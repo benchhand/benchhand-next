@@ -349,7 +349,6 @@ def _pi_parse(stdout: bytes) -> HostTurn:
 @dataclass(frozen=True)
 class HostProfile:
     name: str
-    program: str
     configure: Callable[[RunPaths, Sequence[str], Mapping[str, str]], HostConfig]
     launch: Callable[[RunPaths, str], list[str]]
     resume: Callable[[RunPaths, str], list[str]]
@@ -368,7 +367,6 @@ def _registry_name(name: str) -> bool:
 PROFILES: Mapping[str, HostProfile] = {
     "claude": HostProfile(
         "claude",
-        "claude",
         _claude_configure,
         lambda paths, prompt: ["claude", *_claude_flags(paths), "--session-id", paths.session_id, prompt],
         lambda paths, reply: ["claude", *_claude_flags(paths), "--resume", paths.session_id, reply],
@@ -378,7 +376,6 @@ PROFILES: Mapping[str, HostProfile] = {
     ),
     "codex": HostProfile(
         "codex",
-        "codex",
         _codex_configure,
         lambda paths, prompt: ["codex", *_codex_flags(), prompt],
         lambda paths, reply: ["codex", *_codex_flags(), "resume", "--last", reply],
@@ -387,7 +384,6 @@ PROFILES: Mapping[str, HostProfile] = {
         is_benchhand_tool=_registry_name,
     ),
     "pi": HostProfile(
-        "pi",
         "pi",
         _pi_configure,
         lambda paths, prompt: ["pi", *_pi_flags(paths), prompt],
