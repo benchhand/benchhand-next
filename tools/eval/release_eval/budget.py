@@ -115,7 +115,7 @@ class Deadline:
         return min(seconds, self.left())
 
 
-def _observed_all(applicable: Collection[OracleId], results: Mapping[OracleId, OracleResult]) -> bool:
+def observed_all(applicable: Collection[OracleId], results: Mapping[OracleId, OracleResult]) -> bool:
     observed = {oracle for oracle, result in results.items() if result.outcome is not Outcome.incomplete}
     return set(applicable) <= observed
 
@@ -152,12 +152,12 @@ class CellBudget:
     ) -> ExampleStatus:
         if source is ExampleSource.corpus_replay:
             self.replayed += 1
-            self.replay_incomplete += not _observed_all(applicable, results)
+            self.replay_incomplete += not observed_all(applicable, results)
             self.replay_failed += _any_failed(applicable, results)
             return ExampleStatus.not_counted
         if source is not ExampleSource.generated:
             return ExampleStatus.not_counted
-        if not _observed_all(applicable, results):
+        if not observed_all(applicable, results):
             self.incomplete += 1
             return ExampleStatus.incomplete
         self.counted += 1

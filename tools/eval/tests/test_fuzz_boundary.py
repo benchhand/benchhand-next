@@ -12,6 +12,7 @@ incomplete cell. Envelopes come from the published envelope examples."""
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -26,16 +27,17 @@ from release_eval.boundary import (
     CallCell,
     ProjectCopies,
     RecordCell,
+    call_bounded,
     read_fails_closed,
     record_fails_closed,
     refused_with,
     schema_refusal,
 )
-from release_eval.budget import BudgetCounter, ExampleSource
-from release_eval.fuzz import FuzzCell, argument_strategies, gap_report, schema_examples
+from release_eval.budget import BudgetCounter, Deadline, ExampleSource
+from release_eval.fuzz import FuzzCell, FuzzRun, argument_strategies, gap_report, schema_examples
 from release_eval.mutate import contract_examples, csv_problems, document_text
 from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
-from release_eval.runner import ContainedRun
+from release_eval.runner import Breach, ContainedRun
 
 TOOL = "recheck.verify"
 ENVELOPE_EXAMPLES = json.loads(
@@ -77,7 +79,8 @@ def copies(tmp_path: Path) -> ProjectCopies:
     return ProjectCopies.plant(tmp_path / "cell", seed)
 
 
-def call_cell(caller: ScriptedCaller, copies: ProjectCopies, **overrides: Any) -> FuzzCell:
+def call_cell(caller: Any, copies: ProjectCopies, **overrides: Any) -> FuzzCell:
+    deadline = overrides.get("deadline")
     check = CallCell(
         "F1/recheck.verify/valid",
         TOOL,
@@ -87,6 +90,7 @@ def call_cell(caller: ScriptedCaller, copies: ProjectCopies, **overrides: Any) -
         overrides.get("intended", refused_with(ERROR_CODE)),
         (),
         overrides.get("refuses", lambda _value: False),
+        deadline,
     )
     return FuzzCell(
         "F1",
@@ -95,6 +99,7 @@ def call_cell(caller: ScriptedCaller, copies: ProjectCopies, **overrides: Any) -
         check.check,
         lambda index: applicable_oracles(CaseKind.fuzz, "F1", index),
         seed=0,
+        deadline=deadline,
     )
 
 
@@ -252,3 +257,72 @@ def test_both_fallback_draws_of_an_unresolvable_schema_run_and_leave_the_cell_in
     assert invalid in (None, [], "", 0, True, [{}])
     assert (built.refuses(valid), built.refuses(invalid)) == (None, None)
     assert (cell.budget.counted, cell.budget.incomplete) == (0, 6)
+
+
+# The O6 twin's mode in a reproducer, and the cap against a call's own limit
+
+
+@dataclass
+class TwinCrash:
+    """Replies with the error envelope, except that the call on the O6 twin copy crashes."""
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, Any]:
+        return clean_run(CRASH if project.name == "twin" else b""), ERROR_ENVELOPE
+
+
+def test_a_planted_twin_crash_is_saved_with_its_twin_and_fails_on_replay(
+    tmp_path: Path, copies: ProjectCopies
+) -> None:
+    cell = call_cell(TwinCrash(), copies)
+    cell.generate(st.just({}))
+
+    written = cell.finish(tmp_path / "round")
+    run = FuzzRun("F1", frozenset({"F1/recheck.verify/valid"}), lambda _case: call_cell(TwinCrash(), copies))
+    run.replay([tmp_path / "round" / "corpus"])
+
+    reproducer = json.loads(written[0].read_text())["reproducers"][0]
+    assert (reproducer["input"], reproducer["twin"], reproducer["reruns"]) == (
+        {},
+        True,
+        {"count": 1, "reproduced": True},
+    )
+    replayed = run.cell("F1/recheck.verify/valid").budget
+    assert (replayed.replayed, replayed.replay_failed) == (1, 1)
+
+
+def test_a_call_killed_before_its_own_limit_is_the_cap_not_an_o2_breach() -> None:
+    limit = declared_limit(TOOL, None)
+    cut = ContainedRun(Breach.deadline, 1.0, 0, b"", b"", 0)
+    hung = ContainedRun(Breach.deadline, limit.seconds + 1.0, 0, b"", b"", 0)
+
+    assert call_bounded(cut, limit).outcome is Outcome.incomplete
+    assert call_bounded(hung, limit).outcome is Outcome.failed
+
+
+@dataclass
+class CutByCap:
+    """A call that outlasts what is left of the cap and is killed there, at its bound."""
+
+    deadline: Deadline
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, Any]:
+        time.sleep(self.deadline.left())
+        return ContainedRun(Breach.deadline, deadline_seconds, 0, b"", b"", 0), None
+
+
+def test_an_example_the_cap_cut_short_is_left_unspent_with_no_draft(
+    tmp_path: Path, copies: ProjectCopies
+) -> None:
+    deadline = Deadline.after(0.2)
+    cell = call_cell(CutByCap(deadline), copies, deadline=deadline)
+
+    cell.generate(st.just({}))
+    written = cell.finish(tmp_path / "round")
+
+    report = cell.budget.report()
+    assert (report["counted"], report["incomplete"], report["unspent"], report["capped"]) == (0, 0, 25, True)
+    assert (cell.failures, written) == ([], [])

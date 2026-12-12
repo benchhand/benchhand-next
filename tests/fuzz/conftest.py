@@ -50,6 +50,14 @@ def pytest_configure(config: pytest.Config) -> None:
         raise pytest.UsageError(failure)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def serial_run() -> None:
+    """The fuzz targets run serially, so the corpus replay item runs before any generation (lead ruling on
+    bhn-ma9cz): under pytest-xdist every fuzz item fails at once."""
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        pytest.fail("the fuzz targets run serially: run them with -p no:xdist, as `just test-fuzz` does")
+
+
 @pytest.fixture(scope="session")
 def fuzz_budget() -> BudgetCounter:
     """The budget counter of this run: one independent cell per tool, path parameter or matrix cell."""

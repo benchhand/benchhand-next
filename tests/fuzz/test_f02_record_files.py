@@ -14,6 +14,7 @@ F3's."""
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,7 @@ from benchhand_core.record.model import MANUFACTURING_DOCUMENTS
 from benchhand_core.record.store import VERIFICATION_COLUMNS
 from release_eval.boundary import READ_TOOL, ProjectCopies, RecordCell
 from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
-from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, replay_roots
+from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
 from release_eval.mutate import (
     contract_examples,
     document_text,
@@ -144,18 +145,23 @@ def keyed_columns(spec: DocumentSpec) -> tuple[str, ...] | None:
     return VERIFICATION_COLUMNS if spec == documents.VERIFICATION else None
 
 
-@pytest.fixture(scope="session")
-def f02_run(
-    request: pytest.FixtureRequest,
+@dataclass(frozen=True)
+class RecordContext:
+    """What every F2 cell of a run shares: the fields O6 drops from the read tool's result, the budget counter and
+    the run's seed."""
+
+    volatile: frozenset[str]
+    counter: BudgetCounter
+    seed: int
+
+
+def build_f02_run(
     debug_worker: DebugWorker,
     seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
+    context: RecordContext,
 ) -> FuzzRun:
-    """Every F2 cell of the session under the target's one 60-minute cap, the replay already run: the committed
-    corpus, then the open findings'."""
-    volatile = request.getfixturevalue("o6_volatile_fields").get(READ_TOOL, frozenset())
-    counter: BudgetCounter = request.getfixturevalue("fuzz_budget")
-    run_seed: int = request.getfixturevalue("fuzz_seed")
+    """Every F2 cell, each made on first use on its own project copies, under the target's one 60-minute cap."""
     deadline = Deadline.after(CAP_SECONDS["F2"])
     budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F2", "document")
 
@@ -170,23 +176,41 @@ def f02_run(
             debug_worker,
             copies,
             declared_limit(READ_TOOL, None),
-            volatile,
+            context.volatile,
             keyed_columns(spec),
             deadline,
         )
         return FuzzCell(
             target="F2",
             cell=case,
-            budget=counter.cell(case, budget),
+            budget=context.counter.cell(case, budget),
             check=check.check,
             applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F2", index),
-            seed=run_seed,
+            seed=context.seed,
             deadline=deadline,
         )
 
-    run = FuzzRun("F2", frozenset(f"F2/{kind}" for kind in KINDS), make)
-    run.replay(replay_roots(os.environ))
-    return run
+    return FuzzRun("F2", frozenset(f"F2/{kind}" for kind in KINDS), make)
+
+
+@pytest.fixture(scope="session")
+def f02_run(
+    request: pytest.FixtureRequest,
+    debug_worker: DebugWorker,
+    seed_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> FuzzRun:
+    """Every F2 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
+    return build_f02_run(
+        debug_worker,
+        seed_project,
+        tmp_path_factory,
+        RecordContext(
+            request.getfixturevalue("o6_volatile_fields").get(READ_TOOL, frozenset()),
+            request.getfixturevalue("fuzz_budget"),
+            request.getfixturevalue("fuzz_seed"),
+        ),
+    )
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -196,9 +220,6 @@ def test_f02_record_cell(kind: str, f02_run: FuzzRun, seed_project: Path, round_
     cell.generate(mutated_documents(base_documents(RECORD_KINDS[kind], seed_project)))
     written = cell.finish(round_dir)
 
-    assert cell.budget.replay_incomplete == 0, (
-        f"{cell.budget.replay_incomplete} replays left an oracle unobserved"
-    )
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
     assert cell.budget.spent, cell.budget.report()

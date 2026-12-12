@@ -9,6 +9,7 @@ generating. The check here stands in for a tool call so the runner itself is wha
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -26,6 +27,7 @@ from release_eval.fuzz import (
     Judged,
     first_failure,
     replay_roots,
+    replay_targets,
 )
 from release_eval.oracles import CaseKind, OracleResult, Outcome, applicable_oracles
 
@@ -249,3 +251,56 @@ def test_a_call_is_bounded_by_what_is_left_of_its_cap() -> None:
     assert 4.0 < deadline.bound(60.0) <= 5.0
     assert deadline.bound(1.0) == 1.0
     assert Deadline(time.monotonic() - 1.0).bound(60.0) == 0.0
+
+
+def test_the_cap_ends_the_drawing_and_keeps_a_failing_input_as_found(tmp_path: Path) -> None:
+    drawn: list[int] = []
+    checked: list[int] = []
+
+    def check(value: Any, index: int) -> Judged:
+        checked.append(value)
+        if len(checked) == 3:
+            cell.deadline = Deadline(time.monotonic() - 1.0)
+        return judged(index, failed=index == 0)
+
+    cell = cell_of(BudgetCounter(), CELL, 25, check)
+    cell.generate(st.integers().map(lambda value: drawn.append(value) or value))
+    written = cell.finish(tmp_path)
+
+    # Three judged, the fourth draw meets the cap, and hypothesis draws that one again to report it: then it stops.
+    assert (len(checked), len(drawn)) == (3, 5)
+    assert cell.budget.report()["capped"] is True
+    reproducer = json.loads(written[0].read_text())["reproducers"][0]
+    assert (reproducer["input"], reproducer["reruns"]) == (checked[0], None)
+    assert len(checked) == 3, "no shrink step or rerun ran after the cap"
+
+
+def test_every_target_replays_its_committed_corpus_before_any_target_replays_its_open_findings(
+    tmp_path: Path,
+) -> None:
+    committed, open_findings = tmp_path / "corpus", tmp_path / "open"
+    _classes_of("f1-committed", A_CELL).write(committed)
+    f2_cell = "F2/fake-kind"
+    f2 = CrashClasses()
+    f2.add(Failure("O1", f2_cell, "F2", "P1", "unobserved", seed=7, exception_type="E"))
+    f2.write(committed)
+    _classes_of("f1-open", A_CELL).write(open_findings)
+    seen: list[Any] = []
+
+    def check(value: Any, index: int) -> Judged:
+        seen.append(value)
+        return judged(index, failed=value == "f1-open", incomplete=value == "unobserved")
+
+    counter = BudgetCounter()
+    runs = [
+        FuzzRun("F1", frozenset({A_CELL}), lambda case: cell_of(counter, case, 25, check)),
+        FuzzRun("F2", frozenset({f2_cell}), lambda case: cell_of(counter, case, 25, check)),
+    ]
+
+    problems = replay_targets(runs, [committed, open_findings])
+
+    assert seen == ["f1-committed", "unobserved", "f1-open"]
+    assert {case: (line["replay_failed"], line["replay_incomplete"]) for case, line in problems.items()} == {
+        A_CELL: (1, 0),
+        f2_cell: (0, 1),
+    }

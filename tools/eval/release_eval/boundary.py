@@ -46,7 +46,7 @@ from release_eval.oracles import (
     refusal_leaves_no_trace,
     tree_snapshot,
 )
-from release_eval.runner import ContainedRun
+from release_eval.runner import Breach, ContainedRun
 
 FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
 READ_TOOL = "recheck.verify"
@@ -179,13 +179,22 @@ def _intended_result(
     return OracleResult(OracleId.O4, Outcome.passed)
 
 
+def call_bounded(run: ContainedRun | None, limit: CallLimit) -> OracleResult:
+    """O2 for one call. A call killed at its deadline before its own limit ran out was bounded by what was left
+    of the cap, so the cap ran out, not the call: O2 stays unobserved and the example unspent. Only a call that
+    runs past its own limit fails O2."""
+    if run is not None and run.breach is Breach.deadline and run.elapsed_seconds < limit.seconds:
+        return OracleResult(OracleId.O2, Outcome.incomplete, "the cap ran out before the call's own limit")
+    return bounded(run, limit)
+
+
 def _call_results(
     runs: list[ContainedRun], envelopes: list[dict[str, Any] | None], tool: str, limit: CallLimit
 ) -> dict[OracleId, OracleResult]:
     """O1 to O3 over every run of one example, the O6 twin's too."""
     return {
         OracleId.O1: worst(*(no_crash(run, DOCUMENTED_EXIT_CODES) for run in runs)),
-        OracleId.O2: worst(*(bounded(run, limit) for run in runs)),
+        OracleId.O2: worst(*(call_bounded(run, limit) for run in runs)),
         OracleId.O3: worst(*(contract(envelope, tool) for envelope in envelopes)),
     }
 
@@ -342,7 +351,7 @@ class RecordCell:
         problems = self._problems(document, text)
         results = {
             OracleId.O1: worst(*(no_crash(run, DOCUMENTED_EXIT_CODES) for run in runs + twin[0])),
-            OracleId.O2: worst(*(bounded(run, self.limit) for run in runs + twin[0])),
+            OracleId.O2: worst(*(call_bounded(run, self.limit) for run in runs + twin[0])),
             OracleId.O3: worst(
                 *self._contracts(findings, envelope), *(self._contracts(*twin[1:]) if sampled else ())
             ),

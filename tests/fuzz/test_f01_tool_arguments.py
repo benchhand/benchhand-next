@@ -316,6 +316,26 @@ def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
     )
 
 
+def build_f01_run(
+    context: CellContext,
+    debug_worker: DebugWorker,
+    seed_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    stdio: StdioCaller | None,
+) -> FuzzRun:
+    """Every F1 cell, each made on first use on its own project copies, the cells of one tool under its cap."""
+    deadlines: dict[str, Deadline] = {}
+
+    def make(case: str) -> FuzzCell:
+        tool = case.split("/")[1]
+        deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
+        caller = stdio if stdio is not None and case.endswith("/stdio") else debug_worker
+        copies = ProjectCopies.plant(tmp_path_factory.mktemp("f01-cell"), seed_project)
+        return context.cell(case, caller, copies, deadline)
+
+    return FuzzRun("F1", CASE_IDS, make)
+
+
 @pytest.fixture(scope="session")
 def f01_run(
     request: pytest.FixtureRequest,
@@ -324,38 +344,24 @@ def f01_run(
     seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[FuzzRun]:
-    """Every F1 cell of the session, the replay already run: the committed corpus, then the open findings'."""
+    """Every F1 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
     stdio = (
         stdio_caller(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
         if SPEC_014
         else None
     )
-    deadlines: dict[str, Deadline] = {}
-
-    def make(case: str) -> FuzzCell:
-        tool = case.split("/")[1]
-        deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
-        caller = stdio if stdio is not None and case.endswith("/stdio") else debug_worker
-        copies = ProjectCopies.plant(tmp_path_factory.mktemp("f01-cell"), seed_project)
-        return cell_context.cell(case, caller, copies, deadline)
-
-    run = FuzzRun("F1", CASE_IDS, make)
-    run.replay(replay_roots(os.environ))
-    yield run
+    yield build_f01_run(cell_context, debug_worker, seed_project, tmp_path_factory, stdio)
     if stdio is not None:
         stdio.close()
 
 
 def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: Path) -> None:
-    """Generate the replayed cell ``case``, write what failed to the round, and fail on any failure, incomplete
-    replay or example, or budget left unspent."""
+    """Generate the cell ``case``, write what failed to the round, and fail on any failure, incomplete example, or
+    budget left unspent."""
     require_offered(tool, debug_view)
     cell = run.cell(case)
     cell.generate(strategy_of(STRATEGIES[tool], case.split("/")[2]))
     written = cell.finish(round_dir)
-    assert cell.budget.replay_incomplete == 0, (
-        f"{cell.budget.replay_incomplete} replays left an oracle unobserved"
-    )
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
     assert cell.budget.spent, cell.budget.report()
@@ -455,6 +461,7 @@ def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratc
             "case_id": "F1/recheck.verify/valid",
             "input": {"committed": True},
             "seed": 0,
+            "twin": False,
             "reruns": {"count": 1, "reproduced": True},
         }
     ]

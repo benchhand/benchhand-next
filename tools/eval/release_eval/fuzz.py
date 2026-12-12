@@ -39,9 +39,9 @@ from hypothesis.statistics import collector
 from hypothesis_jsonschema import from_schema
 from jsonschema import Draft202012Validator
 
-from release_eval.budget import CellBudget, Deadline, ExampleSource
+from release_eval.budget import CellBudget, Deadline, ExampleSource, observed_all
 from release_eval.crash_class import CrashClasses, Failure, rerun, traceback_frames
-from release_eval.oracles import OracleId, OracleResult, Outcome
+from release_eval.oracles import O6_SAMPLE_EVERY, OracleId, OracleResult, Outcome
 from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
 from release_eval.sessions import McpStdioSession, stdio_server_argv
 
@@ -224,6 +224,10 @@ Check = Callable[[Any, int], Judged]
 """Judge one input: the input and its example index, which sets the O6 sample."""
 
 
+class CapReached(Exception):
+    """Raised in the generation loop once the cell's cap has passed, which ends hypothesis's drawing."""
+
+
 @dataclass
 class FuzzCell:
     """One independent cell of a target, its budget and the failures it recorded."""
@@ -240,23 +244,41 @@ class FuzzCell:
     """Each failure with its detail, in the order found."""
     generated: int = 0
     deadline: Deadline | None = None
-    """The cell's wall-clock cap, checked before each generated example; past it the rest stay unspent."""
+    """The cell's wall-clock cap, checked before each generated example; past it generation ends, the rest stay
+    unspent, and ``finish`` keeps each failing input as found."""
 
-    def run(self, value: Any, source: ExampleSource) -> Judged:
-        index = self.generated if source is ExampleSource.generated else 1
+    def run(self, value: Any, source: ExampleSource, twin: bool = False) -> Judged:
+        """Judge ``value``. A replay or shrink step runs the O6 twin call when ``twin`` says the failure it
+        reproduces had one. A generated example the cap cut short is left unspent, and generation ends."""
+        if source is ExampleSource.generated:
+            index = self.generated
+        else:
+            index = 0 if twin else 1
         judged = self.check(value, index)
+        if source is ExampleSource.generated and self._cut_by_cap(index, judged):
+            self.budget.capped = True
+            self.sources.append(ExampleSource.skipped)
+            raise CapReached
         self.sources.append(source)
         self.budget.record(source, self.applicable(index), judged.results)
         if source is ExampleSource.generated:
             self.generated += 1
-        if judged.failure is not None:
-            failure = dataclasses.replace(judged.failure, input=value, seed=self.seed)
+        if judged.failure is not None and source is not ExampleSource.shrink:
+            sampled = index % O6_SAMPLE_EVERY == 0
+            failure = dataclasses.replace(judged.failure, input=value, seed=self.seed, twin=sampled)
             self.failures.append((failure, judged.detail))
         return judged
 
+    def _cut_by_cap(self, index: int, judged: Judged) -> bool:
+        """The cap passed during the example and left an applicable oracle unobserved."""
+        if self.deadline is None or not self.deadline.passed:
+            return False
+        return not observed_all(self.applicable(index), judged.results)
+
     def generate(self, strategy: st.SearchStrategy[Any]) -> None:
         """Generate the cell's budget from ``strategy`` at the loaded profile, with the run's seed. Each example
-        is judged and recorded; none raises, so the cell spends its whole budget, unless its cap passes first."""
+        is judged and recorded; none raises, so the cell spends its whole budget, unless its cap passes first,
+        which ends the drawing."""
 
         @settings(max_examples=self.budget.budget, phases=[Phase.generate], database=None)
         @seed(self.seed)
@@ -264,24 +286,30 @@ class FuzzCell:
         def examples(value: Any) -> None:
             if self.deadline is not None and self.deadline.passed:
                 self.budget.capped = True
-                self.sources.append(ExampleSource.skipped)
-                return
+                raise CapReached
             self.run(value, ExampleSource.generated)
 
         stops: list[str | None] = []
         statistics_collector = cast(Any, collector)  # typed DynamicVariable[None]; it takes a callback
-        with statistics_collector.with_value(lambda stats: stops.append(stats.get("stopped-because"))):
-            examples()
+        try:
+            with statistics_collector.with_value(lambda stats: stops.append(stats.get("stopped-because"))):
+                examples()
+        except CapReached:
+            return
         self.budget.exhausted = stops[-1:] == [EXHAUSTED]
 
     def finish(self, round_dir: Path) -> list[Path]:
         """Shrink each crash class's first input and write its reproducer and finding draft under the round's
-        folder. Gives the files written; none when the cell found no failure."""
+        folder. Past the cap there is no shrink and no rerun: the input is kept as found. Gives the files
+        written; none when the cell found no failure."""
         first: dict[str, tuple[Failure, str]] = {}
         for failure, detail in self.failures:
             first.setdefault(failure.crash_class.digest, (failure, detail))
         classes = CrashClasses()
         for failure, _ in first.values():
+            if self.deadline is not None and self.deadline.passed:
+                classes.add(failure)
+                continue
             reproduces = self._reproduces(failure)
             shrunk = shrink_json(failure.input, reproduces)
             classes.add(dataclasses.replace(failure, input=shrunk), rerun(partial(reproduces, shrunk)))
@@ -293,7 +321,7 @@ class FuzzCell:
 
     def _reproduces(self, failure: Failure) -> Callable[[Any], bool]:
         def reproduces(value: Any) -> bool:
-            found = self.run(value, ExampleSource.shrink).failure
+            found = self.run(value, ExampleSource.shrink, twin=failure.twin).failure
             return found is not None and found.crash_class == failure.crash_class
 
         return reproduces
@@ -326,6 +354,8 @@ class Reproducer:
     file: Path
     case_id: str
     input: Any
+    twin: bool
+    """The failing example ran the O6 twin call, so its replay runs it too."""
 
 
 def load_reproducers(root: Path, target: str) -> list[Reproducer]:
@@ -334,7 +364,9 @@ def load_reproducers(root: Path, target: str) -> list[Reproducer]:
     found = []
     for path in sorted((root / target).glob("*.json")):
         document = json.loads(path.read_text(encoding="utf-8"))
-        found.extend(Reproducer(path, item["case_id"], item["input"]) for item in document["reproducers"])
+        found.extend(
+            Reproducer(path, item["case_id"], item["input"], item["twin"]) for item in document["reproducers"]
+        )
     return found
 
 
@@ -366,9 +398,25 @@ class FuzzRun:
             if unmatched:
                 raise LookupError(f"{root}: reproducers for {unmatched}, which no cell of {self.target} runs")
             for item in reproducers:
-                self.cell(item.case_id).run(item.input, ExampleSource.corpus_replay)
+                self.cell(item.case_id).run(item.input, ExampleSource.corpus_replay, twin=item.twin)
                 replayed.append(item)
         return replayed
+
+
+def replay_targets(runs: Iterable[FuzzRun], roots: Iterable[Path]) -> dict[str, dict[str, Any]]:
+    """Replay each of ``roots`` for every target in turn, so the committed corpus replays for every cell of every
+    target before the open findings' reproducers. Gives the budget line of each cell whose replay failed or left
+    an oracle unobserved."""
+    runs = list(runs)
+    for root in roots:
+        for run in runs:
+            run.replay([root])
+    return {
+        case: cell.budget.report()
+        for run in runs
+        for case, cell in sorted(run.cells.items())
+        if not cell.budget.passed
+    }
 
 
 def replay_roots(environ: Mapping[str, str], corpus: Path = CORPUS) -> list[Path]:
