@@ -42,34 +42,42 @@ def tree(root: Path) -> dict[str, bytes]:
     return {path: data for path, data in found.items() if not path.startswith(_KEPT_OUT)}
 
 
-_CRASHER = r"""
+CRASH_HOOK = r"""
 import json, os, sys
 from pathlib import Path
-
-from benchhand_core.flow.boundary import WriteBoundary
-from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.record import documents, store
 
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
 name = plan["crash"]
 
-def crashing(real):
+def crashing(real, at=1):
     def crashed(*args, **kwargs):
         found = real(*args, **kwargs)
-        shown = os.path.basename(str(args[1]))
+        shown = os.path.basename(str(args[at]))
         if shown.startswith(name) if name.endswith("-") else shown == name:
             os._exit(17)
         return found
     return crashed
 
 os.rename, os.replace, os.link = crashing(os.rename), crashing(os.replace), crashing(os.link)
+"""
+"""The head of a writer script that is killed by `os._exit` right after its first `os.rename`, `os.replace` or
+`os.link` onto the name `plan["crash"]` (a name ending in `-` is a prefix). It sets `root` and `plan` from its
+arguments; `crashing(real, at=0)` hooks another call, one that names its file in its first argument."""
+
+_CRASHER = (
+    CRASH_HOOK
+    + r"""
+from benchhand_core.flow.boundary import WriteBoundary
+from benchhand_core.flow.decisions import RecordStoreDecisionWriter
+from benchhand_core.record import documents, store
+
 product = documents.PRODUCT.path
 decision = store.read_decision(root, plan["decision"])
 with WriteBoundary(root, RecordStoreDecisionWriter()).write([product]) as session:
     session.commit(decision, {product: plan["text"]})
 """
-"""A flow write of one decision and product.yaml's new text, killed by `os._exit` right after its first
-`os.rename`, `os.replace` or `os.link` onto the name `plan["crash"]` (a name ending in `-` is a prefix)."""
+)
+"""A flow write of one decision and product.yaml's new text, killed at `plan["crash"]` (`CRASH_HOOK`)."""
 
 
 def _source(root: Path) -> str:
@@ -89,12 +97,17 @@ def _flow_text(root: Path) -> str:
     return (root / PRODUCT).read_text(encoding="utf-8") + "# placeholder flow effect\n"
 
 
-def crash(root: Path, text: str, name: str) -> None:
-    """Run a flow write of product.yaml's `text` in a child process that dies at `name`, and check that it did."""
-    plan = {"crash": name, "decision": _source(root), "text": text}
-    command = [sys.executable, "-c", _CRASHER, str(root), json.dumps(plan)]
+def crash_child(root: Path, script: str, plan: dict[str, str]) -> None:
+    """Run the writer `script`, which starts with `CRASH_HOOK`, on `root` with `plan` in a child process, and check
+    that it died at its crash point."""
+    command = [sys.executable, "-c", script, str(root), json.dumps(plan)]
     done = subprocess.run(command, capture_output=True, text=True, timeout=WAIT, check=False)
     assert done.returncode == CRASHED, done.stderr[-2000:]
+
+
+def crash(root: Path, text: str, name: str) -> None:
+    """Run a flow write of product.yaml's `text` in a child process that dies at `name`, and check that it did."""
+    crash_child(root, _CRASHER, {"crash": name, "decision": _source(root), "text": text})
 
 
 def write(root: Path, text: str) -> str:

@@ -11,7 +11,8 @@ file already holds with `flow.write.conflict`, naming the file, both before and 
 text into its commit and writes it, so the commit, not the writer, decides which call gets an id. The engine's
 argument takes the writer: the flow engine's is `FlowDecisionWriter` (spec 012, AP-1).
 
-`update_decision` changes a decision that exists: its title, its status, and its slug. It is one write boundary
+`update_decision` changes a decision that exists: its title, its status, and its slug, and, for a rewrite, its body
+and its other front-matter fields (spec 012, FR-014, bead `bhn-pl62`). It is one write boundary
 session, so one record transaction under the project lock. A title change takes the slug of the new title unless
 the update names one; a slug that changes renames the file, and every Markdown link to the old file name in the
 project's `design/` documents is rewritten to the new one, in that same transaction. Only a relative link that
@@ -34,6 +35,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import Protocol
 
 from benchhand_contracts import Finding
@@ -75,6 +77,7 @@ _TAKEN_NAME = "a file or folder already stands at the decision's new name, so th
 _VANISHED = "the decision file was moved or removed after the call listed it"
 _READ_BACK = "the update was committed, but the decision file read back differs from what it wrote"
 _REFUSED_UPDATE = "the decision update was refused"
+_OWN_FIELDS = frozenset({"id", "title", "status", "superseded_by", "slug"})  # set by their own update field
 # The message of each refusal code an update takes from the record store or its transaction, fixed so that a
 # finding never quotes the rejected value or a file name made from it (spec 005, FR-082); a code not here gets
 # `_REFUSED_UPDATE`.
@@ -129,13 +132,26 @@ class DecisionUpdate:
     """What changes in the decision `decision_id`; a field left None stays. A new `title` also gives the slug of
     the file name (`slug_of`) unless `slug` names one. `status` is a status value of the decision's own kind,
     and a status of `superseded` takes the decisions that replace it in `superseded_by`, which any other status
-    drops."""
+    drops.
+
+    A rewrite of the decision (spec 012, FR-014) gives its new Markdown `body`, and sets each front-matter key of
+    `fields` to its value, or removes the key its value is None for; the decision keeps its id and its number.
+    The keys that have their own field here, `id`, `title`, `status`, `superseded_by` and `slug`, are refused in
+    `fields` with `record.schema`."""
 
     decision_id: str
     title: str | None = None
     status: str | None = None
     superseded_by: tuple[str, ...] | None = None
     slug: str | None = None
+    body: str | None = None
+    fields: Mapping[str, object] | None = None
+
+    def __post_init__(self) -> None:
+        # Keep a read-only copy of `fields`: the reserved-key check and the write both read this one snapshot, so
+        # a caller that changes its own mapping later changes neither.
+        if self.fields is not None:
+            object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
 
 
 @dataclass(frozen=True)
@@ -312,6 +328,11 @@ def _new_slug(current_slug: str, update: DecisionUpdate) -> str:
 
 def _data_of(current: Decision, update: DecisionUpdate) -> dict[str, object]:
     data = as_json(current.front)
+    for key, value in (update.fields or {}).items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
     if update.title is not None:
         data["title"] = update.title
     if update.status is not None:
@@ -340,7 +361,7 @@ def _updated(current: Decision, update: DecisionUpdate, known: set[str]) -> Deci
     the snapshot holds in a readable decision file."""
     data = _data_of(current, update)
     slug = _new_slug(current.slug, update)
-    body = current.body
+    body = current.body if update.body is None else update.body
     if slug != current.slug:
         old_path = documents.decision_path(current.file_name)
         body = rewrite_links(body, old_path, old_path, documents.decision_path(f"{current.id}-{slug}.md"))
@@ -568,9 +589,23 @@ def _budgeted_reader() -> FileReader:
     return read
 
 
+def _own_field_refusal(update: DecisionUpdate) -> UpdateOutcome | None:
+    """The `record.schema` refusal of a rewrite whose `fields` name a key that has its own update field, on the
+    decisions folder and at that key, given before anything is listed or read; None when there is none."""
+    own = sorted(_OWN_FIELDS.intersection(update.fields or {}))
+    if not own:
+        return None
+    findings = tuple(
+        error("record.schema", documents.DECISIONS_DIR, _FIXED_MESSAGES["record.schema"], pointer=f"/{key}")
+        for key in own
+    )
+    return UpdateOutcome(None, findings)
+
+
 def update_decision(boundary: WriteBoundary, update: DecisionUpdate) -> UpdateOutcome:
-    """Change one decision as `update` says, through `boundary`: a retitle, a status change, a slug rename, or
-    any of them at once, in one write session and one record transaction under the project lock. A slug that
+    """Change one decision as `update` says, through `boundary`: a retitle, a status change, a slug rename, a
+    rewrite of its body and front-matter fields, or any of them at once, in one write session and one record
+    transaction under the project lock. A slug that
     changes renames the file and rewrites the links to it in the project's `design/` documents (`rewrite_links`),
     in that same transaction. The decision keeps its id. The result is the decision read back from disk.
 
@@ -579,7 +614,11 @@ def update_decision(boundary: WriteBoundary, update: DecisionUpdate) -> UpdateOu
     with no replacing decision a readable file holds, a file that changed or vanished after the call read it
     (`flow.write.conflict`), a record write that fails, and the files the rename reads past `MAX_LINKED_FILES` or
     `MAX_LINKED_BYTES`. An update that was committed but could not be read back says so (`UpdateOutcome`).
-    A refusal's findings carry the code and the field location, and a fixed message, never a value."""
+    A refusal's findings carry the code and the field location, and a fixed message, never a value. A rewrite
+    whose `fields` name a key with its own update field is refused first, before any file is listed or read."""
+    refused = _own_field_refusal(update)
+    if refused is not None:
+        return refused
     try:
         with boundary.write(_listing(update), read=_budgeted_reader()) as session:
             return _update(boundary, session, update)
