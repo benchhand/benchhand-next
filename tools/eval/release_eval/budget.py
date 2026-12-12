@@ -101,6 +101,7 @@ class CellBudget:
     """The generator gave every distinct input it can before the budget ran out, so the cell is complete with
     ``counted`` inputs rather than short of its budget (lead ruling on bhn-ma9cz). A cap hit or any other early
     stop leaves it False."""
+
     def record(
         self,
         source: ExampleSource,
@@ -139,6 +140,7 @@ class CellBudget:
             "unspent": 0 if self.exhausted else self.unspent,
             "exhausted": {"distinct_inputs": self.counted} if self.exhausted else None,
         }
+
 
 @dataclass
 class BudgetCounter:
