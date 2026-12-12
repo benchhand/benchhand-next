@@ -2669,9 +2669,31 @@ def _tool_row(tool: Tool) -> JsonDict:
     }
 
 
+def _plain(value: Any) -> Any:
+    """A record fact as plain JSON values: its read-only mappings and tuples as dicts and lists."""
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _hold_row(op: AssemblyOperation) -> JsonDict:
+    """A hold's orientation, duration and cure as the record states them; empty for any other kind, and for a hold
+    without cure (assembly_operations.py `_hold_summary`)."""
+    row: JsonDict = {}
+    if op.orientation is not None:
+        row["orientation"] = list(op.orientation)
+    if op.duration is not None:
+        row["duration"] = _plain(op.duration)
+    if op.cure is not None:
+        row["cure"] = _plain(op.cure)
+    return row
+
+
 def _summary_row(op: AssemblyOperation) -> JsonDict:
-    """One step's row: its set text fields, then its direction and path, then its non-empty lists, then its
-    tools, in the pin's key order (assembly_operations.py:825)."""
+    """One step's row: its set text fields, then its direction and path, then a hold's orientation, duration and
+    cure, then its non-empty lists, then its tools, in the pin's key order (assembly_operations.py:825)."""
     row: JsonDict = {"id": op.id, "kind": op.kind, "part": op.part}
     texts = {
         "into": op.into,
@@ -2679,12 +2701,14 @@ def _summary_row(op: AssemblyOperation) -> JsonDict:
         "acceptance": op.acceptance,
         "verify_joint": op.verify_joint,
         "inspection": op.inspection,
+        "fixture": op.fixture,
     }
     row.update({key: value for key, value in texts.items() if value is not None})
     if op.direction is not None:
         row["direction"] = list(op.direction)
     if op.path is not None:
         row["path"] = [list(point) for point in op.path]
+    row.update(_hold_row(op))
     lists = {
         "features": op.features,
         "predecessors": op.predecessors,
