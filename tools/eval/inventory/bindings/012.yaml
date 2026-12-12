@@ -1275,7 +1275,7 @@
 - id: S012-FR-072
   kind: cited
   test: packages/benchhand-core/tests/flow/test_decision_request.py::test_an_approval_through_a_channel_that_is_no_person_is_refused_before_anything_is_written
-  bound_sha256: bd3a51b8e68273c64e93c3709b723881cd7bf212257a8ed184d8a25d478f1676
+  bound_sha256: 0cc3309c08db3cba15b42b2b95b21b254a99d6c05ff3a4734ee7600c2c77e65b
 
 - id: S012-FR-073
   kind: simple
