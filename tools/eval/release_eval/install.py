@@ -37,7 +37,6 @@ REPOSITORY = "benchhand/benchhand-next"
 SUMS_FILE = "SHA256SUMS"
 PYTHON_VERSION = "3.12"
 COMMAND_SECONDS = 900
-PROBE_SECONDS = 30
 CHECKOUT = Path(__file__).resolve().parents[3]
 PACKAGE = Path(__file__).resolve().parent
 MANIFEST_SCHEMA = PACKAGE.parent / "round-manifest.schema.json"

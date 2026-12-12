@@ -75,3 +75,12 @@ def guard_failure() -> str | None:
         f"site-packages (spec 017 FR-002):\n{lines}\nInstall the candidate's wheels into a fresh environment and "
         f"run the suite from its interpreter."
     )
+
+
+def installed_run_failure(environ: MutableMapping[str, str] = os.environ) -> str | None:
+    """In an installed-wheel run, clear the inherited paths of ``environ`` and give the guard's failure, if any;
+    outside one, None."""
+    if not installed_run(environ):
+        return None
+    clear_inherited_paths(environ)
+    return guard_failure()

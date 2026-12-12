@@ -12,13 +12,10 @@ from __future__ import annotations
 import os
 
 import pytest
-from release_eval.guard import clear_inherited_paths, guard_failure, installed_run
+from release_eval.guard import installed_run_failure
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    if not installed_run():
-        return
-    clear_inherited_paths(os.environ)
-    failure = guard_failure()
+    failure = installed_run_failure(os.environ)
     if failure is not None:
         raise pytest.UsageError(failure)

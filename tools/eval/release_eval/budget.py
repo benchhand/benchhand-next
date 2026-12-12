@@ -55,6 +55,13 @@ def register_profiles(settings: Any) -> None:
     settings.register_profile("round", max_examples=max(ROUND_BUDGETS.values()), deadline=None, database=None)
 
 
+def load_profile(settings: Any, environ: Mapping[str, str]) -> str:
+    """Load the profile ``HYPOTHESIS_PROFILE`` names, ``ci`` when unset, and give its name."""
+    name = environ.get(PROFILE_VARIABLE, DEFAULT_PROFILE)
+    settings.load_profile(name)
+    return name
+
+
 def target_budget(profile: str, target: str) -> int:
     """The examples one cell of ``target`` runs at ``profile``."""
     if profile == "round":

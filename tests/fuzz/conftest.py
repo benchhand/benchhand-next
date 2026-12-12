@@ -14,18 +14,15 @@ import os
 
 import pytest
 from hypothesis import settings
-from release_eval.budget import DEFAULT_PROFILE, PROFILE_VARIABLE, BudgetCounter, register_profiles
-from release_eval.guard import clear_inherited_paths, guard_failure, installed_run
+from release_eval.budget import BudgetCounter, load_profile, register_profiles
+from release_eval.guard import installed_run_failure
 
 register_profiles(settings)
-settings.load_profile(os.environ.get(PROFILE_VARIABLE, DEFAULT_PROFILE))
+load_profile(settings, os.environ)
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    if not installed_run():
-        return
-    clear_inherited_paths(os.environ)
-    failure = guard_failure()
+    failure = installed_run_failure(os.environ)
     if failure is not None:
         raise pytest.UsageError(failure)
 
