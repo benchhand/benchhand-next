@@ -875,7 +875,7 @@
 
 - id: S003-FR-023
   kind: cited
-  test: packages/benchhand-core/tests/storage/test_paths.py::test_a_git_folder_is_a_read_only_root
+  test: packages/benchhand-core/tests/storage/test_git_main_line.py
   bound_sha256: 36b92fdcd67f739b9b4bc8308cbf9da5dff0dfacfe32ac0d45838d995bfdb650
 
 - id: S003-FR-024
@@ -1178,7 +1178,7 @@
 
 - id: S003-FR-065
   kind: cited
-  test: packages/benchhand-core/tests/storage/test_paths.py::test_a_refused_path_has_its_control_characters_escaped
+  test: packages/benchhand-core/tests/storage/test_state.py::test_a_foreign_finding_quotes_no_host_path
   bound_sha256: 6bd2ed28fa722bbef3ccdbc23ab054335eb479da98e871ede4ebbdabb37ae340
 
 - id: S003-FR-066
