@@ -232,6 +232,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/decisions.py:_fixed_findings": {
         "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"
     },
+    "flow/decisions.py:_own_field_refusal": {
+        "'record.schema'": "a record-layer code: a rewrite's field the decision contract's update rule refuses; no flow code"
+    },
     "flow/files.py:FlowFileError.finding": {
         "self.code": "the code its constructor was given, OUTSIDE_ROOT or NOT_REGULAR, the keys of `_MESSAGES`"
     },
