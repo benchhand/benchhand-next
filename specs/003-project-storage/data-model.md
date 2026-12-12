@@ -318,7 +318,7 @@ above.
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `ProjectLayout` | the project root, every zone path, `legacy_record` (the flag's value from the edge) | the one source of zone paths; research R13 |
-| `SafeRoot` | one allowed root, with its listed access; a path is accepted only when it resolves inside the root, and a read opens regular files only | FR-063; research R16 is history |
+| `inside`, `read_regular` (`storage.inside`) | a path's containment under the root its caller allows, and a capped read of a regular file | FR-063. Superseded by security cut S18 (bead bhn-5wqf.18): `SafeRoot` is deleted with `storage/paths.py`. History: "`SafeRoot`: one allowed root, with its listed access; a path is accepted only when it resolves inside the root, and a read opens regular files only. FR-063; research R16 is history" |
 | `Budgets` | the byte, entry and depth limits, and a cancellation token | FR-064; research R17 |
 | `StateDatabase` or `StateUnavailable` | an open connection, or the reason none could be opened | research R11 |
 | `TableSchema` | a table's name and statements, and whether it is kept, registered by its owner, who learns from the registry whether the database is available | spec 004 registers `jobs` as kept |
