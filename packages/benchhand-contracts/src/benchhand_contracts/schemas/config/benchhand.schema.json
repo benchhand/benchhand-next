@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.13.0",
+  "x-version": "0.14.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -15,10 +15,6 @@
     "flow": {
       "description": "The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026)",
       "$ref": "#/$defs/FlowSettings"
-    },
-    "storage": {
-      "description": "The storage table, the bounds of project storage (spec 003, research R18)",
-      "$ref": "#/$defs/StorageSettings"
     },
     "jobs": {
       "description": "The jobs table, spec 004's job settings (spec 004, research R21)",
@@ -97,19 +93,6 @@
           "type": "integer",
           "minimum": 1,
           "default": 200
-        }
-      }
-    },
-    "StorageSettings": {
-      "description": "The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18)",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "max_path_bytes": {
-          "description": "The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 4096
         }
       }
     },

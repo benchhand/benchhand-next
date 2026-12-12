@@ -37,7 +37,6 @@ from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree
-from benchhand_core.storage.paths import PathRefusal
 
 from .conftest import WritePacket, build, seal, sha256, write_yaml
 
@@ -1046,7 +1045,7 @@ def test_a_manifest_read_collection_refused_is_never_read_again_for_credit(
             finding = Finding.model_validate(
                 {"code": "storage.path_refused", "severity": "error", "path": manifest, "message": "refused"}
             )
-            raise LegacyPathRefusedError(PathRefusal(finding, ()))
+            raise LegacyPathRefusedError(finding)
         return real_read(self, rel, cap)
 
     monkeypatch.setattr(LegacyTree, "read", read)

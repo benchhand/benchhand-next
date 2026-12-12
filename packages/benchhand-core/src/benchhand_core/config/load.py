@@ -88,6 +88,7 @@ RETIRED_KEYS: dict[KeyPath, str] = {
     ("record", "max_journal_bytes"): "a record transaction's journal has a fixed bound",
     ("evidence", "yaml_aliases"): "a record YAML file may use a fixed 1000 aliases",
     ("storage", "max_git_file_bytes"): "git reads the repository itself; no file bound applies",
+    ("storage", "max_path_bytes"): "a state subfolder's project marker is read up to a fixed 4,097 bytes",
     (
         "flow",
         "max_file_bytes",

@@ -347,8 +347,6 @@ MOVED_LIMITS = {
     "flow.excerpt_max_chars": (200, 1, 3200, LimitUnit.chars),
     "flow.escalate_after_attempts": (3, 1, 48, LimitUnit.attempts),
     "flow.max_view_packets": (200, 1, 3200, LimitUnit.entries),
-    # spec 003, research R18
-    "storage.max_path_bytes": (4096, 1, 4096, LimitUnit.bytes),
     # spec 004, research R21
     "jobs.journal_retention_days": (30, 1, 480, LimitUnit.days),
     "jobs.journal_max_rows": (20_000, 1, 320_000, LimitUnit.entries),
@@ -392,7 +390,7 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
                 "flow.excerpt_max_chars",
                 "flow.escalate_after_attempts",
                 "record.quote_max_chars",
-                "storage.max_path_bytes",
+                "assembly.max_depth",
                 "audit.rotate_bytes",
             )
         )
@@ -400,14 +398,14 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
     user = "[audit]\nrotate_bytes = 2000\n"
     project = (
         "[flow]\nexcerpt_max_chars = 400\nescalate_after_attempts = 5\n\n"
-        "[record]\nquote_max_chars = 10\n\n[storage]\nmax_path_bytes = 4097\n"
+        "[record]\nquote_max_chars = 10\n\n[assembly]\nmax_depth = 257\n"
     )
     loaded = load_config(_paths(tmp_path, user, project), limit_paths=registry.key_paths())
     resolved = resolve_limits(loaded.layers, registry=registry)
 
     assert loaded.findings == ()
     assert [(f.code, f.pointer) for f in resolved.findings] == [
-        (SETTINGS_LIMIT_OUT_OF_RANGE, "/storage/max_path_bytes"),
+        (SETTINGS_LIMIT_OUT_OF_RANGE, "/assembly/max_depth"),
     ]
     values = resolved.values
     assert values["flow.excerpt_max_chars"] == LimitValue(
@@ -415,7 +413,7 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
     )
     assert values["flow.escalate_after_attempts"].value == 5
     assert values["record.quote_max_chars"].value == 10
-    assert values["storage.max_path_bytes"] == LimitValue("storage.max_path_bytes", 4096, LimitSource.default)
+    assert values["assembly.max_depth"] == LimitValue("assembly.max_depth", 32, LimitSource.default)
     assert values["audit.rotate_bytes"] == LimitValue(
         "audit.rotate_bytes", 2000, LimitSource.user, USER_DISPLAY
     )

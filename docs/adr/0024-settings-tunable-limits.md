@@ -91,13 +91,14 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
   | `doctor.probe_timeout_s` | 5 seconds (security cut S24; the constants are in `benchhand_core.env.limits`) |
   | `setup.download_timeout_s`, `setup.download_max_bytes` | 30 minutes, 2 GiB (security cut S24) |
   | `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps`, `assembly.max_retained_by_ids` | 5,000, 1,000, 2,000 and 10,000 (security cut S22) |
+  | `storage.max_path_bytes` | 4,097 bytes for a state subfolder's `project` marker, one past Linux's `PATH_MAX` (security cut S18; the constant is in `benchhand_core.storage.state`) |
 
 - **A planned key that never shipped:** `envelope.quote_max_chars` was in decision 5's table, with a ceiling of 3,200, but no config contract ever carried it. A file that sets it gets the ordinary unknown-key error, as for any other unknown key. FR-051's quote bound is a fixed constant of 200 characters in the envelope builder. Superseded by security cut (owner item 62; bead bhn-9l9). History: decision 5's table listed it as a setting with ceiling 3,200.
 - **Spec 013's planned keys that never shipped:** `impact.max_entries` and `impact.max_changed_inputs` are the fixed constants `IMPACT_MAX_ENTRIES` (1,000) and `RECHECK_MAX_CHANGED_INPUTS` (100). The recheck bounds are fixed too: 20,000 manifest entries, 64 MiB per file, 1 GiB per snapshot and 30 seconds of Git calls (spec 013 FR-041, FR-061; the constants are in `benchhand_core.record.impact.limits` and `benchhand_core.recheck.limits`).
 
 - **Keys retired with no constant:**
   - `jobs.max_arguments_bytes`: the chain's argument bound applies (011 FR-069);
-  - `storage.max_path_bytes` and `storage.max_git_file_bytes` (the second retired by security cut S8: git reads the repository itself);
+  - `storage.max_git_file_bytes` (security cut S8: git reads the repository itself). Superseded by security cut S18 (bead bhn-5wqf.18): `storage.max_path_bytes` became a fixed constant, in the table above. History: "`storage.max_path_bytes` and `storage.max_git_file_bytes` (the second retired by security cut S8: git reads the repository itself);"
   - `record.max_matrix_bytes`, `record.max_matrix_rows`, `record.max_bom_bytes`, `record.max_bom_rows`, `record.max_part_folders`, `record.max_journal_entries` and `record.max_journal_bytes`;
   - `flow.max_activation_entries` and `flow.settled_retention_days` (security cut S23): an activation list has no entry bound (001 FR-063), and no settled commit is left to prune;
   - `rules.max_walk_entries`, `rules.max_walk_depth` and `rules.max_lists`: the walk of `rules compile` has no entry, depth or list-count bound (009 FR-069);

@@ -38,21 +38,6 @@ class FlowSettings(ContractModel):
     """
 
 
-class StorageSettings(ContractModel):
-    """
-    The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    max_path_bytes: Annotated[int, Field(ge=1)] = 4096
-    """
-    The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
-    """
-
-
 class AssemblySettings(ContractModel):
     """
     The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)
@@ -118,10 +103,6 @@ class BenchhandConfig(ContractModel):
     flow: FlowSettings | None = None
     """
     The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026)
-    """
-    storage: StorageSettings | None = None
-    """
-    The storage table, the bounds of project storage (spec 003, research R18)
     """
     jobs: job_schema.JobSettings | None = None
     """
