@@ -75,14 +75,14 @@ PART_A = "LMP-0101"  # PA: mat_a
 PART_B = "LMP-0102"  # PB: mat_b
 PART_N = "LMP-0103"  # PN: no material (unknown)
 PART_U = "LMP-0104"  # PU: mat_ghost, which the record lacks
-PART_BA = "LMP-0105"  # PBA: mat_b, with a component of mat_a
+PART_B_WITH_A = "LMP-0105"  # PBA: mat_b, with a component of mat_a
 PART_O = "LMP-0106"  # PO: mat_a on tst_other
 PART_G = "LMP-0107"  # PG: mat_b, with a component of mat_ghost
 PART_X = "LMP-0108"  # PX: mat_b, with a component of unknown material
 PART_I = "LMP-0109"  # PI: mat_b, with a component that omits its material
 PART_NB = "LMP-0111"  # PNB: no main material by declaration (not applicable), a component of mat_b
 PART_M = "LMP-0110"  # PM: no main material key at all, a component of mat_b (refused by the part contract)
-TST_PARTS = (PART_A, PART_B, PART_N, PART_U, PART_BA, PART_O, PART_G, PART_X, PART_I, PART_NB)
+TST_PARTS = (PART_A, PART_B, PART_N, PART_U, PART_B_WITH_A, PART_O, PART_G, PART_X, PART_I, PART_NB)
 
 UNKNOWN = {"status": "unknown", "reason": "TST material not chosen"}
 NOT_APPLICABLE = {"status": "not_applicable", "reason": "TST its components carry the material"}
@@ -184,7 +184,7 @@ def tst(lamp_arm: Path) -> Path:
     add_part(lamp_arm, PART_B, "mat_b")
     add_part(lamp_arm, PART_N, UNKNOWN)
     add_part(lamp_arm, PART_U, "mat_ghost")
-    add_part(lamp_arm, PART_BA, "mat_b", "tst_printer", component("body", "mat_a"))
+    add_part(lamp_arm, PART_B_WITH_A, "mat_b", "tst_printer", component("body", "mat_a"))
     add_part(lamp_arm, PART_O, "mat_a", "tst_other")
     add_part(lamp_arm, PART_G, "mat_b", "tst_printer", component("body", "mat_ghost"))
     add_part(lamp_arm, PART_X, "mat_b", "tst_printer", component("body", UNKNOWN))
@@ -435,7 +435,7 @@ def test_a_component_that_omits_its_material_inherits_the_part_s_and_stays_narro
 
 def test_a_part_of_b_with_a_component_of_a_goes_stale(tst: Path) -> None:
     """Oracle: test_guideline_material_staleness.py MaterialStaleness.test_a_part_of_b_with_a_component_of_a_goes_stale."""
-    assert PART_BA in stale_for_a(tst)
+    assert PART_B_WITH_A in stale_for_a(tst)
 
 
 def test_a_part_with_the_main_material_key_absent_and_a_component_of_b_takes_the_whole_profile_and_goes_stale(
@@ -477,7 +477,7 @@ def test_a_set_with_no_material_scope_stales_every_part_on_the_profile(tst: Path
         PART_B,
         PART_N,
         PART_U,
-        PART_BA,
+        PART_B_WITH_A,
         PART_O,
         PART_G,
         PART_X,
@@ -531,7 +531,7 @@ def test_a_sealed_version_reads_its_own_copies_so_only_an_edit_since_the_build_c
         PART_A,
         PART_N,
         PART_U,
-        PART_BA,
+        PART_B_WITH_A,
         PART_O,
         PART_G,
         PART_X,
