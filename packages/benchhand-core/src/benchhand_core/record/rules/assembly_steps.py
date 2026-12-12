@@ -59,9 +59,11 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeGuard
 
+from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.part_schema import MakeBuy
 from benchhand_contracts.quantity import unit_entry
+from pydantic import ValidationError
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer, warning
@@ -77,7 +79,14 @@ from benchhand_core.record.rules.nesting import PARENT_UNKNOWN
 from benchhand_core.record.rules.pose import Quaternion, net_pose, rotate
 from benchhand_core.record.rules.roles import resolve_occurrences
 from benchhand_core.record.rules.step_fields import RULES as STEP_RULES
-from benchhand_core.record.units import Unknown, reversed_interval
+from benchhand_core.record.units import (
+    UNIT_INCOMPARABLE,
+    Ordering,
+    Unknown,
+    compare,
+    reversed_interval,
+    to_canonical,
+)
 
 ASSEMBLY = documents.ASSEMBLY.path
 
@@ -152,6 +161,7 @@ PRODUCT_ORDER = "assembly.order@product"
 # A cure time or temperature counts only from the adhesive's datasheet (FR-025; #334 CURE_SOURCES).
 CURE_SOURCES = frozenset(("datasheet",))
 CURE_UNSOURCED = "assembly.cure_unsourced"
+HOLD_SHORT = "assembly.hold_short"
 CURE_FIELDS = types.MappingProxyType(
     {"time": "time", "temperature": "temperature"}
 )  # figure -> its dimension
@@ -1338,6 +1348,10 @@ EXISTING_REFUSED = JOINING | {"close", "bench"}
 EXISTING_OPERATED_KINDS = frozenset(("adjust", "inspect", "hold"))
 STEP_REFERENCE = "assembly.step_reference"
 UNKNOWN_HOLD = "the hold's duration is not a known positive time, so the hold may not keep the part in place"
+UNKNOWN_CURE = (
+    "the hold's datasheet cure time is not a known positive time that can be compared with the hold, "
+    "so the hold may not last the cure"
+)
 UNDECIDED_BENCH = (
     "the record's subassemblies and resolved roles weren't given, so whether the bench step's base is a product "
     "occurrence of a record subassembly is unknown"
@@ -1831,8 +1845,9 @@ def _existing_problems(step: StepState, context: _Context) -> list[Problem]:
 
 def _hold_problems(step: StepState, _context: _Context) -> list[Problem]:
     """FR-025: each cure figure a hold carries that isn't a known fact with a datasheet source is
-    `assembly.cure_unsourced`, once per figure; the text names no figure's value. The hold's own duration is no
-    finding: one that isn't a positive time leaves the step `unknown` (`_doubt`). `assembly.hold_short` is bhn-6eef's."""
+    `assembly.cure_unsourced`, once per figure; the text names no figure's value. A hold that doesn't surely last its
+    datasheet cure time is `assembly.hold_short`. The hold's own duration is no finding: one that isn't a positive
+    time leaves the step `unknown` (`_doubt`)."""
     cure = step.operation.cure
     if cure is None:
         return []
@@ -1846,6 +1861,69 @@ def _hold_problems(step: StepState, _context: _Context) -> list[Problem]:
         )
         for name in CURE_FIELDS
         if name in cure and not cure_sourced(cure[name])
+    ] + _hold_short(step.operation)
+
+
+def _time_quantity(fact: Any) -> Quantity | Quantity4 | None:
+    """A known, positive time fact as a quantity in the canonical time unit (spec 005 `to_canonical`), or None when it
+    is not one or its conversion is not a finite number."""
+    if not positive_time(fact):
+        return None
+    value = dict(fact["value"])
+    try:
+        quantity = (
+            Quantity4.model_validate(value)
+            if value.get("lower") is not None
+            else Quantity.model_validate(value)
+        )
+    except ValidationError:
+        return None
+    canonical = to_canonical(quantity)
+    return None if isinstance(canonical, Unknown) else canonical
+
+
+def _cure_times(op: AssemblyOperation) -> tuple[Quantity | Quantity4, Quantity | Quantity4] | Unknown | None:
+    """The hold's duration and datasheet cure time to compare, or None when there is no sourced cure time (no cure, or
+    `assembly.cure_unsourced`'s case), or UNKNOWN when either isn't a known positive time that converts."""
+    cure = op.cure
+    if cure is None or not cure_sourced(cure.get("time")):
+        return None
+    held, needed = _time_quantity(op.duration), _time_quantity(cure["time"])
+    if held is None or needed is None:
+        return Unknown(UNIT_INCOMPARABLE, UNKNOWN_CURE)
+    return held, needed
+
+
+def _hours(time: Quantity | Quantity4) -> str:
+    """A canonical time as hours, for the finding's text."""
+    hour = unit_entry("h")
+    if hour is None:  # the packaged unit table lists every unit of the contract's schema
+        raise LookupError("unit h has no entry in the packaged x-units table")
+    per_hour = hour.factor
+    if isinstance(time, Quantity4):
+        return f"{time.lower / per_hour:g} to {time.upper / per_hour:g} h"
+    return f"{time.value / per_hour:g} h"
+
+
+def _hold_short(op: AssemblyOperation) -> list[Problem]:
+    """FR-025, spec 005 `compare` (research R9): the hold is shorter than its datasheet cure time, or can't be shown
+    to last it because their intervals overlap. An unreadable figure is no finding: it leaves the step `unknown`."""
+    times = _cure_times(op)
+    if (
+        times is None
+        or isinstance(times, Unknown)
+        or compare(*times) not in (Ordering.less, Ordering.overlap)
+    ):
+        return []
+    held, needed = times
+    return [
+        Problem(
+            HOLD_SHORT,
+            f"the hold lasts {_hours(held)}, the cure time is {_hours(needed)}",
+            "the part leaves its fixture before it has cured: the bond can shift or fail",
+            "hold for the datasheet cure time, or choose an adhesive whose datasheet cure time fits the hold",
+            severity="major",
+        )
     ]
 
 
@@ -1912,9 +1990,12 @@ def _unknown_row(obligation: str, uncertainty: str) -> JsonDict:
 
 def _doubt(step: StepState, context: _Context) -> str | None:
     """Why a step with no finding still can't pass: a bench step whose role and subassembly facts are missing, or a
-    hold whose duration isn't a known positive time (FR-025; #334 `_hold_doubt`). The text names no record value."""
+    hold whose duration isn't a known positive time (FR-025; #334 `_hold_doubt`), or whose sourced cure time can't be
+    compared with it (bhn-6eef). The text names no record value."""
     if step.operation.kind == "hold":
-        return None if positive_time(step.operation.duration) else UNKNOWN_HOLD
+        if not positive_time(step.operation.duration):
+            return UNKNOWN_HOLD
+        return UNKNOWN_CURE if isinstance(_cure_times(step.operation), Unknown) else None
     if step.operation.kind != "bench":
         return None
     facts = context.facts
@@ -2081,6 +2162,10 @@ VALIDATE_TEXT = types.MappingProxyType(
         "assembly.part_absent": (
             "the step needs a part that isn't in place at this step",
             "install the part before the step",
+        ),
+        HOLD_SHORT: (
+            "the hold is shorter than its datasheet cure time, or can't be shown to last it",
+            "hold for the datasheet cure time, or choose an adhesive whose datasheet cure time fits the hold",
         ),
         STEP_REFERENCE: (
             "the step names a part, a receiver or a closed part that resolves to no single occurrence of the assembly",
