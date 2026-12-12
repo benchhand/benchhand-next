@@ -8,6 +8,7 @@ lamp-arm record as the evidence assessment reads it."""
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -169,3 +170,101 @@ def test_an_item_with_no_subject_resolves_to_none() -> None:
     assert fp.item_subject_key(ApprovedItemKind.concept, "chosen") is None
     assert fp.item_subject_key(ApprovedItemKind.variant, "chosen") is None
     assert fp.item_subject_key(ApprovedItemKind.part, "LMP-0001") == "LMP-0001"
+
+
+def _write_bytes(root: Path, rel: str, data: bytes) -> str:
+    path = root / "design" / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def _changed(before: Fingerprints, after: Fingerprints, key: str) -> list[str]:
+    return [domain for domain in fp.DOMAINS if after[key].get(domain) != before[key].get(domain)]
+
+
+TRAVEL = "manufacturing/sources/head-travel.md"
+
+
+def test_a_file_a_requirement_cites_changes_only_the_concept_source(built: tuple[Path, str]) -> None:
+    root, _ = built
+    sha = _write_bytes(root, TRAVEL, b"Head travel: 45 degrees each way.\n")
+    criterion = {
+        "property": "head_travel",
+        "operator": ">=",
+        "value": 45,
+        "units": "deg",
+        "source": {"kind": "test", "reference": "Head travel sweep", "artifact": TRAVEL, "sha256": sha},
+    }
+    _edit(root, "requirements.yaml", lambda data: data["requirements"][0].update(acceptance=[criterion]))
+    before = _current(root, item_subjects=True)
+    assert before["concept"]["source"] == "3d6557c04d36bd3288757168cf44ff4162300435a0e76998248b15b463d5e552"
+    _write_bytes(root, TRAVEL, b"Head travel: 40 degrees each way.\n")
+    after = _current(root, item_subjects=True)
+    assert _changed(before, after, "concept") == ["source"]
+    assert after["concept"]["source"] == "aa1603432640974d8d719255fd2a99bcea1d0702d5bb6316bcfa72772c2f726c"
+
+
+STEP = "parts/LMP-0010/sources/lampholder.step"
+
+
+def _give_step(root: Path, sha: str) -> None:
+    step = {"origin": "supplier", "sha256": sha, "artifact": STEP}
+    _edit(root, "parts/LMP-0010/part.yaml", lambda data: data.update(bought_geometry={"step": step}))
+
+
+# The envelope's geometry with LMP-0010 given a STEP; its bytes changed; then its declared sha256 changed as well.
+ENVELOPE_GEOMETRY = (
+    "d5bd46b0e354ca222adc03ca48ccc412277f5d3d9b8c6f579a7e4d8cc90a4da3",
+    "e1a9869f2ffc6600c12873c65b158117cd430d095ca711bf731ffc7fcf181661",
+    "3f80510d5e964b7dcf975b0bd15ca613b605da6c2d01148d14efdf695afb193d",
+)
+
+
+def test_a_bought_parts_step_is_in_the_envelope_geometry(built: tuple[Path, str]) -> None:
+    root, _ = built
+    _give_step(root, _write_bytes(root, STEP, b"ISO-10303-21; lampholder A\n"))
+    before = _current(root, item_subjects=True)
+    _write_bytes(root, STEP, b"ISO-10303-21; lampholder B\n")
+    after_bytes = _current(root, item_subjects=True)
+    _give_step(root, "0" * 64)
+    after_sha = _current(root, item_subjects=True)
+    found = [before, after_bytes, after_sha]
+    assert tuple(f["envelope"]["geometry"] for f in found) == ENVELOPE_GEOMETRY
+    assert _changed(before, after_bytes, "envelope") == ["geometry"]
+    assert _changed(after_bytes, after_sha, "envelope") == ["geometry"]
+
+
+def _couple_head(data: Any) -> None:
+    """J-003 follows the elbow J-002 through the profile `nod`; `spare` is a profile no joint names."""
+    head = data["joints"][2]
+    del head["nominal"]
+    head["coupling"] = {"type": "periodic_table", "driver": "J-002", "profile": "nod"}
+    table = {"input_unit": "deg", "output_unit": "deg", "period_deg": 360, "interpolation": "linear"}
+    data["profiles"] = {
+        "nod": {**table, "samples": [[0, 0], [360, 0]]},
+        "spare": {**table, "samples": [[0, 0], [360, 0]]},
+    }
+
+
+def test_a_coupled_joint_depends_on_its_driver_chain_only(built: tuple[Path, str]) -> None:
+    root, _ = built
+    key = "joint:J-003"
+    _edit(root, "assembly.yaml", _couple_head)
+    before = _current(root, item_subjects=True)
+    assert fp.digest(before[key]) == "66153bd81464ec7d39a0f6ac33fbf49b24ac6ffc306501935dd279552af007d3"
+    steps = (
+        ("unrelated joint", lambda data: data["joints"][0].update(max=70), []),
+        ("unnamed profile", lambda data: data["profiles"]["spare"].update(samples=[[0, 1], [360, 1]]), []),
+        ("driver joint", lambda data: data["joints"][1].update(max=5), ["interface"]),
+        (
+            "named profile",
+            lambda data: data["profiles"]["nod"].update(samples=[[0, 2], [360, 2]]),
+            ["interface"],
+        ),
+    )
+    for name, change, expected in steps:
+        _edit(root, "assembly.yaml", change)
+        after = _current(root, item_subjects=True)
+        assert (name, _changed(before, after, key)) == (name, expected)
+        before = after

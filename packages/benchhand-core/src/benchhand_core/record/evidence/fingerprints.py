@@ -613,33 +613,74 @@ class _Values:
 
     def _joint_inputs(self, key: str) -> dict[str, Any]:
         """A joint's entry. A coupled joint follows a driver joint through a profile or a mechanism, so it
-        also depends on every joint, profile and mechanism of the assembly."""
+        also depends on its driver chain: each driver joint in turn, and the profile or mechanism each coupling
+        names. One that is missing is named as missing."""
         mine = self.joints(key)
         if all(joint.get("coupling") is None for joint in mine):
             return {"joints": mine}
-        kinematics = {name: self.assembly.get(name) for name in ("joints", "profiles", "mechanisms")}
-        return {"joints": mine, "kinematics": kinematics}
+        return {"joints": mine, "kinematics": self._driver_chain(mine)}
+
+    def _driver_chain(self, mine: list[JsonMap]) -> dict[str, dict[str, Any]]:
+        """The driver joints, profiles and mechanisms the couplings of `mine` follow, through each driver's own
+        coupling, each visited once."""
+        profiles = mapping(self.assembly.get("profiles"))
+        mechanisms = {m.get("id"): m for m in items(self.assembly.get("mechanisms")) if isinstance(m, Mapping)}
+        chain: dict[str, dict[str, Any]] = {"joints": {}, "profiles": {}, "mechanisms": {}}
+        todo = [mapping(joint.get("coupling")) for joint in mine]
+        while todo:
+            coupling = todo.pop()
+            driver = coupling.get("driver")
+            profile, mechanism = coupling.get("profile"), coupling.get("mechanism")
+            if isinstance(profile, str):
+                chain["profiles"][profile] = self._profile(profiles, profile)
+            if isinstance(mechanism, str):
+                chain["mechanisms"][mechanism] = self._profile(mechanisms, mechanism)
+                driver = mapping(mechanisms.get(mechanism)).get("driver")
+            if isinstance(driver, str) and driver not in chain["joints"]:
+                chain["joints"][driver] = self.joints(f"{JOINT}{driver}")
+                todo += [mapping(joint.get("coupling")) for joint in chain["joints"][driver]]
+        return chain
 
     def concept_values(self) -> dict[str, Any]:
         """The concept: the record's concept selection (manufacturing/selection.yaml), with the use case and the
-        requirements it was proposed against and each file it cites."""
+        requirements it was proposed against and each file the three cite (a use-case fact's or an acceptance
+        criterion's source as well as the selection's)."""
         selection = self.record.selection
-        cited = artifacts_named(selection)
+        use_case = _without(self.use_case, "status", "decision")
+        requirements = [r for _, r in sorted(self.record.requirements.items())]
+        cited = artifacts_named([selection, use_case, requirements])
         return {
-            "use_case": _without(self.use_case, "status", "decision"),
+            "use_case": use_case,
             "process": {"selection": selection},
             "criterion": {
-                "requirements": [r for _, r in sorted(self.record.requirements.items())],
+                "requirements": requirements,
                 "policy": _get(self.use_case, "evidence_policy"),
             },
             "source": {path: self._source(path, sha) for path, sha in sorted(cited.items())},
         }
 
+    def _step(self, part: Any) -> Any:
+        """A bought part's STEP (`bought_geometry.step`): its artifact path and sha256, the sha256 through
+        `citations_as_read` against the file read now when the STEP is a local artifact. None when it has none."""
+        step = _get(part, "bought_geometry", "step")
+        if not isinstance(step, Mapping):
+            return None
+        value = {"artifact": step.get("artifact"), "sha256": step.get("sha256")}
+        cited = self.record.cited_files
+        return value if cited is None else citations_as_read(value, cited)
+
+    def _envelope_geometry(self, pn: str) -> Any:
+        """A part's geometry domain, with its STEP beside it when it is a bought part that has one."""
+        geometry = self.part_values(pn).get("geometry")
+        step = self._step(self.record.parts.get(pn))
+        return geometry if step is None else {**mapping(geometry), "step": step}
+
     def envelope_values(self) -> dict[str, Any]:
-        """The envelope: the product's space claim, every part's geometry and where the assembly places it."""
+        """The envelope: the product's space claim, every part's geometry (a bought part's STEP with it) and where
+        the assembly places it."""
         parts = self.record.parts
         return {
-            "geometry": {pn: self.part_values(pn).get("geometry") for pn in sorted(parts)},
+            "geometry": {pn: self._envelope_geometry(pn) for pn in sorted(parts)},
             "occurrences": {
                 "assembly": _without(self.assembly, "operations"),
                 "model_frames": {pn: (part or {}).get("model_frame") for pn, part in sorted(parts.items())},
