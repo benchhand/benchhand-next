@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``python -m release_eval inventory [--check]``: write or check tools/eval/inventory/sources.json."""
+"""``python -m release_eval inventory [--check | --propose]``: write or check tools/eval/inventory/sources.json and
+its bindings, or print the proposed ``cited`` bindings."""
 
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
+from .bindings import BindingError, check_bindings
+from .citations import proposals_yaml
 from .sources import InventoryError, build_inventory, dump_inventory
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -26,9 +29,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="release_eval", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     inventory = commands.add_parser("inventory", help=f"write {INVENTORY_FILE}")
-    inventory.add_argument("--check", action="store_true", help="fail when the committed file differs")
+    inventory.add_argument(
+        "--check", action="store_true", help="fail when the committed file or a binding drifts"
+    )
+    inventory.add_argument("--propose", action="store_true", help="print the proposed cited bindings (R14)")
     arguments = parser.parse_args(argv)
     try:
+        if arguments.propose:
+            print(proposals_yaml(REPO_ROOT, build_inventory(REPO_ROOT)["items"]), end="")
+            return 0
         print(run_inventory(REPO_ROOT, check=arguments.check))
     except InventoryError as error:
         print(f"eval-inventory: {error}", file=sys.stderr)
@@ -48,11 +57,19 @@ def run_inventory(root: Path, *, check: bool) -> str:
     if not check:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-        return f"eval-inventory: wrote {INVENTORY_FILE}, {data['summary']['total']} items"
+        report = check_bindings(root, data["items"], schema)
+        return "\n".join(
+            [f"eval-inventory: wrote {INVENTORY_FILE}, {data['summary']['total']} items", *report.lines()]
+        )
     committed = target.read_text(encoding="utf-8") if target.is_file() else None
     if committed != text:
         raise InventoryError(f"{INVENTORY_FILE} is out of date{_differences(committed, data)}; {REGENERATE}")
-    return f"eval-inventory: {INVENTORY_FILE} is current, {data['summary']['total']} items"
+    report = check_bindings(root, data["items"], schema)
+    if report.drifted:
+        raise BindingError("the bindings drift from the sources (FR-009)\n" + "\n".join(report.lines()))
+    return "\n".join(
+        [f"eval-inventory: {INVENTORY_FILE} is current, {data['summary']['total']} items", *report.lines()]
+    )
 
 
 def _differences(committed: str | None, fresh: dict) -> str:

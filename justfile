@@ -375,8 +375,10 @@ specs *args:
 
 # Regenerate tools/eval/inventory/sources.json: one source item for each user story, acceptance scenario, edge case, FR
 # and SC of specs 001 to 016, each issue of the register, each bullet of the design plan's Verification section and each
-# test module of the prototype's skills in reference/ (spec 017 FR-006 to FR-008). With `--check` it regenerates in memory
-# and fails on any difference from the committed file. Offline; reads only this checkout.
+# test module of the prototype's skills in reference/ (spec 017 FR-006 to FR-008), then report the binding drift against
+# tools/eval/inventory/bindings/ (FR-009). With `--check` it regenerates in memory and fails on any difference from the
+# committed file, a broken binding, an unbound item, an orphan binding or a changed digest. With `--propose` it prints
+# the `cited` bindings that the tests' citations propose (research R14). Offline; reads only this checkout.
 eval-inventory *args:
     PYTHONPATH=tools/eval uv run python -m release_eval inventory {{args}}
 
