@@ -104,7 +104,8 @@ extraPaths = [
 ]
 
 [tool.vulture]
-paths = ["packages", "tools"]
+# tests/fuzz holds the only callers of the fuzz harness in tools/eval/release_eval (spec 017).
+paths = ["packages", "tools", "tests/fuzz"]
 # 60 is vulture's lowest: it reports every function, class, variable and attribute that nothing names. What
 # the framework or the language calls for you is listed below, each with its reason; anything else is dead.
 min_confidence = 60
@@ -122,6 +123,8 @@ ignore_decorators = [
   "@field_validator", # called by pydantic when it validates the field (benchhand-contracts/tests/test_checked.py)
 ]
 ignore_names = [
+  "pytestmark",         # read by pytest: a test module's marks (tests/fuzz)
+  "pytest_configure",   # a pytest hook (tests/fuzz/conftest.py)
   "model_config",       # read by pydantic
   "exc_type",           # the arguments of __exit__
   "exc",
