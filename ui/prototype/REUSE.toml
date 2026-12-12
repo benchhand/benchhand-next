@@ -1,0 +1,31 @@
+version = 1
+
+# The prototype's images and models are the test project's own artefacts (renders, drawings, concept sketches,
+# GLB exports), copied in by tools/build_api.py.
+[[annotations]]
+path = ["data/**", "shots/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
+# three.js r170, vendored unmodified from unpkg.com/three@0.170.0 (licence: vendor/three/LICENSE).
+[[annotations]]
+path = ["vendor/three/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2010-2024 three.js authors"
+SPDX-License-Identifier = "MIT"
+
+# IBM Plex Mono 400 and 500, latin subset, from @fontsource/ibm-plex-mono 5.3.0 (licence: vendor/fonts/LICENSE).
+[[annotations]]
+path = ["vendor/fonts/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2017 IBM Corp."
+SPDX-License-Identifier = "OFL-1.1"
+
+# Five Lucide icons (maximize-2, minimize-2, camera, focus, scan), vendored unmodified from lucide-static 0.468.0
+# (licence: vendor/lucide/LICENSE).
+[[annotations]]
+path = ["vendor/lucide/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2022 Lucide Contributors"
+SPDX-License-Identifier = "ISC"

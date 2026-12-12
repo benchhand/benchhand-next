@@ -1,0 +1,19 @@
+{
+  "_note": "MOCK. Scripted replays of GET /api/events (Server-Sent Events). `at` is milliseconds from the start. The build replay re-plays the real v33 to v36 step; job ids and revisions are invented.",
+  "build": [
+    {"at": 0, "type": "record.changed", "data": {"path": "hw/parts/GHA-0114/part.yaml", "revision": "r-1f3c", "source": "watcher"}},
+    {"at": 400, "type": "job.queued", "data": {"job": "job-0412", "kind": "build", "version": "v36"}},
+    {"at": 700, "type": "build.started", "data": {"job": "job-0412", "version": "v36"}},
+    {"at": 1400, "type": "build.progress", "data": {"job": "job-0412", "step": "kernel: 22 parts", "percent": 35}},
+    {"at": 2200, "type": "build.progress", "data": {"job": "job-0412", "step": "tessellate: per-face GLB", "percent": 70}},
+    {"at": 3000, "type": "build.progress", "data": {"job": "job-0412", "step": "seal: manifest", "percent": 90}},
+    {"at": 3400, "type": "build.finished", "data": {"job": "job-0412", "version": "v36", "result": "pass"}},
+    {"at": 3500, "type": "glb.released", "data": {"version": "v36", "url": "data/glb/v36.glb"}},
+    {"at": 4300, "type": "job.finished", "data": {"job": "job-0413", "kind": "check", "family": "assembly-access", "version": "v36", "result": "fail", "findings": 1}},
+    {"at": 4800, "type": "gate.opened", "data": {"gate": "detail", "version": "v36", "state": "provisional"}}
+  ],
+  "approve": [
+    {"at": 0, "type": "job.finished", "data": {"job": "job-0414", "kind": "check", "family": "assembly-access", "version": "v36", "result": "pass", "findings": 0}},
+    {"at": 600, "type": "gate.opened", "data": {"gate": "detail", "version": "v36", "state": "full_passed"}}
+  ]
+}

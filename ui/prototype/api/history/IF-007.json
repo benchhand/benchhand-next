@@ -1,0 +1,575 @@
+{
+ "id": "IF-007",
+ "history": [
+  {
+   "version": "v1",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "M4 heat-set insert in the collar's clamp-hub boss for the pinch screw (DR-008). Pressed in from the boss's outer face, so the clamp load pulls it toward its seat; the clearance hole beyond lets melt escape."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "L1 answer: \"use heatset inserts please\""
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Carries the pinch-screw clamp load into the collar hub"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-004"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-007"
+    },
+    {
+     "path": "limits.heat_set[0].depth_min",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[0].engagement_length_mm",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[0].hole_d",
+     "from": null,
+     "to": 5.7
+    },
+    {
+     "path": "limits.heat_set[0].insert",
+     "from": null,
+     "to": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)"
+    },
+    {
+     "path": "limits.heat_set[0].note",
+     "from": null,
+     "to": "Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; calibrate the hole on the H2D with the chosen ASA."
+    },
+    {
+     "path": "limits.heat_set[0].pair[0]",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.heat_set[0].pair[1]",
+     "from": null,
+     "to": "GHA-0107"
+    },
+    {
+     "path": "limits.heat_set[0].source",
+     "from": null,
+     "to": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0107"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v2",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.heat_set[0].pair[1]",
+     "from": "GHA-0107",
+     "to": "@insert-s"
+    }
+   ]
+  },
+  {
+   "version": "v12",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.heat_set[0].feature",
+     "from": null,
+     "to": "insert_bore"
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "joining"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-007-insert-depth"
+    }
+   ]
+  },
+  {
+   "version": "v16",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "M4 heat-set insert in the collar's clamp-hub boss for the pinch screw (DR-008). Pressed in from the boss's outer face, so the clamp load pulls it toward its seat; the clearance hole beyond lets melt escape.",
+     "to": "Class S: two radial M4 heat-set inserts in the collar's insert boss, opposite the V seat, one near each end of the hub, for the two thumbscrews GHA-0108 (DR-008, DR-043). Each is pressed in vertically from the boss face with the collar on its side on the bench and ends flush with it; the 4.5 mm clearance hole beyond lets melt escape and passes the thumbscrew to the shaft. The thumbscrew's push on the shaft pulls each insert toward the boss face, out of its pocket, so the knurl grip in the printed wall carries the load."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Carries the pinch-screw clamp load into the collar hub",
+     "to": "Carries the thumbscrew push on the shaft into the collar boss"
+    },
+    {
+     "path": "limits.heat_set[0].hole_tol[0]",
+     "from": null,
+     "to": -0.5
+    },
+    {
+     "path": "limits.heat_set[0].hole_tol[1]",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "path": "limits.heat_set[0].note",
+     "from": "Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; calibrate the hole on the H2D with the chosen ASA.",
+     "to": "Mount-side pocket. Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042) and a 1.56 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it."
+    },
+    {
+     "path": "limits.heat_set[0].pair[1]",
+     "from": "@insert-s",
+     "to": "@insert-s1"
+    },
+    {
+     "path": "limits.heat_set[1].depth_min",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[1].engagement_length_mm",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[1].feature",
+     "from": null,
+     "to": "insert_bore"
+    },
+    {
+     "path": "limits.heat_set[1].hole_d",
+     "from": null,
+     "to": 5.7
+    },
+    {
+     "path": "limits.heat_set[1].hole_tol[0]",
+     "from": null,
+     "to": -0.5
+    },
+    {
+     "path": "limits.heat_set[1].hole_tol[1]",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "path": "limits.heat_set[1].insert",
+     "from": null,
+     "to": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)"
+    },
+    {
+     "path": "limits.heat_set[1].note",
+     "from": null,
+     "to": "Flange-side pocket; as the mount-side entry: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.56 mm floor web, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced."
+    },
+    {
+     "path": "limits.heat_set[1].pair[0]",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.heat_set[1].pair[1]",
+     "from": null,
+     "to": "@insert-s2"
+    },
+    {
+     "path": "limits.heat_set[1].source",
+     "from": null,
+     "to": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf"
+    }
+   ]
+  },
+  {
+   "version": "v17",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.heat_set[0].note",
+     "from": "Mount-side pocket. Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042) and a 1.56 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it.",
+     "to": "Mount-side pocket. Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042) and a 1.54 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it."
+    },
+    {
+     "path": "limits.heat_set[1].note",
+     "from": "Flange-side pocket; as the mount-side entry: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.56 mm floor web, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced.",
+     "to": "Flange-side pocket; as the mount-side entry: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.54 mm floor web, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced."
+    }
+   ]
+  },
+  {
+   "version": "v18",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: two radial M4 heat-set inserts in the collar's insert boss, opposite the V seat, one near each end of the hub, for the two thumbscrews GHA-0108 (DR-008, DR-043). Each is pressed in vertically from the boss face with the collar on its side on the bench and ends flush with it; the 4.5 mm clearance hole beyond lets melt escape and passes the thumbscrew to the shaft. The thumbscrew's push on the shaft pulls each insert toward the boss face, out of its pocket, so the knurl grip in the printed wall carries the load.",
+     "to": "Class S: two M4 heat-set inserts in the collar's insert boss at one station mid-hub, opposite the V seat, each axis 15 deg to one side of the V bisector (@insert-s1 on +x, @insert-s2 on -x), for the two thumbscrews GHA-0112 (DR-008, DR-043 layout A). Each is pressed in along its pocket axis from its own boss face, square to that axis, with the collar on its side on the bench and rolled until that face lies level, and ends flush with it; the 4.5 mm clearance hole beyond lets melt escape and passes the thumbscrew to the shaft. The thumbscrew's push on the shaft pulls each insert toward its boss face, out of its pocket, so the knurl grip in the printed wall carries the load."
+    },
+    {
+     "path": "limits.heat_set[0].feature",
+     "from": "insert_bore",
+     "to": "insert_bore_plus"
+    },
+    {
+     "path": "limits.heat_set[0].note",
+     "from": "Mount-side pocket. Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042) and a 1.54 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it.",
+     "to": "Plus-side pocket (+x). Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042: 3.15 to the boss side, 3.00 to the boss back, 4.15 to the mount face, 9.25 to the other pocket) and a 1.53 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it."
+    },
+    {
+     "path": "limits.heat_set[1].feature",
+     "from": "insert_bore",
+     "to": "insert_bore_minus"
+    },
+    {
+     "path": "limits.heat_set[1].note",
+     "from": "Flange-side pocket; as the mount-side entry: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.54 mm floor web, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced.",
+     "to": "Minus-side pocket (-x), the mirror of the plus-side entry: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.53 mm floor web, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced."
+    }
+   ]
+  },
+  {
+   "version": "v19",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: two M4 heat-set inserts in the collar's insert boss at one station mid-hub, opposite the V seat, each axis 15 deg to one side of the V bisector (@insert-s1 on +x, @insert-s2 on -x), for the two thumbscrews GHA-0112 (DR-008, DR-043 layout A). Each is pressed in along its pocket axis from its own boss face, square to that axis, with the collar on its side on the bench and rolled until that face lies level, and ends flush with it; the 4.5 mm clearance hole beyond lets melt escape and passes the thumbscrew to the shaft. The thumbscrew's push on the shaft pulls each insert toward its boss face, out of its pocket, so the knurl grip in the printed wall carries the load.",
+     "to": "Class S: three M4 heat-set inserts in the collar opposite the V seat, for the three thumbscrews GHA-0112 (DR-008, DR-043 layout A, DR-045): two in the insert boss at one station mid-hub, each axis 15 deg to one side of the V bisector (@insert-s1 on +x, @insert-s2 on -x), and one in the centre block on the standoff, on the bisector 11.2 mm toward the mount (@insert-s3). Each is pressed in along its pocket axis from its own boss face, square to that axis, with the collar on its side on the bench and rolled until that face lies level (no roll for the centre one), and ends flush with it; the 4.5 mm clearance hole beyond lets melt escape and passes the thumbscrew to the shaft. The thumbscrew's push on the shaft pulls each insert toward its boss face, out of its pocket, so the knurl grip in the printed wall carries the load."
+    },
+    {
+     "path": "limits.heat_set[0].note",
+     "from": "Plus-side pocket (+x). Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042: 3.15 to the boss side, 3.00 to the boss back, 4.15 to the mount face, 9.25 to the other pocket) and a 1.53 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it.",
+     "to": "Plus-side pocket (+x). Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042: 3.15 to the boss side, 3.00 to the boss back, 3.65 to the skirt under the boss shoulders, 9.25 to the other pocket) and a 1.53 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it."
+    },
+    {
+     "path": "limits.heat_set[2].depth_min",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[2].engagement_length_mm",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[2].feature",
+     "from": null,
+     "to": "insert_bore_center"
+    },
+    {
+     "path": "limits.heat_set[2].hole_d",
+     "from": null,
+     "to": 5.7
+    },
+    {
+     "path": "limits.heat_set[2].hole_tol[0]",
+     "from": null,
+     "to": -0.5
+    },
+    {
+     "path": "limits.heat_set[2].hole_tol[1]",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "path": "limits.heat_set[2].insert",
+     "from": null,
+     "to": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)"
+    },
+    {
+     "path": "limits.heat_set[2].note",
+     "from": null,
+     "to": "Centre pocket (DR-045), on the V bisector 11.2 mm toward the mount from the angled pair, its axis through the aim point and every shaft centre: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert (3.15 to the block sides, 5.15 to the end face, 5.15 to the angled pockets) and a 1.50 mm floor web over the bore cap, through which the clearance hole passes; its boss face is the flat block top, square to the axis. The same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load applies and is not evidenced."
+    },
+    {
+     "path": "limits.heat_set[2].pair[0]",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.heat_set[2].pair[1]",
+     "from": null,
+     "to": "@insert-s3"
+    },
+    {
+     "path": "limits.heat_set[2].source",
+     "from": null,
+     "to": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf"
+    }
+   ]
+  },
+  {
+   "version": "v24",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: three M4 heat-set inserts in the collar opposite the V seat, for the three thumbscrews GHA-0112 (DR-008, DR-043 layout A, DR-045): two in the insert boss at one station mid-hub, each axis 15 deg to one side of the V bisector (@insert-s1 on +x, @insert-s2 on -x), and one in the centre block on the standoff, on the bisector 11.2 mm toward the mount (@insert-s3). Each is pressed in along its pocket axis from its own boss face, square to that axis, with the collar on its side on the bench and rolled until that face lies level (no roll for the centre one), and ends flush with it; the 4.5 mm clearance hole beyond lets melt escape and passes the thumbscrew to the shaft. The thumbscrew's push on the shaft pulls each insert toward its boss face, out of its pocket, so the knurl grip in the printed wall carries the load.",
+     "to": "Class S: four M4 heat-set inserts in the collar opposite the V seat, for the four thumbscrews GHA-0112 (DR-008, DR-043, DR-051): two in the insert boss at one station at the V centre (collar y 15.8, 13.8 mm from the mount face), each axis 25 deg to one side of the V bisector (@insert-s1 on +x, @insert-s2 on -x), and two horizontal ones for the optional side knobs, 14.0 mm from the mount face (collar y 16.0), at the collar-axis height (@insert-s3 on +x, @insert-s4 on -x), each in its own side boss. Each is pressed in along its pocket axis from its own boss face, square to that axis, with the collar on its side on the bench and rolled until that face lies level, and ends flush with it; the 4.5 mm clearance hole beyond lets melt escape and passes the thumbscrew to the shaft. The thumbscrew's push on the shaft pulls each insert toward its boss face, out of its pocket, so the knurl grip in the printed wall carries the load."
+    },
+    {
+     "path": "limits.heat_set[0].note",
+     "from": "Plus-side pocket (+x). Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042: 3.15 to the boss side, 3.00 to the boss back, 3.65 to the skirt under the boss shoulders, 9.25 to the other pocket) and a 1.53 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it.",
+     "to": "Plus-side pair pocket (+x, 25 deg off the V bisector). Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042: 3.15 to the boss side, 3.20 to the boss back, 3.05 to the skirt plane under the boss shoulders, 11.49 to the other pocket) and a 1.55 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it."
+    },
+    {
+     "path": "limits.heat_set[1].note",
+     "from": "Minus-side pocket (-x), the mirror of the plus-side entry: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.53 mm floor web, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced.",
+     "to": "Minus-side pair pocket (-x), the mirror of the plus-side entry: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.55 mm floor web, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced."
+    },
+    {
+     "path": "limits.heat_set[2].feature",
+     "from": "insert_bore_center",
+     "to": "insert_bore_side_plus"
+    },
+    {
+     "path": "limits.heat_set[2].note",
+     "from": "Centre pocket (DR-045), on the V bisector 11.2 mm toward the mount from the angled pair, its axis through the aim point and every shaft centre: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert (3.15 to the block sides, 5.15 to the end face, 5.15 to the angled pockets) and a 1.50 mm floor web over the bore cap, through which the clearance hole passes; its boss face is the flat block top, square to the axis. The same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load applies and is not evidenced.",
+     "to": "Plus side-knob pocket (+x, DR-051), horizontal at the collar-axis height, collar y 16.0 (14.0 mm from the mount face): 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert (3.15 to the side boss faces at their 1 mm round, 3.00 to the boss back, 3.25 to the skirt plane, 10.4 to the pair pockets) and a 1.50 mm floor web over the bore cap (floor at x 16.26), through which the clearance hole passes; its boss face (x 24.36) is square to the axis. The same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load applies and is not evidenced. The side knobs are optional; the pocket is made on every collar."
+    },
+    {
+     "path": "limits.heat_set[3].depth_min",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[3].engagement_length_mm",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[3].feature",
+     "from": null,
+     "to": "insert_bore_side_minus"
+    },
+    {
+     "path": "limits.heat_set[3].hole_d",
+     "from": null,
+     "to": 5.7
+    },
+    {
+     "path": "limits.heat_set[3].hole_tol[0]",
+     "from": null,
+     "to": -0.5
+    },
+    {
+     "path": "limits.heat_set[3].hole_tol[1]",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "path": "limits.heat_set[3].insert",
+     "from": null,
+     "to": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)"
+    },
+    {
+     "path": "limits.heat_set[3].note",
+     "from": null,
+     "to": "Minus side-knob pocket (-x, DR-051), the mirror of the plus one: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.50 mm floor web over the bore cap, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced."
+    },
+    {
+     "path": "limits.heat_set[3].pair[0]",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.heat_set[3].pair[1]",
+     "from": null,
+     "to": "@insert-s4"
+    },
+    {
+     "path": "limits.heat_set[3].source",
+     "from": null,
+     "to": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf"
+    }
+   ]
+  },
+  {
+   "version": "v30",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.heat_set[0].engagement_length_mm",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "path": "limits.heat_set[0].hole_d",
+     "from": 5.7,
+     "to": 5.4
+    },
+    {
+     "path": "limits.heat_set[0].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)"
+    },
+    {
+     "path": "limits.heat_set[0].note",
+     "from": "Plus-side pair pocket (+x, 25 deg off the V bisector). Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042: 3.15 to the boss side, 3.20 to the boss back, 3.05 to the skirt plane under the boss shoulders, 11.49 to the other pocket) and a 1.55 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it.",
+     "to": "Plus-side pair pocket (+x, 25 deg off the V bisector). The 5.4 mm hole gives the 6.0 mm insert the 0.3 mm a side of melt-in that the CNC Kitchen guideline gives its 6.3 mm insert in a 5.7 mm hole (DR-060), and the 2.1 mm minimum wall of the guideline applies; the pocket keeps at least 3.0 mm round the insert (DR-042, measured for the former 5.7 mm hole, which adds about 0.15 mm at 5.4: 3.15 to the boss side, 3.20 to the boss back, 3.05 to the skirt plane under the boss shoulders, 11.49 to the other pocket) and a 1.55 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 5.9 mm pocket is only 0.1 mm under the 6.0 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (4.9 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it."
+    },
+    {
+     "path": "limits.heat_set[1].engagement_length_mm",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "path": "limits.heat_set[1].hole_d",
+     "from": 5.7,
+     "to": 5.4
+    },
+    {
+     "path": "limits.heat_set[1].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)"
+    },
+    {
+     "path": "limits.heat_set[1].note",
+     "from": "Minus-side pair pocket (-x), the mirror of the plus-side entry: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.55 mm floor web, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced.",
+     "to": "Minus-side pair pocket (-x), the mirror of the plus-side entry: 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.55 mm floor web, and the same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load, not evidenced."
+    },
+    {
+     "path": "limits.heat_set[2].engagement_length_mm",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "path": "limits.heat_set[2].hole_d",
+     "from": 5.7,
+     "to": 5.4
+    },
+    {
+     "path": "limits.heat_set[2].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)"
+    },
+    {
+     "path": "limits.heat_set[2].note",
+     "from": "Plus side-knob pocket (+x, DR-051), horizontal at the collar-axis height, collar y 16.0 (14.0 mm from the mount face): 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert (3.15 to the side boss faces at their 1 mm round, 3.00 to the boss back, 3.25 to the skirt plane, 10.4 to the pair pockets) and a 1.50 mm floor web over the bore cap (floor at x 16.26), through which the clearance hole passes; its boss face (x 24.36) is square to the axis. The same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load applies and is not evidenced. The side knobs are optional; the pocket is made on every collar.",
+     "to": "Plus side-knob pocket (+x, DR-051), horizontal at the collar-axis height, collar y 16.0 (14.0 mm from the mount face): 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert (measured for the former 5.7 mm hole, which adds about 0.15 mm at 5.4: 3.15 to the side boss faces at their 1 mm round, 3.00 to the boss back, 3.25 to the skirt plane, 10.4 to the pair pockets) and a 1.50 mm floor web over the bore cap (floor at x 16.26), through which the clearance hole passes; its boss face (x 24.36) is square to the axis. The same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load applies and is not evidenced. The side knobs are optional; the pocket is made on every collar."
+    },
+    {
+     "path": "limits.heat_set[3].engagement_length_mm",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "path": "limits.heat_set[3].hole_d",
+     "from": 5.7,
+     "to": 5.4
+    },
+    {
+     "path": "limits.heat_set[3].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)"
+    },
+    {
+     "path": "limits.heat_set[3].note",
+     "from": "Minus side-knob pocket (-x, DR-051), the mirror of the plus one: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.50 mm floor web over the bore cap, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced.",
+     "to": "Minus side-knob pocket (-x, DR-051), the mirror of the plus one: 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.50 mm floor web over the bore cap, and the same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load, not evidenced."
+    }
+   ]
+  }
+ ]
+}

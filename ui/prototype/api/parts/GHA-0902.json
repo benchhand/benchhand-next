@@ -1,0 +1,232 @@
+{
+ "part": {
+  "PN": "GHA-0902",
+  "rev": "X1",
+  "title": "REF mount body face envelope, class S station",
+  "material": "customer equipment",
+  "process": "purchased",
+  "finish": "as supplied",
+  "mass_target": null,
+  "make_buy": "buy",
+  "decisions": [
+   "DR-003"
+  ],
+  "procurement": {
+   "mode": "catalog",
+   "designation": "Customer-furnished, not supplied: mount body faces at the shaft roots of the class S and M reference stations, generic 200 mm envelopes",
+   "manufacturer": "customer-furnished (GEM mount bodies; class S station: Sky-Watcher WAVE 150i, FLO 20983)",
+   "manufacturer_part_number": "GHA-0902"
+  },
+  "intent": {
+   "functions": [
+    {
+     "function": "other",
+     "description": "mount body faces at the shaft roots of the class S and M reference stations, generic 200 mm envelopes",
+     "requirements": [
+      "REQ-008"
+     ]
+    }
+   ],
+   "material_profile": {
+    "status": "not_applicable",
+    "reason": "customer-furnished reference geometry"
+   },
+   "service": {
+    "requirements": [
+     "REQ-008"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost at night"
+   },
+   "critical_surfaces": {
+    "status": "not_applicable",
+    "reason": "purchased catalogue item"
+   },
+   "route": [
+    {
+     "id": "purchase",
+     "kind": "purchased",
+     "title": "Purchase",
+     "purchase": {
+      "identity": {
+       "status": "known",
+       "value": "customer-furnished: customer-furnished (GEM mount bodies; class S station: Sky-Watcher WAVE 150i, FLO 20983) GHA-0902",
+       "sources": [
+        {
+         "kind": "user",
+         "reference": "GROUND and INTENT answers: generic GEM with counterweight shaft",
+         "origin": "user (project owner)",
+         "date": "2026-11-23"
+        },
+        {
+         "kind": "user",
+         "reference": "PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes",
+         "origin": "user (project owner)",
+         "date": "2026-11-24"
+        },
+        {
+         "kind": "user",
+         "reference": "PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes",
+         "origin": "user (project owner)",
+         "date": "2026-11-24"
+        }
+       ],
+       "basis": "user_declared"
+      },
+      "specification": {
+       "status": "known",
+       "value": "mount body faces at the counterweight-shaft root, modelled as generic 200 mm x 10 mm face envelopes per class station; the class S user's mount is a Sky-Watcher WAVE 150i, 156 x 184 x 252 mm overall, 5.8 kg; the face size at the shaft root is not published",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "Sky-Watcher WAVE 150i product page, Specifications",
+         "url": "https://www.skywatcher.com/product/wave-150i/",
+         "accessed": "2026-11-24"
+        },
+        {
+         "kind": "user",
+         "reference": "PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes",
+         "origin": "user (project owner)",
+         "date": "2026-11-24"
+        }
+       ],
+       "basis": "user_declared"
+      },
+      "ratings": {
+       "status": "known",
+       "value": "no purchase rating applies: customer-furnished reference equipment; the design applies only the harness load to it",
+       "sources": [
+        {
+         "kind": "user",
+         "reference": "PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes",
+         "origin": "user (project owner)",
+         "date": "2026-11-24"
+        }
+       ],
+       "basis": "user_declared"
+      },
+      "availability": {
+       "status": "known",
+       "value": "customer-furnished: the user's own equipment, already in hand; nothing is purchased",
+       "sources": [
+        {
+         "kind": "user",
+         "reference": "PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes",
+         "origin": "user (project owner)",
+         "date": "2026-11-24"
+        }
+       ],
+       "basis": "user_declared"
+      }
+     }
+    }
+   ]
+  }
+ },
+ "bom": {
+  "level": "1",
+  "PN": "GHA-0902",
+  "rev": "X1",
+  "qty": "1",
+  "title": "REF mount body face envelope, class S station",
+  "material": "customer equipment",
+  "process": "purchased",
+  "make_buy": "buy",
+  "supplier": "",
+  "mass": "",
+  "unit": "pcs",
+  "designation": "Customer-furnished, not supplied: mount body faces at the shaft roots of the class S and M reference stations, generic 200 mm envelopes",
+  "manufacturer": "customer-furnished (GEM mount bodies; class S station: Sky-Watcher WAVE 150i, FLO 20983)",
+  "manufacturer_part_number": "GHA-0902",
+  "supplier_part_number": "",
+  "specification_ref": "",
+  "specification_rev": ""
+ },
+ "params": {
+  "r": 100.0,
+  "stations": [
+   "s"
+  ],
+  "t": 10.0,
+  "x_m": 190.0,
+  "y_face_s": -9.0,
+  "z_s": -1.979899
+ },
+ "interfaces": [],
+ "decisions": [
+  "DR-003",
+  "DR-017",
+  "DR-018",
+  "DR-048",
+  "DR-053",
+  "DR-054",
+  "DR-055"
+ ],
+ "history": [
+  {
+   "version": "v1",
+   "change": "added",
+   "params": [
+    {
+     "name": "r",
+     "from": null,
+     "to": 100.0
+    },
+    {
+     "name": "t",
+     "from": null,
+     "to": 10.0
+    }
+   ]
+  },
+  {
+   "version": "v2",
+   "change": "changed",
+   "params": [
+    {
+     "name": "x_m",
+     "from": null,
+     "to": 190.0
+    }
+   ]
+  },
+  {
+   "version": "v3",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v6",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v17",
+   "change": "changed",
+   "params": [
+    {
+     "name": "y_face_s",
+     "from": null,
+     "to": -9.0
+    },
+    {
+     "name": "z_s",
+     "from": null,
+     "to": -1.979899
+    }
+   ]
+  },
+  {
+   "version": "v27",
+   "change": "changed",
+   "params": [
+    {
+     "name": "stations",
+     "from": null,
+     "to": [
+      "s"
+     ]
+    }
+   ]
+  }
+ ]
+}

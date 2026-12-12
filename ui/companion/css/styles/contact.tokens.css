@@ -1,0 +1,120 @@
+/* SPDX-FileCopyrightText: 2026 Sjors Robroek
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * Style sample "contact": a photographer's contact sheet. Photographic paper, black ink, the version timeline
+ * as a film strip, and grease-pencil red for the versions you picked: the shown one and the one it is
+ * compared with. Laid over tokens.css with `?style=contact`; every token name stays.
+ */
+
+:root {
+  --radius-1: 1px;
+  --radius-2: 2px;
+
+  /* The strip: film base, frames, edge print, and the grease pencil. Dark in both themes. */
+  --film-base: #1c1b19;
+  --film-frame: #33312d;
+  --film-print: #e9e6df;
+  --film-edge: #f1eee6;
+  --film-edge-muted: #c2bdb2;
+  --film-hole: #e9e6df;
+  --grease: #ff5a48;
+  --film-line: #4a4741;
+  --film-line-strong: #8a857b;
+  --film-fail: #f2908a;
+  --film-warn: #e3b864;
+  --film-pass: #8fcf93;
+  --film-nodata: #a6a29a;
+  /* State marks on a printed (light) frame. */
+  --print-fail: #a3241b;
+  --print-warn: #7d5400;
+  --print-pass: #2c6731;
+  --print-nodata: #615e58;
+
+  --color-ground: #f1efea;
+  --color-surface: #faf9f6;
+  --color-surface-2: #ecebe6;
+  --color-viewer: #dddbd5;
+  --color-ink: #171615;
+  --color-ink-muted: #56534e;
+  --color-line: #d4d1ca;
+  --color-line-strong: #858179;
+  --color-accent: #171615;
+  --color-accent-ink: #faf9f6;
+  --color-focus: #c8191f;
+  --color-fail: #a3241b;
+  --color-warn: #7d5400;
+  --color-pass: #2c6731;
+  --color-nodata: #615e58;
+  --color-stale: #7d5400;
+  --color-changed: #b8540a;
+  --color-added: #2c6731;
+  --color-removed: #a3241b;
+  --color-ghost: #a19e98;
+  --color-select: #c8191f;
+  --color-fail-tint: #f6e3df;
+  --color-warn-tint: #f3ead6;
+  --color-changed-tint: #f6e6d9;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --film-base: #050505;
+    --film-frame: #2a2826;
+    --film-hole: #bdb8ae;
+    --color-ground: #121110;
+    --color-surface: #181715;
+    --color-surface-2: #22211e;
+    --color-viewer: #1f1e1c;
+    --color-ink: #ece9e2;
+    --color-ink-muted: #aaa59b;
+    --color-line: #34322e;
+    --color-line-strong: #7a766e;
+    --color-accent: #ece9e2;
+    --color-accent-ink: #181715;
+    --color-focus: #ff6b5a;
+    --color-fail: #f2908a;
+    --color-warn: #e3b864;
+    --color-pass: #8fcf93;
+    --color-nodata: #a6a29a;
+    --color-stale: #e3b864;
+    --color-changed: #f4a261;
+    --color-added: #8fcf93;
+    --color-removed: #f2908a;
+    --color-ghost: #6e6b66;
+    --color-select: #ff6b5a;
+    --color-fail-tint: #3a2321;
+    --color-warn-tint: #33291a;
+    --color-changed-tint: #3a2a1c;
+  }
+}
+
+:root[data-theme="dark"] {
+  --film-base: #050505;
+  --film-frame: #2a2826;
+  --film-hole: #bdb8ae;
+  --color-ground: #121110;
+  --color-surface: #181715;
+  --color-surface-2: #22211e;
+  --color-viewer: #1f1e1c;
+  --color-ink: #ece9e2;
+  --color-ink-muted: #aaa59b;
+  --color-line: #34322e;
+  --color-line-strong: #7a766e;
+  --color-accent: #ece9e2;
+  --color-accent-ink: #181715;
+  --color-focus: #ff6b5a;
+  --color-fail: #f2908a;
+  --color-warn: #e3b864;
+  --color-pass: #8fcf93;
+  --color-nodata: #a6a29a;
+  --color-stale: #e3b864;
+  --color-changed: #f4a261;
+  --color-added: #8fcf93;
+  --color-removed: #f2908a;
+  --color-ghost: #6e6b66;
+  --color-select: #ff6b5a;
+  --color-fail-tint: #3a2321;
+  --color-warn-tint: #33291a;
+  --color-changed-tint: #3a2a1c;
+}
