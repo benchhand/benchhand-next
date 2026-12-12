@@ -44,15 +44,13 @@ service and child kills; F10 its start-cancel races. The dry run freezes them be
 
 
 def register_profiles(settings: Any) -> None:
-    """Register ``ci``, ``nightly`` and ``round`` on hypothesis's ``settings``. The harness keeps no example
-    database: a reproducer lives in its round's scratch or, once its fix is reviewed, the corpus (FR-030)."""
-    settings.register_profile(
-        "ci", max_examples=PROFILE_EXAMPLES["ci"], derandomize=True, deadline=None, database=None
-    )
-    settings.register_profile(
-        "nightly", max_examples=PROFILE_EXAMPLES["nightly"], deadline=None, database=None
-    )
-    settings.register_profile("round", max_examples=max(ROUND_BUDGETS.values()), deadline=None, database=None)
+    """Register ``ci``, ``nightly`` and ``round`` on hypothesis's ``settings``, each on hypothesis's own defaults
+    whatever profile is loaded. The harness keeps no example database: a reproducer lives in its round's scratch
+    or, once its fix is reviewed, the corpus (FR-030)."""
+    base = {"parent": settings.get_profile("default"), "deadline": None, "database": None}
+    settings.register_profile("ci", max_examples=PROFILE_EXAMPLES["ci"], derandomize=True, **base)
+    settings.register_profile("nightly", max_examples=PROFILE_EXAMPLES["nightly"], derandomize=False, **base)
+    settings.register_profile("round", max_examples=max(ROUND_BUDGETS.values()), derandomize=False, **base)
 
 
 def load_profile(settings: Any, environ: Mapping[str, str]) -> str:

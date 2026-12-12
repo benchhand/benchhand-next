@@ -149,10 +149,14 @@ def test_a_noisy_child_stops_its_step_at_the_scratch_total_and_leaves_its_case_i
     writer = "import time\nwith open('noise.log', 'wb') as log:\n    while True:\n        log.write(b'z' * 65536)\n        log.flush()\n        time.sleep(0.001)\n"
     limits = ChildLimits(CAP, output_bound_bytes=1024, scratch_total_bytes=2 << 20)
 
-    with Lane().start([sys.executable, "-c", writer], placement, limits) as child:
+    lane = Lane()
+    with lane.start([sys.executable, "-c", writer], placement, limits) as child:
         run = child.run(deadline_seconds=60)
 
     assert run.breach is Breach.scratch_total
+    assert run.stdout == b""
+    with pytest.raises(LaneStoppedError, match="scratch"):
+        lane.start([sys.executable, "-c", "pass"], placement, limits)
     assert (placement.scratch_root / "noise.log").is_file()
     o2 = bounded(run, declared_limit("selection.assess", None))
     assert o2.outcome is Outcome.incomplete

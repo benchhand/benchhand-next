@@ -247,8 +247,9 @@ def _signal_processes(group: int, processes: Sequence[Process]) -> None:
 
 
 class Lane:
-    """The children of one suite step, started one at a time (FR-050). A failed cleanup stops the lane: it keeps
-    the reason and refuses every later start (FR-049)."""
+    """The children of one suite step, started one at a time (FR-050). A failed cleanup or a full scratch stops
+    the lane: it keeps the reason and refuses every later start (FR-049, FR-050). A deadline or memory breach
+    doesn't: the next start is the fresh child R15 asks for."""
 
     def __init__(self) -> None:
         self.stopped: str | None = None
@@ -316,6 +317,10 @@ class ContainedChild:
             breach = watch.breach(time.monotonic(), end)
             if breach is not None:
                 self.reap()
+                if breach is Breach.scratch_total:
+                    self._lane.stopped = (
+                        f"the round's scratch passed {self._limits.scratch_total_bytes} bytes"
+                    )
                 break
             time.sleep(SAMPLE_SECONDS)
         return breach, time.monotonic() - start, watch.peak_rss_bytes
