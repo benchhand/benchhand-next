@@ -154,10 +154,12 @@ def cut_history(raw: str) -> str:
 
 
 def _history_note_length(note: str) -> int:
-    """How far a note that starts with `History:` runs: to its first sentence end outside a quote, or to a blank
-    line or the next list item, whichever comes first."""
+    """How far a note that starts with `History:` runs. A quoted note ends at its first sentence end outside a
+    quote; an unquoted note runs on. Either stops at a blank line or the next list item."""
     stop = _BREAK.search(note)
     limit = stop.start() if stop else len(note)
+    if not note[len(_HISTORY) :].lstrip().startswith('"'):
+        return limit
     for end in _SENTENCE_END.finditer(note, 0, limit):
         quotes = note.count('"', 0, end.start()) + len(end.group(1))
         if quotes % 2 == 0:
