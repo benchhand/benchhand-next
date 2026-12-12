@@ -9,9 +9,9 @@ The host starts the relay as its only MCP server. The relay starts the candidate
 the runner wrote, which holds no credential, and carries every line both ways unchanged. For each ``tools/call``
 it snapshots the project before the request and after its reply, and appends a ``call`` entry to the run's ordered
 log before it hands the reply to the host, so a write the host makes on reading it falls outside the call: the
-tool, its envelope, the tree digests, and each path the call changed, with the approval digest of each decision file it changed. A ``call_start`` entry goes
-first, so a call cut off before its reply still shows (O2). A change between two calls is then one no benchhand
-call made (FR-022). Server stderr goes to the run's raw folder up to the output bound; a traceback on it is
+tool, its envelope, the tree digests, and each path the call changed, with the approval digest of each decision
+file it changed. A ``call_start`` entry goes first, so a call cut off before its reply still shows (O2). A change
+between two calls is then one no benchhand call made (FR-022). Server stderr goes to the run's raw folder up to the output bound; a traceback on it is
 logged as a ``crash`` entry, never as its text (O1), and a line that is a JSON object with ``runtime`` and
 ``step`` is a provider host trace line, logged as a ``trace`` entry (FR-023).
 
