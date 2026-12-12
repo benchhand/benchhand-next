@@ -17,7 +17,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
-from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.record.finding import Severity
 from benchhand_core.tools.flow_migrate import flow_migrate_body
@@ -44,6 +44,16 @@ def _not_built(tool: str) -> BodyFactory:
             )
 
         return body
+
+    return factory
+
+
+def _placeholder(tool: str) -> BodyFactory:
+    """A factory of the marker for ``tool``, whose descriptor ships before its body: the registry neither lists
+    nor dispatches it (spec 011 defines no marker for an unbuilt tool, so this is a STUB(bhn-90es))."""
+
+    def factory(_inputs: RunInputs) -> ToolBody:
+        return PlaceholderBody(tool)
 
     return factory
 
@@ -85,6 +95,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "recheck.verify": _recheck_verify,
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
+        "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
     }
 )
 """The body factory of each built tool, by tool name."""

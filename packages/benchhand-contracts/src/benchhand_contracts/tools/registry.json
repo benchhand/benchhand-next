@@ -462,6 +462,33 @@
       },
       "input_schema": "selection.assess.input.schema.json",
       "output_schema": "selection.assess.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "version.parts",
+        "title": "Parts of a sealed version",
+        "description": "Lists the parts of a sealed version: each part's PN, `rev`, model source sha256 and the outputs built for it, then the assembly-wide outputs, with whether each output's bytes are present. Needs a sealed version. Without a `version` it reads the latest one, and it refuses while that label has an unresolved collision.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json",
+        "version": "0.2.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json#/$defs/VersionPartsPayload",
+        "version": "0.2.0"
+      },
+      "input_schema": "version.parts.input.schema.json",
+      "output_schema": "version.parts.output.schema.json"
     }
   ]
 }

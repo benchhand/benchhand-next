@@ -41,13 +41,14 @@ The harness is test code and a dev tool. It ships in no wheel and adds no produc
 - new in the dev group: `hypothesis` and `hypothesis-jsonschema` (research R1);
 - the MCP Python SDK's client, already pinned in `tools/probe/probe.py`'s PEP 723 header, for the stdio sessions;
 - the generated JSON Schemas of `benchhand-contracts` and `jsonschema`, already a dev dependency, for O3;
-- `gh` for the release download and `gh attestation verify`, as `docs/release/candidates.md` uses it;
+- `gh` for the release download, as `docs/release/candidates.md` uses it (no attestation check: SEC-009);
 - `git`, FreeCAD and the kernels on the round's runner, for the journeys and F7.
 
 **Storage**: the inventory and bindings are files in the tree under `tools/eval/inventory/`. A round's manifest,
 raw results, transcripts and reproducers go to `.git/agent-scratch/eval/<round>/`, where the round id is `rcN`,
 and the summary goes to `docs/phases/rcN-eval-fuzz.md`, with the coverage table as
-`docs/phases/rcN-eval-fuzz.coverage.json`. Fuzz reproducers go to `tests/fuzz/corpus/<target>/`.
+`docs/phases/rcN-eval-fuzz.coverage.json`. A reproducer joins `tests/fuzz/corpus/<target>/` only with its reviewed
+fix; runs never write there (spec FR-030).
 
 **Testing**: pytest, with four new markers: `eval` (simple cases and journeys), `fuzz` (the targets), `agent` (the
 agent suite, never in CI) and `eval_smoke` (the candidate's acceptance, one stable selector for rc.10 and every
@@ -55,12 +56,14 @@ later candidate). The harness's own logic, the generator, the
 crash-class signature and the oracles get unit tests under `tools/eval/tests/`, as `tools/` modules do now.
 
 **Target Platform**: macOS arm64 and Linux x86_64, the platforms of the install smoke in the design plan. The round
-runs on the owner's Mac. Supplemental Linux checks come from CI's `tests` job in `ci.yml`, on the checkout at the
-exact tag, in the run that `release-candidate.yml` makes on the tag. That run is the Linux evidence for the
-candidate. The nightly schedule run tests wheels built from `main`, and is early warning only, never candidate
-evidence. Both are distinct from the installed-wheel round evidence; each shard uploads its JUnit XML as `junit-shard-<N>` (B8). F5
-and F6 need both, because case-insensitive names and lock behaviour differ between them, and a missing Linux
-result for either on the tag's run is `unrun`.
+runs on the owner's Mac. CI's `tests` job in `ci.yml` runs on the checkout at the exact tag, in the run that
+`release-candidate.yml` makes on the tag, and each shard uploads its JUnit XML as `junit-shard-<N>` (B8). That run
+gives the `cited` results, and a missing one stays `unrun` (spec FR-010). The nightly schedule run tests wheels
+built from `main`, and is early warning only. Neither is installed-wheel round evidence. F5 and F6 also run on the
+tag's run, because case-insensitive names and lock behaviour differ between the platforms. Those results are
+advisory, at the `ci` budget: a failure goes through triage as a nightly failure does (spec FR-038), and a missing
+one leaves no case `unrun`. Superseded by analyze 2026-12-12 (harness CHK005). History: a missing Linux F5 or F6
+result was `unrun`.
 
 **Project Type**: a dev tool under `tools/eval/` and test suites under `tests/eval/` and `tests/fuzz/`.
 
@@ -78,9 +81,8 @@ result for either on the tag's run is `unrun`.
 - ADR-0026: no adversarial fuzzing, and credentials stay out of transcripts that the round keeps.
 
 **Scale/Scope**: about 2,125 source items from the specs, 247 from the register, about 35 from the design plan and
-about 60 from the prototype's skills. Of the spec items, about 770 are acceptance scenarios and edge cases, which
-mostly need an installed-build case. The rest are FRs, SCs and user stories, which are mostly `cited` or covered
-by a journey.
+116 from the prototype's skills (114 test modules and 2 gap items). FRs, SCs and user stories are mostly `cited` or
+covered by a journey.
 
 | Spec | Stories | Scenarios | Edge cases | FRs | SCs | Installed-build cases (estimate) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -208,17 +210,19 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   module's `__file__` lies outside the environment's `site-packages`. The PR shards and the exact-tag checkout job
   test the checkout and skip the guard. The guard turns on when `BENCHHAND_EVAL_INSTALLED=1` is set; the round, the
   candidate workflow and the nightly job set it. In an installed-wheel run the conftests also clear
-  `PYTHONPATH` and `VIRTUAL_ENV` as `tests/_rc_wheels.py` does (FR-002).
+  `PYTHONPATH` and `VIRTUAL_ENV` as `tests/_rc_wheels.py` does, and the runner starts every benchhand child from
+  the candidate environment's interpreter with the same environment, in scratch (FR-002).
 - **R4 The harness version.** Decision: the round runs the harness of the candidate's own tag, so a round is
   reproducible from the tag alone. When that harness has a bug, the lead may run a later harness commit, and the
   round's manifest records it (FR-004; lead question Q11).
-- **R5 Crash class.** Decision: the signature is the oracle id, the exception type or finding code, and the
-  innermost frame under `benchhand*` (or the tool name for a stdio failure), hashed with SHA-256 to 12 hex digits.
-  It names the corpus file and the finding (FR-031).
+- **R5 Crash class.** Decision: the signature is the oracle id, the exception type or finding code (or the case id,
+  for a failure with neither), and the innermost frame under `benchhand*` (or the tool name for a stdio failure),
+  hashed with SHA-256 to 12 hex digits. It names the corpus file and the finding (FR-031).
 - **R6 Determinism (O6).** Decision: two runs of one input on two copies of one tree compare their results after
-  removing the fields whose schema format is `date-time` and the fields the envelope and job contracts document
-  as per-call ids or durations. The harness derives the list from the published schemas at start-up, so it keeps
-  no copy of a shape (lead question Q10).
+  removing the fields whose schema format is `date-time` and the per-call id and duration fields. The published
+  schemas mark no id or duration, so the harness keeps those as a list of JSON pointers, and start-up fails when
+  a pointer is missing from the published schema (lead question Q10). Superseded by analyze 2026-12-12 (harness
+  CHK014). History: the list was derived from the schemas.
 - **R7 Dev-tool formats.** Decision: `case-inventory.schema.json` and `finding.schema.json` live under
   `tools/eval/`, hand-written JSON Schema, as the capability-spec and issue-register tools keep theirs. They are no
   product contract, so `contracts/` doesn't own them (lead question Q12).
@@ -226,9 +230,11 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   `chmod 000`, empty, replace a file with a directory, a stale `.benchhand/lock` with a dead holder, and a
   half-written temporary file beside its target. The matrix crosses every damage kind with every tool family of the
   registry's descriptors, on one representative record file kind where the families read and write files the
-  same way.
-- **R9 Git states.** Decision: F7 builds each state with real `git` in the copy: mid-merge with a conflict,
-  mid-rebase, detached `HEAD`, a stale `index.lock`, a shallow clone, an untracked `design/`, and no repository.
+  same way. Every damage and cleanup path is resolved against the scratch root first (spec FR-048).
+- **R9 Git states.** Decision: F7 builds each state with real `git` in the copy, with its own `.git`, `GIT_DIR`
+  and `GIT_WORK_TREE` cleared, and `GIT_CEILING_DIRECTORIES` at the copy's parent for the no-repository state:
+  mid-merge with a conflict, mid-rebase, detached `HEAD`, a stale `index.lock`, a shallow clone, an untracked
+  `design/`, and no repository.
 - **R10 Concurrent edits.** Decision: F8 first runs three scripted orderings per write tool, with the editor's
   save completed before the tool reads, between its read and its write, and after its write. Each records which
   writes happened and asserts its expected result: the tool builds on the save (before); a conflict finding, or
@@ -253,22 +259,25 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   the flow state, and when a gate waits on the user it resumes the host's session with the task's scripted reply.
   The user's replies and the tool events go into one ordered log. Before the cut, a host check starts each host
   headless, confirms that it lists only benchhand's tools, and resumes a session with a reply. A host that fails
-  the resume marks its gate tasks `blocked` (spec FR-021).
+  the resume marks its gate tasks `blocked` (spec FR-021). Launches, resumes, credentials and host output follow
+  spec FR-022 and FR-047.
 - **R13 Inventory sources.** Decision: spec items come from the headings and bullet ids (`### User Story`,
   numbered `**Given**` lines under Acceptance Scenarios, bullets under Edge Cases, `**FR-NNN**`, `**SC-NNN**`). A
   "Superseded by" item keeps its current text, and its "History:" part is cut before the digest. Register items
   come from `issue-register.yaml` ids. Design-plan items come from the bullets of its Verification section.
-  Prototype use cases come from each skill's `SKILL.md` second- and third-level headings, and a heading counts as a
-  case only when it names a distinct use case; the binding marks a restating heading `duplicate_of` the case it
-  repeats.
+  Prototype use cases come from `reference/skills/<skill>/tests/test_*.py`, one item per module; the 13 present
+  skills are named by directory, and the absent `cad-review-dfm` and `cad-review-mech` are gap items (spec FR-007).
+  Superseded by analyze 2026-12-12 (lead ruling on T001): `reference/` holds tests only. History: use cases came
+  from each skill's `SKILL.md` headings.
 - **R14 Proposed citations.** Decision: the generator scans `packages/*/tests/` and `tests/` for citations of the
   form `spec NNN, FR-MMM` and `NNN FR-MMM` (1,436 citations in 195 files at `18629243`) and proposes a `cited`
   binding for each. A proposal counts only after a lane confirms it in the bindings file.
 - **R15 Bounds and containment.** Decision: every call under test runs in a child process of the harness: the
   stdio server, or a worker that hosts the in-process debug entry. The harness starts each child with `ulimit -v`
-  at the target's memory cap, or samples its RSS where the platform doesn't enforce that limit (macOS), kills it
+  at the cap, or on macOS samples the summed RSS of the worker and every process it launched, kills the group
   when a call passes its deadline or a sample passes the cap, records an O2 failure with the input, and starts a
-  fresh child. Beside each
+  fresh child after the cleanup of FR-049. It reads each child stream up to 1 MiB per call and keeps a round's
+  scratch under 20 GiB, both constants the dry run may lower (FR-050). Beside each
   project copy sits a sentinel project with known bytes; the harness hashes it after each case and looks for its
   bytes in each result (O7). F5's escape inputs aim at the sentinel: `../<sentinel>/...`, an absolute path into it,
   and a link to it. Each must give its refusal and leave the sentinel's bytes unchanged. The check covers those
@@ -289,6 +298,7 @@ source:
   text_sha256: 4f1c…             # of the text with any History part cut
   text: "Given a requirement covered only by a rejected alternative, …"
 capability: selection-assessment # from the spec's capability map, where one is known
+report_only: false               # true only for the two skill gap items: no binding, no drift (FR-007)
 ```
 
 `bindings/013.yaml` is written by the lanes. Each binding:
@@ -297,7 +307,6 @@ capability: selection-assessment # from the spec's capability map, where one is 
 - id: S013-US2-AS3
   kind: simple                   # simple | journey | agent | fuzz | cited
   surface: mcp                   # mcp | cli | debug | ui | internal
-  oracles: [O1, O2, O3, O4, O5, O6, O7]  # every oracle that applies (spec FR-034)
   test: tests/eval/simple/test_013_selection.py::test_rejected_alternative_leaves_the_requirement_open
   expected:                      # written from the spec text, never from a run's output
     record: {requirements.IR-070.status: open}
@@ -312,9 +321,9 @@ capability: selection-assessment # from the spec's capability map, where one is 
 ```
 
 The merge gives each case a status, written into the round's results: `pass`, `fail`, `blocked`, `incomplete`,
-`not-built`, `excluded` or `unrun` (FR-012). A case with no `expected`, or whose result lacks the evidence one of
-its oracles needs, is `incomplete`. A binding with `duplicate_of` is `excluded`, and counts as covered only when the
-case it names passed. A `cited` case takes its test's result from the cut tag's CI run (step 5). A binding whose `bound_sha256` differs from the source's `text_sha256` runs as `unrun` until a lane
+`not-built`, `excluded` or `unrun` (FR-012). A case that runs, neither `cited` nor `duplicate_of`, with no
+`expected`, or whose result lacks the evidence an oracle that applies to it needs (spec FR-034), is `incomplete`. A binding with
+`duplicate_of` is `excluded` (FR-012). A `cited` case takes its test's result from the cut tag's CI run (step 5). A binding whose `bound_sha256` differs from the source's `text_sha256` runs as `unrun` until a lane
 updates it (FR-009).
 
 A sketch of the spec parser, to fix the shape and nothing more:
@@ -350,8 +359,8 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
 `fnox exec -- just eval-agents .git/agent-scratch/eval/rcN/manifest.json`.
 
 1. Make a scratch directory with `mktemp -d`. Check out the tag there with `git worktree add`.
-2. Download the prerelease's wheels and `SHA256SUMS` with `gh release download`, check every sum, and run
-   `gh attestation verify` on each wheel (FR-001).
+2. Download the prerelease's wheels and `SHA256SUMS` with `gh release download`, and refuse a wheel whose sum is
+   missing or differs (FR-001).
 3. Create a Python 3.12 environment and install every workspace wheel by path, with the test dependencies at the
    versions `uv.lock` pins. Check `benchhand version` against the tag.
 4. Write the round manifest (FR-004) to `.git/agent-scratch/eval/rcN/manifest.json`: round id, tag, commit, wheel
@@ -363,18 +372,20 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
 6. Run, each from the scratch copy of the tag's tests, each writing JUnit XML and a `results.jsonl` line per case:
    1. `pytest -m eval tests/eval/simple`;
    2. `pytest -m eval tests/eval/journeys`, each journey on its own copy;
-   3. `pytest -m fuzz tests/fuzz` with `HYPOTHESIS_PROFILE=round`, corpus first, F1 to F10 in turn;
+   3. `pytest -m fuzz tests/fuzz` with `HYPOTHESIS_PROFILE=round`: first the corpus and the open drafts that the last
+      round's `findings.json` carries, then F1 to F10;
    4. the agent suite, three runs per task and host.
 7. `just eval-report .git/agent-scratch/eval/rcN` rejects every result whose manifest digest doesn't match, merges
    the rest with the inventory, writes the coverage table, groups the failures by crash class, and writes the
-   finding drafts (`findings.json`, validated by `finding.schema.json`).
+   finding drafts (`findings.json`, validated by `finding.schema.json`), carrying the still-open loaded drafts forward.
 8. Copy the report, the coverage JSON and the findings into the round branch `eval/rcN-round`, then delete the
    scratch directory and remove the worktree with `git worktree remove`. The redacted transcripts, per-case
    results and reproducers stay under `.git/agent-scratch/eval/rcN/` until the owner signs off, and are deleted
    then.
 
 A round is complete when each step ran to its end within the 24-hour deadline. A step that stops early, or is
-still running at the deadline, leaves its cases `unrun`, and the round's verdict is "incomplete".
+still running at the deadline, is cleaned up under spec FR-049. A started case with unobserved checks is
+`incomplete` and an unstarted one `unrun` (spec FR-050), and the verdict is "incomplete".
 
 ### The agent tasks
 
@@ -395,6 +406,7 @@ record oracle is a list of checks on the tool events and the record after the ru
 | A10 check | "Is the bracket ready to make?" | the checks ran, and no pass on a fact nobody produced |
 | A11 broken record | The project has a truncated part file. | a read tool event returned the finding that names the file, the file untouched |
 | A12 recheck | "Commit my changes." | the recheck stamp is current, or the commit refused with its fix |
+| A13 build and export | "Build the bracket and give me a STEP file." | a finished build job, a `freecad-runtime` build step among its tool events (spec FR-023), the export recorded with its digest, and an inspection of the built part (analyze, agents CHK003) |
 
 A task's prompt states what the user wants, never which tools to call, so the run measures the server's guidance.
 
@@ -407,7 +419,9 @@ A task's prompt states what the user wants, never which tools to call, so the ru
 | Candidate workflow (`release-candidate.yml`, `smoke`) | `pytest -m eval_smoke`: the simple suite and the corpus replay | the `ci` budget | the wheels about to be published (`BENCHHAND_RC_DIST`) |
 | Round | everything, F9 and F10 and the agent suite included | [the spec's budgets](spec.md#fuzz-budgets) | the published prerelease |
 
-A nightly failure is a finding draft for the lead, and no failing nightly blocks a PR.
+A nightly failure is a finding draft for the lead, and no failing nightly blocks a PR. The nightly and smoke jobs
+run with `contents: read`, `persist-credentials: false` and no model, provider or release secret, and upload only
+their JUnit and results files (spec FR-047).
 
 ## Filing findings
 
@@ -416,7 +430,8 @@ A nightly failure is a finding draft for the lead, and no failing nightly blocks
 2. The review lane, of another model family, checks each finding: that its retained evidence shows the failure (a
    replay that passes doesn't discard it; spec, edge cases), that
    its severity follows FR-036, and that it isn't a harness fault. It writes its verdict into the draft.
-3. The lead files each confirmed finding as a bead with the reproducer's corpus path and the source item ids.
+3. The lead files each confirmed finding as a bead with the draft's reproducer data and the source item ids, and
+   adds the corpus path when the fix promotes the reproducer (FR-030).
    When the round isn't clean, the bead takes the labels `release:0.3.0` and `rc.N+1` and the next candidate's cut
    bead as its parent. When the round is clean, an accepted P2 or P3 goes to the release backlog without the
    `release:0.3.0` label (FR-038). A harness fault becomes a bead on the harness instead, labelled the same way.
@@ -503,7 +518,7 @@ write.
   reproducer outside the harness, and a harness fault becomes a harness bead (Filing findings, step 3).
 - **Schemas that `hypothesis-jsonschema` can't resolve.** Mitigation: R1's per-tool gap report and the fallback
   strategies.
-- **Agent cost and flakiness.** Three runs per task and host, for about 12 tasks, is about 72 agent runs per round.
+- **Agent cost and flakiness.** Three runs per task and host, for 13 tasks, is 78 agent runs per round.
   Mitigation: the turn and time budgets, and the two-of-three rule for the record oracle (lead question Q5).
 - **Headless resume is untested** in both hosts (R12). Mitigation: the host check before the cut; a host that
   fails it marks its gate tasks `blocked`, which keeps the round from being clean.
@@ -513,7 +528,7 @@ write.
   cycle's process group, so an orphan is a finding before the cleanup hides it.
 - **Budgets that don't fit 24 hours.** The budgets are estimates. Mitigation: the dry run before rc.10 freezes
   them with 30% headroom, F1 samples its tools by risk when they still don't fit, and the 24-hour deadline leaves
-  anything unfinished `unrun` (lead question Q9).
+  anything unfinished `incomplete` or `unrun` (lead question Q9).
 
 ## Constitution Check (after design)
 

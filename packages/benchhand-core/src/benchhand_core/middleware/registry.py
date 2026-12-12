@@ -37,7 +37,7 @@ from benchhand_contracts.models.tool.registry_schema import (
 from referencing.exceptions import CannotDetermineSpecification, Unresolvable
 from referencing.jsonschema import UnknownDialect
 
-from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
+from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, PlaceholderBody, ToolBody
 from benchhand_core.middleware.descriptors import DeclaredTool, ToolDescriptor, check_descriptors
 from benchhand_core.middleware.dispatch import surface_admits
 from benchhand_core.middleware.step import JsonObject, Surface
@@ -127,7 +127,8 @@ class ToolRegistry:
         """The registry in ``folder`` with ``bodies`` bound by tool name, checked against the flags flags.yaml
         defines and viewed through the flags the edge turned on. Raises ``RegistryRefused`` on a failed
         descriptor check, a body with no descriptor, an entry with no body, or a registry or bundled schema that
-        fails the startup integrity checks (FR-001, FR-070, SC-001)."""
+        fails the startup integrity checks (FR-001, FR-070, SC-001). A body that is a ``PlaceholderBody`` passes
+        the body check but its tool is never listed or dispatched."""
         registry = _registry(folder)
         loaded, findings = _bundled(folder, registry.tools)
         findings.extend(check_descriptors((_declared(tool) for tool in loaded), defined_flags))
@@ -139,7 +140,9 @@ class ToolRegistry:
         tools = {
             name: BoundTool(tool.entry.descriptor, bodies[name])
             for tool in loaded
-            if (name := tool.entry.descriptor.name) in bodies and _flag_on(tool.entry, enabled_flags)
+            if (name := tool.entry.descriptor.name) in bodies
+            and not isinstance(bodies[name], PlaceholderBody)
+            and _flag_on(tool.entry, enabled_flags)
         }
         return cls(tools, {tool.entry.descriptor.name: tool.schemas for tool in loaded})
 
