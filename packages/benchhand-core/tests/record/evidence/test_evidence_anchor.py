@@ -32,6 +32,7 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
+from benchhand_core.storage.legacy import LegacyTree
 
 from .conftest import seal, sha256, write_yaml
 from .digest_case import write_case
@@ -259,14 +260,14 @@ def test_a_checks_folder_that_fails_to_list_is_refused_and_assess_does_not_crash
 ) -> None:
     """A concurrent rename between opening the checks folder and listing it: a refusal, never an exception."""
     root = _frozen(lamp_arm)
-    listing = os.listdir
+    listing = LegacyTree.names
 
-    def gone(path: Any = ".") -> Any:
-        if isinstance(path, int):  # only the legacy tree lists a held folder, by its handle
+    def gone(self: LegacyTree, rel: str) -> list[str]:
+        if rel == "hw/checks/v1":
             raise PermissionError(13, "listing failed")
-        return listing(path)
+        return listing(self, rel)
 
-    monkeypatch.setattr(os, "listdir", gone)
+    monkeypatch.setattr(LegacyTree, "names", gone)
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [packet] = built.packet_findings

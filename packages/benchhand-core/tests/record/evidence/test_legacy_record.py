@@ -7,9 +7,8 @@ FR-005, FR-013, research R13; US1 scenario 3; quickstart.md scenario 2).
 
 The edge decides the record-migration flag and passes it as legacy_record. With it on, a prototype tree's sealed
 versions verify where they lie and no byte under hw/versions/, hw/checks/ or hw/releases/ changes. With it off,
-nothing under hw/ is opened. Every read under hw/ walks the read-only legacy SafeRoot, so a link planted in the
-prototype tree whose target leaves hw/ is refused with storage.path_refused, and one whose target stays inside is
-read there.
+nothing under hw/ is opened. Every read under hw/ is resolved inside hw/, so a link planted in the prototype tree
+whose target leaves hw/ is refused with storage.path_refused, and one whose target stays inside is read there.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ from benchhand_core.record.evidence.reader import (
 from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, UNBUILT
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
-from benchhand_core.storage.paths import PATH_REFUSED
+from benchhand_core.storage.legacy import PATH_REFUSED
 
 from .conftest import sha256, write_yaml
 from .digest_case import write_case

@@ -54,7 +54,6 @@ from benchhand_core.storage.inside import (
     read_regular,
 )
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError
 
 __all__ = [
@@ -95,6 +94,9 @@ _PROGRESS_STEPS = 100
 _READ_CHUNK = 1 << 20
 # The most a damage confirmation reads of `state.sqlite`; a longer file is left unavailable and intact.
 _CONFIRM_READ_MAX_BYTES = 64 << 20
+# A fixed bound, not a setting: one byte past Linux's PATH_MAX (4096), the longest project path a state
+# subfolder's `project` marker can record; a longer marker is no path.
+_MARKER_MAX_BYTES = 4096 + 1
 # `_check_rows`' answer for an integrity check that returned after its deadline.
 _TIMED_OUT: list[tuple[str]] = [("timed out",)]
 _READ_ONLY_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
@@ -103,13 +105,10 @@ _GATE_POLL_S = 0.01
 
 @dataclass(frozen=True)
 class StateLimits:
-    """The state database's limits. Each is an estimate that a project and the CLI can tune (ADR-0024)."""
+    """The state database's limits. Each is a fixed bound, not a setting (ADR-0026)."""
 
     # A fixed bound, not a setting: SQLite's busy_timeout (research R18).
     busy_timeout_s: float = 5.0
-    max_path_bytes: int = ENTRIES["storage.max_path_bytes"].default
-    """The registry's entry ``storage.max_path_bytes`` (research R18), which bounds the read of a state
-    subfolder's `project` file."""
     # A fixed bound, not a setting: the integrity check's deadline. A check past it leaves the database
     # unavailable, never reset.
     quick_check_s: float = 10.0
@@ -708,7 +707,7 @@ def _open_in(
     """One attempt, and after positive evidence of damage a reset and one more on the fresh file (FR-041)."""
     folder = _made_folder(location)
     if location.project_file is not None:
-        _claim_subfolder(location, folder, limits)
+        _claim_subfolder(location, folder)
     try:
         connection, notes = _attempt(location, folder, tables, limits)
     except _Reset:
@@ -731,7 +730,7 @@ def _reset(
     with _project_lock(location, project_lock):
         folder = _checked_folder(location)
         if location.project_file is not None:
-            _claim_subfolder(location, folder, limits)
+            _claim_subfolder(location, folder)
         with _gate(location, folder, fcntl.LOCK_EX, limits):
             try:
                 return _attempt(location, folder, tables, limits, gate_held=True)
@@ -928,7 +927,7 @@ def _read_whole(location: _Location, database: Path) -> None:
             os.close(fd)
 
 
-def _claim_subfolder(location: _Location, folder: Path, limits: StateLimits) -> None:
+def _claim_subfolder(location: _Location, folder: Path) -> None:
     """Record the project path in a new, empty subfolder, or refuse one that isn't this project's (FR-042).
 
     A subfolder whose marker is absent or empty is claimed only if it holds nothing else: state with no
@@ -941,7 +940,7 @@ def _claim_subfolder(location: _Location, folder: Path, limits: StateLimits) -> 
         entries = set(os.listdir(folder))
         exists = location.project_file in entries
         if exists:
-            recorded = _read_marker(location, marker, limits.max_path_bytes + 1)
+            recorded = _read_marker(location, marker, _MARKER_MAX_BYTES)
             if recorded == location.project:
                 return
             if recorded:

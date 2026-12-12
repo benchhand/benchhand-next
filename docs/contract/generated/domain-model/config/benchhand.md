@@ -6,7 +6,7 @@ Provisional: one benchhand.toml, the user's or the project's, and their merge. E
 
 ## Diagrams
 
-6 types in 1 diagrams.
+5 types in 1 diagrams.
 
 ### 1. `benchhand`
 
@@ -18,7 +18,6 @@ Relationships in diagram 1:
 |---|---|---|---|
 | benchhand | association via `providers` | settings (provider/settings) | 0..1 |
 | benchhand | composition via `flow` | FlowSettings | 0..1 |
-| benchhand | composition via `storage` | StorageSettings | 0..1 |
 | benchhand | association via `jobs` | JobSettings (jobs/job) | 0..1 |
 | benchhand | composition via `assembly` | AssemblySettings | 0..1 |
 | benchhand | composition via `record` | RecordSettings | 0..1 |
@@ -35,7 +34,6 @@ Types of other contracts, drawn as stubs: [`jobs/job`](../jobs/job.md), [`provid
 |---|---|---|---|
 | `providers` | `settings` | no | The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) |
 | `flow` | `FlowSettings` | no | The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026) |
-| `storage` | `StorageSettings` | no | The storage table, the bounds of project storage (spec 003, research R18) |
 | `jobs` | `JobSettings` | no | The jobs table, spec 004's job settings (spec 004, research R21) |
 | `assembly` | `AssemblySettings` | no | The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) |
 | `record` | `RecordSettings` | no | The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026) |
@@ -52,14 +50,6 @@ The flow table of benchhand.toml. Each field is a limit in spec 009's limit regi
 | `excerpt_max_chars` | `integer` | no | The most characters of a finding's excerpt (spec 001, FR-064) |
 | `escalate_after_attempts` | `integer` | no | How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070) |
 | `max_view_packets` | `integer` | no | The most packets the issue view holds (spec 001, FR-067) |
-
-### `StorageSettings`
-
-The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `max_path_bytes` | `integer` | no | The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17) |
 
 ### `AssemblySettings`
 

@@ -15,8 +15,8 @@ directories; it can replace this reader without touching the rules.
 
 The sealed history lies under hw/, where the prototype left it, and is read only with `legacy_record`, the
 record-migration flag the edge decided (spec 003, FR-002, FR-005, research R13): with it off, no file under hw/
-is opened and every version reads as not built. Every read under hw/ goes through its read-only `SafeRoot`
-(`storage.legacy`), so a link in the prototype tree whose target leaves hw/ is refused with
+is opened and every version reads as not built. Every read under hw/ goes through `storage.legacy`, which
+resolves it with `inside` under hw/, so a link in the prototype tree whose target leaves hw/ is refused with
 `storage.path_refused`, and one whose target stays inside is read there. A file under design/
 is read through `inside`.
 """
@@ -98,8 +98,13 @@ from benchhand_core.storage.inside import (
     PathOutsideRootError,
 )
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.legacy import EntryKind, LegacyPathRefusedError, LegacyTree, legacy_tree
-from benchhand_core.storage.paths import PATH_REFUSED
+from benchhand_core.storage.legacy import (
+    PATH_REFUSED,
+    EntryKind,
+    LegacyPathRefusedError,
+    LegacyTree,
+    legacy_tree,
+)
 
 SNAPSHOT_MANUFACTURING = ("capabilities", "materials", "selection")
 
@@ -111,19 +116,19 @@ class BuiltVersionError(RecordError):
 
 
 class BuiltVersionRefusedError(BuiltVersionError):
-    """A path of the version's manifest under hw/ that the walk refused, a link or anything but a regular file or
-    folder: the version is not read (FR-063)."""
+    """A path of the version's manifest under hw/ that is refused, one that resolves outside hw/ or anything but a
+    regular file or folder: the version is not read (FR-063)."""
 
     code = PATH_REFUSED
 
     def __init__(self, where: str, refused: LegacyPathRefusedError) -> None:
-        finding = refused.refusal.finding
+        finding = refused.finding
         super().__init__(finding.path or where, finding.message)
 
 
 def _path_refusal(refused: LegacyPathRefusedError, where: str) -> Finding:
-    """The `storage.path_refused` finding of `refused`, naming `where` when the walk named no path."""
-    finding = refused.refusal.finding
+    """The `storage.path_refused` finding of `refused`, naming `where` when the refusal named no path."""
+    finding = refused.finding
     return finding if finding.path else finding.model_copy(update={"path": where})
 
 
@@ -348,7 +353,7 @@ class _Snapshot:
         except FileOverCapError:
             raise RecordTooLargeError(rel, MAX_DOCUMENT_BYTES) from None
         except LegacyPathRefusedError as error:
-            raise RecordReadError(rel, error.refusal.finding.message, code=PATH_REFUSED) from None
+            raise RecordReadError(rel, error.finding.message, code=PATH_REFUSED) from None
         except OSError:
             raise RecordReadError(rel, "cannot be read") from None
         return decoded_text(rel, data)
@@ -360,7 +365,7 @@ class _Snapshot:
         try:
             return self.tree.kind(f"{self.path}/{rel}")
         except LegacyPathRefusedError as error:
-            raise RecordReadError(rel, error.refusal.finding.message, code=PATH_REFUSED) from None
+            raise RecordReadError(rel, error.finding.message, code=PATH_REFUSED) from None
         except OSError:
             raise RecordReadError(rel, "cannot be read") from None
 
@@ -370,7 +375,7 @@ class _Snapshot:
         try:
             names = self.tree.names(f"{self.path}/parts")
         except LegacyPathRefusedError as error:
-            raise RecordReadError("parts", error.refusal.finding.message, code=PATH_REFUSED) from None
+            raise RecordReadError("parts", error.finding.message, code=PATH_REFUSED) from None
         except FileNotFoundError:
             return []
         except OSError:
@@ -554,7 +559,7 @@ MISSING = "is missing"
 # The placeholder path of a refused name. A real file with this exact name would be shadowed by it: accepted
 # gap (ADR-0026), only a crafted name can trigger it.
 UNSAFE_SOURCE = f"{SOURCES_DIR}/<a source name that is not valid UTF-8>"
-# Why a cited file under hw/ is not read: the walk refused its path, or the legacy record is not read.
+# Why a cited file under hw/ is not read: its path is refused, or the legacy record is not read.
 REFUSED = f"is refused ({PATH_REFUSED})"
 NOT_LEGACY = f"lies under {SEALED_ROOT}/, which is read only with legacy_record"
 

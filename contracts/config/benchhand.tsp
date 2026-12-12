@@ -19,7 +19,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.13.0")
+@extension("x-version", "0.14.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -27,9 +27,6 @@ model BenchhandConfig {
 
   /** The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026) */
   flow?: FlowSettings;
-
-  /** The storage table, the bounds of project storage (spec 003, research R18) */
-  storage?: StorageSettings;
 
   /** The jobs table, spec 004's job settings (spec 004, research R21) */
   jobs?: Jobs.Job.JobSettings;
@@ -64,13 +61,6 @@ model FlowSettings {
   /** The most packets the issue view holds (spec 001, FR-067) */
   @minValue(1)
   max_view_packets?: integer = 200;
-}
-
-/** The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18) */
-model StorageSettings {
-  /** The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17) */
-  @minValue(1)
-  max_path_bytes?: integer = 4096;
 }
 
 /** The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21) */
