@@ -274,6 +274,8 @@ def test_editing_a_set_that_cannot_apply_leaves_the_fingerprints_alone(tst: Path
         lambda: put(directory, "wide", guideline("fdm.nozzle.d1_2", 1.7, nozzle_diameter=nozzle(1.15, 1.25))),
     )
     assert (found.status, dict(found.changed)) == ("unchanged", {})
+    side = current(tst)
+    assert side.guidelines is not None and "fdm.nozzle.d1_2" in side.guidelines.sets
 
 
 def test_a_project_set_that_shadows_a_shipped_set_changes_the_source_fingerprint(
@@ -427,7 +429,8 @@ def test_a_part_of_b_with_a_component_of_unknown_material_goes_stale(tst: Path) 
 def test_a_component_that_omits_its_material_inherits_the_part_s_and_stays_narrowed(tst: Path) -> None:
     """Oracle: test_guideline_material_staleness.py MaterialStaleness.test_a_component_that_omits_its_material_inherits_the_part_s_and_stays_narrowed.
     PART_I is of B alone: its component inherits B."""
-    assert PART_I not in stale_for_a(tst)
+    found = stale_for_a(tst)
+    assert (PART_A in found, PART_I in found) == (True, False)
 
 
 def test_a_part_of_b_with_a_component_of_a_goes_stale(tst: Path) -> None:
@@ -457,7 +460,8 @@ def test_a_not_applicable_main_material_is_decided_so_only_its_components_narrow
     """Oracle: test_guideline_material_staleness.py MaterialStaleness.test_a_not_applicable_main_material_is_decided_so_only_its_components_narrow_the_part.
     PART_NB has no main material by declaration: its component of B alone decides, so an A-only edit leaves it
     fresh and a B-only edit stales it."""
-    assert PART_NB not in stale_for_a(tst)
+    found = stale_for_a(tst)
+    assert (PART_A in found, PART_NB in found) == (True, False)
     assert PART_NB in stale(tst, "pc", "fdm.material.pc", material_family=["pc"])
 
 
