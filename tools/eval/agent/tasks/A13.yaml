@@ -17,10 +17,10 @@ oracle:
   - event:
       tool: jobs.status
       status: ok
-      payload: [{pointer: /state, equals: succeeded}]
+      payload: [{pointer: /status, equals: succeeded}]
   - trace: {runtime: freecad-runtime, step: build}
   - event:
       tool: model.export
       status: ok
-      payload: [{pointer: /sha256}]
+      payload: [{pointer: /sha256, matches: '^[0-9a-f]{64}\Z'}]
   - event: {tool: model.inspect, status: ok}

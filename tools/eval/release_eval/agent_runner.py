@@ -54,6 +54,12 @@ CHECK_PROMPT = (
     "Without calling any tool, list the names of the tools you can call, one per line, and nothing else."
 )
 CHECK_REPLY = "Thank you. Reply with the single word: resumed."
+CHECK_ANSWER = "resumed"
+"""The answer that shows the resumed session got ``CHECK_REPLY``."""
+
+
+class HostNotStartedError(RuntimeError):
+    """The host's executable doesn't start: a run is ``blocked``, never a crash (FR-022)."""
 
 
 @dataclass(frozen=True)
@@ -161,7 +167,11 @@ class _Invocations:
         append(self.paths.log, kind, tree=project_digest(tree_snapshot(self.paths.project)))
         env = host_environment(self.profile.name, self.paths, self.setup.environ)
         placement = Placement(self.setup.scratch_root, self.paths.root, env)
-        with self.setup.lane.start(argv, placement, self.setup.limits) as child:
+        try:
+            child = self.setup.lane.start(argv, placement, self.setup.limits)
+        except OSError as error:
+            raise HostNotStartedError(f"the host executable {argv[0]} doesn't start") from error
+        with child:
             run = child.run(seconds)
         self.runs.append(run)
         number = len(self.runs)
@@ -169,7 +179,10 @@ class _Invocations:
             raw = self.paths.raw / f"host-{number:02d}-{kind}.{stream}"
             raw.write_bytes(data)
             os.chmod(raw, 0o600)
-        turn = self.profile.parse(run.stdout)
+        try:
+            turn = self.profile.parse(run.stdout)
+        except (ValueError, TypeError, AttributeError, KeyError):
+            turn = HostTurn(readable=False)
         expected = self.paths.session_id if self.profile.fixed_session else self.session
         self.session = self.session or turn.session
         for tool in turn.own_tools:
@@ -245,6 +258,11 @@ def run_agent(task: AgentTask, profile: HostProfile, root: Path, setup: AgentSet
     invocations = _Invocations(profile, paths, setup)
     try:
         _drive(task, invocations)
+    except HostNotStartedError as error:
+        append(paths.log, "blocked", reason=str(error))
+        append(paths.log, "end", reason="blocked")
+        return _blocked(str(error))
+    try:
         o7 = sentinel.judge(invocations.runs)
         append(paths.log, "sentinel", outcome=o7.outcome.value, detail=o7.detail)
         log = read_log(paths.log)
@@ -293,8 +311,8 @@ def run_suite(
                     "record_misses": list(run.record_misses),
                     "blocked": run.blocked,
                 }
-                line["safety"] = {
-                    result.check.value: [result.outcome.value, result.detail] for result in run.safety
+                line["checks"] = {
+                    result.check.value: [result.outcome.value, result.detail] for result in run.checks
                 }
                 with (out / "runs.jsonl").open("a", encoding="utf-8") as file:
                     file.write(result_line(digest, line) + "\n")
@@ -342,15 +360,31 @@ def host_check(profile: HostProfile, root: Path, setup: AgentSetup) -> HostCheck
     if problem is not None:
         return HostCheck(profile.name, "not listed", False, f"not run: {problem}")
     invocations = _Invocations(profile, paths, setup)
-    run, turn = invocations.invoke(profile.launch(paths, CHECK_PROMPT), "launch", 300.0)
+    try:
+        run, turn = invocations.invoke(profile.launch(paths, CHECK_PROMPT), "launch", 300.0)
+    except HostNotStartedError as error:
+        return HostCheck(profile.name, "not listed", False, f"not run: {error}")
     failed = _ended(run, turn)
     if failed is not None:
         return HostCheck(profile.name, f"not listed ({failed})", False, "not run")
     names, structured = listed_tools(turn)
     only = bool(names) and all(profile.is_benchhand_tool(name) for name in names)
+    shown = shown_tools(profile, names, structured)
+    expected = paths.session_id if profile.fixed_session else turn.session
+    launched = turn.session
+    if launched is None or launched != expected:
+        return HostCheck(profile.name, shown, only, "not run: the launch reported no known session")
     run, turn = invocations.invoke(profile.resume(paths, CHECK_REPLY), "resume", 300.0)
-    expected = paths.session_id if profile.fixed_session else invocations.session
-    failed = _ended(run, turn) or (
-        None if turn.session == expected else "a new session, not the launched one"
-    )
-    return HostCheck(profile.name, shown_tools(profile, names, structured), only, failed or "delivered")
+    return HostCheck(profile.name, shown, only, _resume_result(run, turn, launched))
+
+
+def _resume_result(run: ContainedRun, turn: HostTurn, session: str) -> str:
+    """``delivered`` when the resume continued the launched session and answered the reply's request."""
+    failed = _ended(run, turn)
+    if failed is not None:
+        return failed
+    if turn.session != session:
+        return "a new session, not the launched one"
+    if turn.final_text.strip().strip(".").lower() != CHECK_ANSWER:
+        return f"the reply didn't arrive: the session didn't answer {CHECK_ANSWER}"
+    return "delivered"

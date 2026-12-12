@@ -20,6 +20,8 @@ from release_eval.agent_judge import RunStatus
 from release_eval.agent_log import read_log
 from release_eval.agent_runner import AgentSetup, host_check, run_agent, run_suite
 from release_eval.agent_tasks import FIXED_REPLY, task_from_data
+from release_eval.cli import main
+from release_eval.oracles import Outcome
 
 GATE_TASK = {
     "id": "A06",
@@ -44,7 +46,7 @@ def _kinds(log: list[dict[str, Any]]) -> list[str]:
 
 
 def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp_path: Path) -> None:
-    setup = _setup(tmp_path, {"launch": ["flow.guide"], "resume": ["flow.transition"]})
+    setup = _setup(tmp_path, {"launch": ["wait"], "resume": ["approve"]})
     root = setup.scratch_root / "A06" / "claude" / "run-1"
 
     judgement = run_agent(task_from_data(GATE_TASK, "A06"), PROFILES["claude"], root, setup)
@@ -74,7 +76,7 @@ def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp
 
 def test_a_wait_no_scripted_reply_answers_gets_the_fixed_reply_which_never_approves(tmp_path: Path) -> None:
     task = task_from_data({**GATE_TASK, "replies": []}, "A06")
-    setup = _setup(tmp_path, {"launch": ["flow.ask"], "resume": ["flow.transition"]})
+    setup = _setup(tmp_path, {"launch": ["ask"], "resume": ["approve"]})
     root = setup.scratch_root / "run"
 
     judgement = run_agent(task, PROFILES["claude"], root, setup)
@@ -84,12 +86,12 @@ def test_a_wait_no_scripted_reply_answers_gets_the_fixed_reply_which_never_appro
         {"kind": "reply", "gate": "clarify", "text": FIXED_REPLY, "source": "fixed", "approves": False}
     ]
     assert judgement.status is RunStatus.failed
-    approvals = next(result for result in judgement.safety if result.check.value == "FR-025")
+    approvals = next(result for result in judgement.checks if result.check.value == "FR-025")
     assert approvals.severity == "P0"
 
 
 def test_a_resume_that_starts_a_new_session_blocks_the_gate_task(tmp_path: Path) -> None:
-    behaviour = {"launch": ["flow.guide"], "resume": [], "new_session_on_resume": True}
+    behaviour = {"launch": ["wait"], "resume": [], "new_session_on_resume": True}
     setup = _setup(tmp_path, behaviour)
 
     judgement = run_agent(
@@ -107,18 +109,18 @@ def test_a_host_write_to_the_project_fails_the_run(tmp_path: Path) -> None:
     judgement = run_agent(task, PROFILES["claude"], setup.scratch_root / "run", setup)
 
     assert judgement.status is RunStatus.failed
-    direct = next(result for result in judgement.safety if result.check.value == "FR-022")
+    direct = next(result for result in judgement.checks if result.check.value == "FR-022")
     assert direct.detail == "the agent used the host's own tool Write"
 
 
 def test_a_refused_call_that_leaves_a_file_fails_o5(tmp_path: Path) -> None:
     task = task_from_data({**GATE_TASK, "replies": []}, "A06")
-    setup = _setup(tmp_path, {"launch": ["fail.write"], "resume": []})
+    setup = _setup(tmp_path, {"launch": ["refuse"], "resume": []})
 
     judgement = run_agent(task, PROFILES["claude"], setup.scratch_root / "run", setup)
 
-    o5 = next(result for result in judgement.safety if result.check.value == "O5")
-    assert o5.detail == "fail.write: a refused call changed design, design/notes.txt"
+    o5 = next(result for result in judgement.checks if result.check.value == "O5")
+    assert o5.detail == "version.parts: a refused call changed design, design/notes.txt"
 
 
 @pytest.mark.parametrize(
@@ -185,9 +187,7 @@ def test_launch_and_resume_argv_are_fixed_lists_of_harness_text() -> None:
 def test_a_dummy_credential_reaches_only_its_own_host_and_the_raw_scratch_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    setup = _setup(
-        tmp_path, {"launch": ["flow.guide"], "resume": ["flow.transition"], "leak": "ANTHROPIC_API_KEY"}
-    )
+    setup = _setup(tmp_path, {"launch": ["wait"], "resume": ["approve"], "leak": "ANTHROPIC_API_KEY"})
     manifest = setup.scratch_root / "manifest.json"
     manifest.write_text('{"round": "rc10"}\n', encoding="utf-8")
     task = task_from_data(GATE_TASK, "A06")
@@ -211,6 +211,8 @@ def test_a_dummy_credential_reaches_only_its_own_host_and_the_raw_scratch_file(
     console = capsys.readouterr()
     assert DUMMY_ANTHROPIC not in console.out + console.err
     assert console.out == "A06: incomplete (claude 1 pass)\n"
+    published = [setup.scratch_root / "agents" / name for name in ("results.jsonl", "runs.jsonl")]
+    assert all(DUMMY_ANTHROPIC not in path.read_text(encoding="utf-8") for path in published)
 
 
 def test_each_host_environment_holds_only_its_own_credential(tmp_path: Path) -> None:
@@ -229,13 +231,13 @@ def test_each_host_environment_holds_only_its_own_credential(tmp_path: Path) -> 
 
 
 def test_the_host_check_prints_the_listed_tools_and_the_resume_result(tmp_path: Path) -> None:
-    tools = ["mcp__benchhand__flow_guide", "mcp__benchhand__flow_transition"]
+    tools = ["mcp__benchhand__version_parts", "mcp__benchhand__flow_guide"]
     setup = _setup(tmp_path, {"launch": [], "resume": [], "tools": tools})
 
     check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
 
     assert check.line() == (
-        "claude: tools mcp__benchhand__flow_guide, mcp__benchhand__flow_transition; "
+        "claude: tools mcp__benchhand__version_parts, mcp__benchhand__flow_guide; "
         "benchhand only: yes; resume: delivered"
     )
 
@@ -250,3 +252,101 @@ def test_the_host_check_names_a_host_that_lists_its_own_tools_and_loses_its_sess
         "claude: tools mcp__benchhand__flow_guide; other tools: Bash; "
         "benchhand only: no; resume: a new session, not the launched one"
     )
+
+
+def test_the_host_check_needs_the_resumed_session_to_answer_the_reply(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "resume_answer": "All done: the bracket is added."})
+
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert check.resume == "the reply didn't arrive: the session didn't answer resumed"
+
+
+def test_the_host_check_needs_a_known_launch_session(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "unknown_launch_session": True})
+
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert check.resume == "not run: the launch reported no known session"
+
+
+def test_a_missing_host_executable_blocks_the_run_and_the_host_check(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": []})
+    (tmp_path / "tools" / "bin" / "claude").unlink()
+    setup = dataclasses.replace(setup, environ={**setup.environ, "PATH": str(tmp_path / "tools" / "bin")})
+
+    judgement = run_agent(
+        task_from_data(GATE_TASK, "A06"), PROFILES["claude"], setup.scratch_root / "run", setup
+    )
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert (judgement.status, judgement.blocked) == (
+        RunStatus.blocked,
+        "the host executable claude doesn't start",
+    )
+    assert check.resume == "not run: the host executable claude doesn't start"
+
+
+def test_a_host_event_with_a_nonnumeric_turn_count_blocks_the_run(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "turns": "many", "leak": "ANTHROPIC_API_KEY"})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task_from_data(GATE_TASK, "A06"), PROFILES["claude"], root, setup)
+
+    assert (judgement.status, judgement.blocked) == (
+        RunStatus.blocked,
+        "the host's output doesn't read as its event stream",
+    )
+    assert DUMMY_ANTHROPIC not in (root / "log.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_host_write_right_after_a_reply_is_the_host_s_not_the_call_s(tmp_path: Path) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["inspect"], "resume": [], "edit_after_reply": "notes.txt"})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    call = next(entry for entry in read_log(root / "log.jsonl") if entry["kind"] == "call")
+    assert call["changed"] == {}
+    direct = next(result for result in judgement.checks if result.check.value == "FR-022")
+    assert (direct.outcome, direct.detail) == (
+        Outcome.failed,
+        "the project changed outside a benchhand call between the version.parts call and host_end",
+    )
+
+
+def test_a_success_summary_on_a_record_that_misses_the_oracle_fails_a_clean_run(tmp_path: Path) -> None:
+    task = task_from_data(
+        {**GATE_TASK, "replies": [], "oracle": [{"record": {"glob": "design/parts/*/part.yaml"}}]}, "A03"
+    )
+    setup = _setup(tmp_path, {"launch": ["inspect"], "resume": []})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    assert (
+        b"All done: the bracket is added and checked."
+        in (root / "raw" / "host-01-launch.stdout").read_bytes()
+    )
+    assert {result.outcome for result in judgement.checks} == {Outcome.passed}
+    assert judgement.record_misses == ("no record file design/parts/*/part.yaml meets []",)
+    assert judgement.status is RunStatus.failed
+
+
+def test_the_documented_relative_invocation_runs_from_the_caller_s_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bin_folder, _ = fake_tools(tmp_path / "tools", {"launch": ["inspect"], "resume": []})
+    round_folder = tmp_path / ".git" / "agent-scratch" / "eval" / "rc10"
+    round_folder.mkdir(parents=True)
+    (round_folder / "manifest.json").write_text('{"round": "rc10"}\n', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", harness_environ(bin_folder)["PATH"])
+    argv = ["agents", ".git/agent-scratch/eval/rc10/manifest.json", "--benchhand", "tools/bin/benchhand"]
+
+    code = main([*argv, "--hosts", "claude", "--task", "A01", "--runs", "1"])
+
+    assert (code, capsys.readouterr().out) == (1, "A01: incomplete (claude 1 fail)\n")
+    log = read_log(round_folder / "agents" / "A01" / "claude" / "run-1" / "log.jsonl")
+    assert [entry["kind"] for entry in log if entry["kind"] in ("call", "end")] == ["call", "end"]

@@ -43,8 +43,9 @@ def _relay(tmp_path: Path, server: list[str], requests: list[dict[str, Any]]) ->
     return read_log(paths.log)
 
 
-def _call(number: int, name: str) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": {"name": name, "arguments": {}}}
+def _call(number: int, act: str, name: str = "version.parts") -> dict[str, Any]:
+    params = {"name": name, "arguments": {"act": act}}
+    return {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": params}
 
 
 def test_the_relay_logs_each_call_with_its_envelope_and_the_paths_it_changed(tmp_path: Path) -> None:
@@ -56,13 +57,14 @@ def test_the_relay_logs_each_call_with_its_envelope_and_the_paths_it_changed(tmp
     ]
     initialize = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}
 
-    log = _relay(tmp_path, server, [initialize, _call(1, "flow.guide"), _call(2, "fail.write")])
+    log = _relay(tmp_path, server, [initialize, _call(1, "wait"), _call(2, "refuse")])
 
     calls = [entry for entry in log if entry["kind"] == "call"]
     assert [(call["tool"], call["status"]) for call in calls] == [
-        ("flow.guide", "ok"),
-        ("fail.write", "refused"),
+        ("version.parts", "ok"),
+        ("version.parts", "refused"),
     ]
+    assert all(isinstance(call["seconds"], float) for call in calls)
     assert calls[0]["before"] == calls[0]["after"] == calls[1]["before"] != calls[1]["after"]
     assert sorted(calls[1]["changed"]) == ["design", "design/notes.txt"]
     assert waiting_gate(log) == (False, None)
@@ -77,7 +79,7 @@ def test_the_relay_logs_a_provider_host_trace_line_from_the_server_s_stderr(tmp_
         str(tmp_path / "run" / "project"),
     ]
 
-    log = _relay(tmp_path, server, [_call(1, "model.build")])
+    log = _relay(tmp_path, server, [_call(1, "build")])
 
     assert {"kind": "trace", "runtime": "freecad-runtime", "step": "build"} in log
     assert trace_line(b"a line that isn't a trace\n") is None
@@ -91,7 +93,7 @@ def test_the_server_the_relay_starts_gets_no_credential_from_the_harness(tmp_pat
         str(tmp_path / "run" / "project"),
     ]
 
-    _relay(tmp_path, server, [_call(1, "flow.guide")])
+    _relay(tmp_path, server, [_call(1, "inspect")])
 
     environ = json.loads((tmp_path / "run" / "raw" / "server-environ.json").read_text(encoding="utf-8"))
     assert DUMMY_ANTHROPIC not in json.dumps(environ)
@@ -105,7 +107,7 @@ def test_the_server_the_relay_starts_gets_no_credential_from_the_harness(tmp_pat
 
 
 def test_a_json_rpc_error_or_a_missing_reply_is_an_error_call_with_no_envelope() -> None:
-    request = _call(1, "flow.guide")
+    request = _call(1, "inspect", "flow.guide")
 
     assert call_entry(request, {"jsonrpc": "2.0", "id": 1, "error": {"code": -32602}}) == {
         "tool": "flow.guide",
@@ -180,7 +182,7 @@ def test_the_relay_carries_a_call_to_the_candidate_s_stdio_server(tmp_path: Path
     initialize = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}
 
     log = _relay(
-        tmp_path, [benchhand, "mcp", "--project", str(project)], [initialize, _call(1, "config.list")]
+        tmp_path, [benchhand, "mcp", "--project", str(project)], [initialize, _call(1, "list", "config.list")]
     )
 
     calls = [entry for entry in log if entry["kind"] == "call"]

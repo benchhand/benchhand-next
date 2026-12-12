@@ -11,8 +11,8 @@ The kinds:
 - ``launch``, ``resume``: a host invocation starts; ``tree`` is the project's digest outside ``.benchhand/``.
 - ``host_end``: it ended; its ``exit``, ``breach``, ``turns``, whether its output shows the run's ``session``
   continued, and the ``tree`` digest.
-- ``call``: a benchhand tool call the relay carried: ``tool``, ``status``, the ``envelope``, the ``before`` and
-  ``after`` tree digests, and each path the call ``changed`` with its snapshot values.
+- ``call``: a benchhand tool call the relay carried: ``tool``, ``status``, the ``envelope``, the ``seconds`` it
+  took, the ``before`` and ``after`` tree digests, and each path the call ``changed`` with its snapshot values.
 - ``trace``: a provider host trace line the relay read from the server (FR-023): ``runtime`` and ``step``.
 - ``host_tool``: a tool of the host's own the agent used (FR-022).
 - ``gate_wait``: the last call left a next action that waits on the user, for ``gate`` when it names one.
@@ -34,7 +34,7 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "launch": ("tree",),
     "resume": ("tree",),
     "host_end": ("exit", "breach", "turns", "session", "tree"),
-    "call": ("tool", "status", "envelope", "before", "after", "changed"),
+    "call": ("tool", "status", "envelope", "seconds", "before", "after", "changed"),
     "trace": ("runtime", "step"),
     "host_tool": ("tool",),
     "gate_wait": ("gate",),

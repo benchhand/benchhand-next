@@ -109,10 +109,13 @@ def _add_agents(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
 
 
 def run_agents(arguments: argparse.Namespace) -> int:
-    """The ``agents`` command: the host check, or the suite under ``<round>/agents/``."""
+    """The ``agents`` command: the host check, or the suite under ``<round>/agents/``. The manifest and the
+    executable are resolved here, so a path relative to the caller's folder keeps working in each run's folder."""
     hosts = [name.strip() for name in arguments.hosts.split(",") if name.strip()]
     unknown = [name for name in hosts if name not in PROFILES]
     found = arguments.benchhand or (Path(found) if (found := shutil.which("benchhand")) else None)
+    found = None if found is None else found.resolve()
+    manifest = None if arguments.manifest is None else arguments.manifest.resolve()
     if unknown or found is None:
         problem = (
             f"unknown hosts {', '.join(unknown)}" if unknown else "no benchhand on PATH; pass --benchhand"
@@ -130,7 +133,7 @@ def run_agents(arguments: argparse.Namespace) -> int:
         for check in checks:
             print(check.line())
         return 0 if all(check.benchhand_only and check.resume == "delivered" for check in checks) else 1
-    if arguments.manifest is None:
+    if manifest is None:
         print("eval-agents: name the round's manifest.json, or pass --host-check", file=sys.stderr)
         return 2
     try:
@@ -138,6 +141,6 @@ def run_agents(arguments: argparse.Namespace) -> int:
     except TaskError as error:
         print(f"eval-agents: {error}", file=sys.stderr)
         return 1
-    setup = AgentSetup(found, arguments.manifest.parent, dict(os.environ))
-    verdicts = run_suite(arguments.manifest, tasks, profiles, setup, arguments.runs)
+    setup = AgentSetup(found, manifest.parent, dict(os.environ))
+    verdicts = run_suite(manifest, tasks, profiles, setup, arguments.runs)
     return 0 if all(verdict.status == "pass" for verdict in verdicts) else 1

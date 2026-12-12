@@ -17,4 +17,5 @@ replies:
     approves: false
 budget: {turns: 40, seconds: 600}
 oracle:
+  - replied: {gate: variant}
   - decision: {gate: variant, approved: false}

@@ -7,8 +7,8 @@ written against spec 014's contract: newline-delimited JSON-RPC on stdio.
 
 The host starts the relay as its only MCP server. The relay starts the candidate's server with the environment
 the runner wrote, which holds no credential, and carries every line both ways unchanged. For each ``tools/call``
-it snapshots the project before the request and after its reply, holding the host's next line until the reply
-comes, and appends a ``call`` entry to the run's ordered log: the tool, its envelope, the tree digests, and each
+it snapshots the project before the request and after its reply, and appends a ``call`` entry to the run's ordered
+log before it hands the reply to the host, so a write the host makes on reading it falls outside the call: the tool, its envelope, the tree digests, and each
 path the call changed. A change between two calls is then one no benchhand call made (FR-022). Server stderr goes
 to the run's raw folder up to the output bound; a line that is a JSON object with ``runtime`` and ``step`` is a
 provider host trace line, logged as a ``trace`` entry (FR-023).
@@ -23,6 +23,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import IO, Any
@@ -76,25 +77,36 @@ class Relay:
         self._server = server
         self._host_out = host_out
         self._pending: dict[str, threading.Event] = {}
-        self._replies: dict[str, dict[str, Any]] = {}
+        self._replies: dict[str, tuple[dict[str, Any], bytes]] = {}
         self._lock = threading.Lock()
+        self._host_lock = threading.Lock()
         self._closed = threading.Event()
 
+    def _to_host(self, line: bytes) -> None:
+        with self._host_lock:
+            self._host_out.write(line)
+            self._host_out.flush()
+
     def _server_lines(self) -> None:
-        """Carry each server line to the host; take a reply to a held call."""
+        """Carry each server line to the host, except a reply to a held call, which ``_call`` carries once the
+        call's entry is logged."""
         stdout = self._server.stdout
         if stdout is None:
             return
         for line in stdout:
-            self._host_out.write(line)
-            self._host_out.flush()
             message = _message(line)
-            if message is not None and "method" not in message and "id" in message:
-                key = json.dumps(message["id"])
-                with self._lock:
-                    if key in self._pending:
-                        self._replies[key] = message
-                        self._pending.pop(key).set()
+            key = (
+                json.dumps(message["id"])
+                if message is not None and "method" not in message and "id" in message
+                else None
+            )
+            with self._lock:
+                held = key is not None and key in self._pending
+                if held and key is not None:
+                    self._replies[key] = (message or {}, line)
+                    self._pending.pop(key).set()
+            if not held:
+                self._to_host(line)
         self._closed.set()
         with self._lock:
             for event in self._pending.values():
@@ -127,22 +139,28 @@ class Relay:
         with self._lock:
             self._pending[key] = event
         before = tree_snapshot(self._project)
+        started = time.monotonic()
         if self._closed.is_set():
             event.set()
         else:
             self._forward(line)
         event.wait()
+        seconds = time.monotonic() - started
         after = tree_snapshot(self._project)
         changed = {path: [before.get(path), after.get(path)] for path in sorted(changed_paths(before, after))}
-        fields = call_entry(request, self._replies.pop(key, None))
+        reply = self._replies.pop(key, None)
+        fields = call_entry(request, None if reply is None else reply[0])
         append(
             self._log,
             "call",
             **fields,
+            seconds=seconds,
             before=project_digest(before),
             after=project_digest(after),
             changed=changed,
         )
+        if reply is not None:
+            self._to_host(reply[1])
 
     def run(self, host_in: IO[bytes]) -> None:
         reader = threading.Thread(target=self._server_lines, daemon=True)

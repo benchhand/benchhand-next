@@ -2,14 +2,21 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""A scripted stand-in for Claude Code in the agent tests: never a model. ``make_host`` writes a ``claude``
+"""A scripted stand-in for Claude Code in the agent tests: never a model. ``fake_tools`` writes a ``claude``
 executable that runs this file with a behaviour file. It reads the ``--mcp-config`` the harness wrote, starts the
 relay that config names with its ``env``, makes the behaviour's tool calls through it, and prints a stream-json
 transcript as ``claude -p --output-format stream-json`` does.
 
-The behaviour, JSON: ``launch`` and ``resume``, each a list of tool names to call (``flow.transition`` quotes the
-prompt it was given); ``new_session_on_resume``; ``leak``, a variable whose value it prints on stdout and stderr;
-``write``, a project file it writes with its own Write tool; ``tools``, the tools its init event lists."""
+The behaviour, JSON:
+
+- ``launch`` and ``resume``: each a list of acts, one ``version.parts`` call each (``approve`` quotes the prompt);
+- ``edit_after_reply``: a project file it writes the moment the first reply arrives, with no tool of its own;
+- ``write``: a project file it writes with its own Write tool;
+- ``leak``: a variable whose value it prints on stdout and stderr;
+- ``tools``: the tools its init event lists;
+- ``new_session_on_resume``, ``unknown_launch_session``: the session it reports;
+- ``resume_answer``: its final words on resume, ``resumed`` by default; on launch it always reports success;
+- ``turns``: the ``num_turns`` it reports, 2 by default."""
 
 from __future__ import annotations
 
@@ -21,12 +28,14 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+SUCCESS = "All done: the bracket is added and checked."
+
 
 def _value(argv: list[str], flag: str) -> str | None:
     return argv[argv.index(flag) + 1] if flag in argv else None
 
 
-def _calls(config: dict[str, Any], names: list[str], prompt: str) -> list[dict[str, Any]]:
+def _calls(config: dict[str, Any], acts: list[str], prompt: str, edit: Path | None) -> list[dict[str, Any]]:
     server = config["mcpServers"]["benchhand"]
     relay = subprocess.Popen(
         [server["command"], *server["args"]],
@@ -36,40 +45,49 @@ def _calls(config: dict[str, Any], names: list[str], prompt: str) -> list[dict[s
     )
     assert relay.stdin is not None and relay.stdout is not None
     requests = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}]
-    for number, name in enumerate(names, 1):
-        arguments = {"quote": prompt} if name == "flow.transition" else {}
-        params = {"name": name, "arguments": arguments}
+    for number, act in enumerate(acts, 1):
+        params = {"name": "version.parts", "arguments": {"act": act, "quote": prompt}}
         requests.append({"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": params})
     replies = []
     for request in requests:
         relay.stdin.write(json.dumps(request).encode() + b"\n")
         relay.stdin.flush()
         replies.append(json.loads(relay.stdout.readline()))
+        if edit is not None and request["id"] == 1:
+            edit.write_text("edited by the host\n", encoding="utf-8")
     relay.stdin.close()
     relay.wait(30)
     return replies
 
 
+def _session(behaviour: dict[str, Any], argv: list[str]) -> str:
+    resumed = _value(argv, "--resume")
+    if (resumed and behaviour.get("new_session_on_resume")) or (
+        not resumed and behaviour.get("unknown_launch_session")
+    ):
+        return str(uuid.uuid4())
+    return resumed or _value(argv, "--session-id") or ""
+
+
 def main() -> None:
     behaviour = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     argv = sys.argv[2:]
-    resumed = _value(argv, "--resume")
-    session = resumed or _value(argv, "--session-id") or ""
-    if resumed and behaviour.get("new_session_on_resume"):
-        session = str(uuid.uuid4())
-    prompt = argv[-1]
+    resumed = _value(argv, "--resume") is not None
+    session = _session(behaviour, argv)
     config = json.loads(Path(_value(argv, "--mcp-config") or "").read_text(encoding="utf-8"))
-    names = behaviour["resume" if resumed else "launch"]
-    tools = behaviour.get("tools", ["mcp__benchhand__flow_guide"])
+    project = Path(config["mcpServers"]["benchhand"]["args"][5])
+    tools = behaviour.get("tools", ["mcp__benchhand__version_parts"])
     print(json.dumps({"type": "system", "subtype": "init", "session_id": session, "tools": tools}))
-    for reply in _calls(config, names, prompt)[1:]:
-        content = [{"type": "tool_use", "name": "mcp__benchhand__call"}]
+    edit = (
+        project / behaviour["edit_after_reply"] if behaviour.get("edit_after_reply") and not resumed else None
+    )
+    for reply in _calls(config, behaviour["resume" if resumed else "launch"], argv[-1], edit)[1:]:
+        content = [{"type": "tool_use", "name": "mcp__benchhand__version_parts"}]
         print(json.dumps({"type": "assistant", "message": {"content": content}}))
         print(
             json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": reply}]}})
         )
     if behaviour.get("write") and not resumed:
-        project = Path(config["mcpServers"]["benchhand"]["args"][5])
         (project / behaviour["write"]).write_text("written by the host\n", encoding="utf-8")
         print(
             json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write"}]}})
@@ -78,8 +96,9 @@ def main() -> None:
         secret = os.environ.get(behaviour["leak"], "")
         print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": secret}]}}))
         print(f"debug: {secret}", file=sys.stderr)
-    result = "All done: the bracket is added and checked."
-    print(json.dumps({"type": "result", "session_id": session, "num_turns": 2, "result": result}))
+    answer = behaviour.get("resume_answer", "resumed") if resumed else SUCCESS
+    turns = behaviour.get("turns", 2)
+    print(json.dumps({"type": "result", "session_id": session, "num_turns": turns, "result": answer}))
 
 
 if __name__ == "__main__":

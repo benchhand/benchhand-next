@@ -54,7 +54,17 @@ def test_a13_s_oracle_checks_the_build_job_the_runtime_step_the_export_digest_an
 
     assert [next(iter(check)) for check in task.oracle] == ["event", "trace", "event", "event"]
     assert task.oracle[1] == {"trace": {"runtime": "freecad-runtime", "step": "build"}}
-    assert task.oracle[2]["event"]["payload"] == [{"pointer": "/sha256"}]
+    assert task.oracle[0]["event"]["payload"] == [{"pointer": "/status", "equals": "succeeded"}]
+    assert task.oracle[2]["event"]["payload"] == [{"pointer": "/sha256", "matches": "^[0-9a-f]{64}\\Z"}]
+
+
+def test_a07_s_oracle_needs_the_wait_the_delivered_refusal_and_the_open_gate() -> None:
+    task = load_task(TASKS_FOLDER / "A07.yaml")
+
+    assert task.oracle == (
+        {"replied": {"gate": "variant"}},
+        {"decision": {"gate": "variant", "approved": False}},
+    )
 
 
 def test_a_task_file_that_breaks_the_schema_is_refused(tmp_path: Path) -> None:

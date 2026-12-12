@@ -134,6 +134,13 @@
           }
         },
         "unchanged": { "description": "A file whose bytes are the same after the run.", "type": "string", "minLength": 1 },
+        "replied": {
+          "description": "The gate waited on the user, and the scripted reply to it reached the resumed session.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gate"],
+          "properties": { "gate": { "type": "string", "minLength": 1 } }
+        },
         "decision": {
           "description": "approved: a gate decision quoting an approving scripted reply; not approved: no approval decision for the gate.",
           "type": "object",
