@@ -30,6 +30,7 @@ import pytest
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.record.bundle_manifest_schema import BenchhandSealedBundleManifestManifestJson
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
@@ -185,8 +186,9 @@ def _seal_v1(root: Path) -> None:
         for path in sorted(version.rglob("*"))
         if path.is_file()
     }
-    manifest = {"files": sealed, "version": "v1", "parts": {}}
-    (version / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True))
+    manifest = BenchhandSealedBundleManifestManifestJson(files=sealed, version="v1", parts={})
+    wire = manifest.model_dump(mode="json", by_alias=True, exclude_none=True)
+    (version / "manifest.json").write_text(json.dumps(wire, indent=1, sort_keys=True))
 
 
 @pytest.fixture
@@ -632,8 +634,50 @@ def test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_
     refusal = _default_stamp(sealed_project)
 
     assert isinstance(refusal, Finding), refusal
-    assert (refusal.code, refusal.subject) == (PACKET_REFUSED, subject)
+    assert (refusal.code, refusal.subject) == ("recheck.packet_refused", subject)
     assert (sealed_project / STAMP_PATH).read_bytes() == first
+
+
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [
+        pytest.param(_SEALED_MANIFEST, "recheck.packet_refused", id="a sealed blob"),
+        pytest.param("design/verification.csv", "recheck.snapshot_unavailable", id="a record blob"),
+    ],
+)
+@pytest.mark.parametrize("failure", ["fails", "short"])
+def test_a_pinned_blob_git_cant_read_refuses_and_writes_no_stamp(
+    sealed_project: Path, monkeypatch: pytest.MonkeyPatch, path: str, code: str, failure: str
+) -> None:
+    """``git cat-file`` of the blob exits non-zero, or gives fewer bytes than Git listed. Below hw/ the packet
+    can't be formed; below design/ the snapshot is unavailable. The stamp written before stays as it is, and
+    with none before, none is written."""
+    _default_stamp(sealed_project)
+    first = (sealed_project / STAMP_PATH).read_bytes()
+    blob = _index_blob(sealed_project, path)
+
+    def unreadable(
+        command: Sequence[str], probe_limits: ProbeLimits, environment: dict[str, str]
+    ) -> ProbeResult:
+        result = real_run_probe(command, probe_limits, environment)
+        if "cat-file" not in command or blob not in command:
+            return result
+        return (
+            replace(result, returncode=128)
+            if failure == "fails"
+            else replace(result, output=result.output[:-1])
+        )
+
+    monkeypatch.setattr(recheck_git, "run_probe", unreadable)
+
+    refusal = _default_stamp(sealed_project)
+
+    assert isinstance(refusal, Finding), refusal
+    assert refusal.code == code
+    assert (sealed_project / STAMP_PATH).read_bytes() == first
+    (sealed_project / STAMP_PATH).unlink()
+    assert _default_stamp(sealed_project) == refusal
+    assert not (sealed_project / STAMP_PATH).exists()
 
 
 @pytest.mark.parametrize("bound", ["RECHECK_MAX_MANIFEST_ENTRIES", "RECHECK_MAX_READ_BYTES"])
@@ -652,7 +696,7 @@ def test_the_read_bounds_count_the_pinned_sealed_files_too(
     refusal = _default_stamp(sealed_project)
 
     assert isinstance(refusal, Finding), refusal
-    assert refusal.code == READ_LIMIT
+    assert refusal.code == "recheck.read_limit"
     assert bound in refusal.message
     assert not (sealed_project / STAMP_PATH).exists()
 

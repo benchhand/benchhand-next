@@ -43,7 +43,7 @@ from benchhand_contracts.models.record.recheck_stamp_schema import (
     BenchhandRecheckStampRecheckJsonProvisional as RecheckStamp,
 )
 
-from benchhand_core.recheck.git import GitRefusal, RecheckGit, TrackedFile
+from benchhand_core.recheck.git import SNAPSHOT_UNAVAILABLE, GitRefusal, RecheckGit, TrackedFile
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordReadError
 from benchhand_core.record.evidence.assess import assess
@@ -151,7 +151,7 @@ def stamp(
         return snapshot.finding()
     if snapshot.stray_files:
         return _stray(snapshot.stray_files)
-    blobs = _read_blobs(git, (*snapshot.files, *snapshot.sealed_files))
+    blobs = _read_blobs(git, snapshot.files, snapshot.sealed_files)
     if isinstance(blobs, Finding):
         return blobs
     formed = _formed_packet(blobs, assessor, date.today() if today is None else today)
@@ -229,11 +229,17 @@ def _due_refusal(assessment: EvidenceAssessment, stage: Stage) -> Finding | None
     return None
 
 
-def _read_blobs(git: RecheckGit, files: tuple[TrackedFile, ...]) -> dict[str, bytes] | Finding:
+def _read_blobs(
+    git: RecheckGit, files: tuple[TrackedFile, ...], sealed_files: tuple[TrackedFile, ...]
+) -> dict[str, bytes] | Finding:
+    """Every pinned blob by project path, or the refusal of the first that doesn't read. A sealed blob Git can't
+    give refuses the packet, since the assessment can't be formed without it; a work bound keeps its finding."""
     blobs: dict[str, bytes] = {}
-    for file in files:
+    for file in (*files, *sealed_files):
         data = git.read(file)
         if isinstance(data, GitRefusal):
+            if data.code == SNAPSHOT_UNAVAILABLE and file in sealed_files:
+                return _packet("assessment", _UNFORMED)
             return data.finding()
         blobs[file.path] = data
     return blobs
