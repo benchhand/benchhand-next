@@ -27,7 +27,7 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 
 from ..test_existing_parts import MOUNT, PRODUCT, edit, with_mount
-from .conftest import WritePacket, build, sha256
+from .conftest import WritePacket, build, sha256, write_yaml
 from .test_evidence import current_fingerprints, expected, ledger_entry, packet, write_ledger
 
 IF_ID = "IF-900"
@@ -169,7 +169,10 @@ def test_a_ledger_pass_cannot_override_a_record_decided_row(lamp_arm: Path) -> N
 
 def decided_entry(root: Path, **extra: Any) -> dict[str, Any]:
     """A schema-valid ledger pass naming the existing part's `existing.purchase` row."""
-    sha = mounted(root)
+    return decided_row(root, mounted(root), **extra)
+
+
+def decided_row(root: Path, sha: str, **extra: Any) -> dict[str, Any]:
     subject = {"PN": MOUNT}
     return ledger_entry(
         root,
@@ -182,6 +185,60 @@ def decided_entry(root: Path, **extra: Any) -> dict[str, Any]:
         fingerprints=current_fingerprints(root, subject),
         **extra,
     )
+
+
+# A critical producer finding failing the mount's interface fit (common.tsp `finding`).
+OPEN_FIT = {
+    "id": "fit_open",
+    "code": "interface.fit",
+    "obligation": FIT,
+    "subject": {"interface": IF_ID},
+    "severity": "critical",
+    "outcome": "fail",
+    "measured": {"text": "TST"},
+    "criterion": {"status": "unknown", "reason": "TST"},
+    "method": {"name": "TST"},
+    "uncertainty": "TST",
+    "consequence": "TST",
+    "remedy": "TST",
+    "recheck": {"families": ["interface.fit"], "earliest_stage": "parts"},
+}
+
+
+@pytest.mark.parametrize(
+    ("ledger", "still_open"),
+    [
+        (("decided", "readback"), ["fit_open"]),
+        (("readback", "decided"), ["fit_open"]),
+        (("readback",), []),
+    ],
+)
+def test_an_id_with_a_record_decided_row_never_resolves_a_critical_finding(
+    lamp_arm: Path, write_packet: WritePacket, ledger: tuple[str, ...], still_open: list[str]
+) -> None:
+    """006 FR-059 (review r1 of ac3dd31e, P1): EV-901 names a record-decided row and, in another row, passes
+    cad.readback. A resolved disposition citing EV-901 as replacement evidence leaves the critical finding open
+    in either row order, and the readback row keeps its own credit. With the readback row alone, the same
+    disposition resolves the finding."""
+    sha = mounted(lamp_arm)
+    bundle = write_packet(lamp_arm, "interface", packet(lamp_arm, {FIT: "fail"}, findings=[OPEN_FIT]), sha)
+    rows = {"decided": decided_row(lamp_arm, sha), "readback": ledger_entry(lamp_arm, sha, id="EV-901")}
+    write_ledger(lamp_arm, *(rows[name] for name in ledger))
+    disposition = {
+        "finding": "fit_open",
+        "producer": {"bundle": "hw/checks/v1/interface", "manifest_sha256": sha256(bundle / "manifest.json")},
+        "status": "resolved",
+        "reason": "TST",
+        "replacement_evidence": ["EV-901"],
+    }
+    write_yaml(lamp_arm / "design/manufacturing/findings.yaml", {"dispositions": [disposition]})
+    record = load_record(lamp_arm)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
+    result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
+    assert [item["finding"] for item in result["critical"]] == still_open
+    readback = {s["obligation"]["id"]: s for s in result["statuses"]}["cad.readback@LMP-0001"]
+    assert readback["result"] == "pass"
+    assert readback["sources"] == ["EV-901"]
 
 
 def assessed_state(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], Any]:
