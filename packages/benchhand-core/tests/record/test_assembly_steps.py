@@ -3188,3 +3188,32 @@ def test_a_unit_place_compares_a_cited_interface_with_the_units_base(end: str, f
         interface_of("IF-003", HOUSING, end),
     )
     assert codes(report) == found
+
+
+def test_a_product_place_with_no_retained_by_and_no_role_facts_is_unknown_never_passed() -> None:
+    """FR-019, fail closed: without the record's roles, a place with no `retained_by` may need one, so its order
+    outcome is unknown with no finding."""
+    report = order([unretained(place_tab()), FASTEN_LID], tab_record(), facts=False)
+    assert codes(report) == []
+    row = report.outcome("assembly.order@op:place-tab")
+    assert (row["outcome"], row["uncertainty"]) == (
+        "unknown",
+        "the placed part's role isn't known, so whether the place step needs retained_by is undecided",
+    )
+
+
+@pytest.mark.parametrize(
+    "given", [pytest.param(False, id="no facts"), pytest.param(True, id="facts without interfaces")]
+)
+def test_a_place_citing_an_interface_without_interface_facts_is_unknown_never_passed(given: bool) -> None:
+    """FR-016, fail closed: without the record's interface ends, the cited interface may lack the placed part, so the
+    place's order outcome is unknown with no finding."""
+    steps = [place_tab(interface="IF-001", retained_by=["fasten-lid"]), FASTEN_LID]
+    report = order(steps, tab_record(), facts=given)
+    assert codes(report) == []
+    row = report.outcome("assembly.order@op:place-tab")
+    assert (row["outcome"], row["uncertainty"]) == (
+        "unknown",
+        "the record's interfaces aren't known, so whether the interface the place step cites has the placed part at "
+        "one of its ends is unknown",
+    )

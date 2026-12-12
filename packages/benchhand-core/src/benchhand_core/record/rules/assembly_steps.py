@@ -35,7 +35,8 @@ a step left `unknown` must still meet an error that blocks the record. Each path
 reference names no single occurrence of a usable inventory gives `assembly.step_reference`, and a bench step whose
 base does gives `assembly.bench_misplaced`; a refused inventory (with a sub-build, every step is unknown) has its
 own `assembly.occurrence`, `assembly.model_frame` or `assembly.subassembly_cycle` error, and one past the size
-budget its `assembly.too_large`, given before any step state; a bench step with no role facts is unknown only when
+budget its `assembly.too_large`, given before any step state; a bench step with no role facts, and a place whose
+retained_by or cited interface needs role or interface facts the caller didn't give, is unknown only when
 `check_order` is called without them, and validate gives them for every inventory it doesn't refuse, with a role
 for each occurrence. Two unknowns meet no error: a hold whose duration is open, zero or negative stays unknown
 without a finding (FR-025), and so does a place whose cited interface has an end that is a description, not a part,
@@ -1412,6 +1413,13 @@ UNKNOWN_INTERFACE_END = (
     "an end of the interface the place step cites is a description, not a part, so whether the placed part is at one "
     "of its ends is unknown"
 )
+UNDECIDED_PLACE_ROLE = (
+    "the placed part's role isn't known, so whether the place step needs retained_by is undecided"
+)
+UNREAD_INTERFACE_ENDS = (
+    "the record's interfaces aren't known, so whether the interface the place step cites has the placed part at one "
+    "of its ends is unknown"
+)
 UNKNOWN_HOLD = "the hold's duration is not a known positive time, so the hold may not keep the part in place"
 UNKNOWN_CURE = (
     "the hold's datasheet cure time is not a known positive time that can be compared with the hold, "
@@ -2000,8 +2008,8 @@ def _hold_short(op: AssemblyOperation) -> list[Problem]:
 
 def _place_unretained(step: StepState, context: _Context) -> list[Problem]:
     """FR-019: a place of a unit, or of a part that resolves to product, names its retaining steps. An open fact
-    satisfies it (FR-017). Context, tooling and kit parts need none; without the record's facts (a caller that isn't
-    the validator) a part's role isn't judged."""
+    satisfies it (FR-017). Context, tooling and kit parts need none; without the part's role (a caller that isn't the
+    validator) it isn't judged, and the step is unknown (`_place_doubt`)."""
     op = step.operation
     if op.retained_by is not None:
         return []
@@ -2056,14 +2064,17 @@ def _place_retainers(step: StepState, context: _Context) -> list[Problem]:
     return problems
 
 
-def _interface_end(step: StepState, context: _Context) -> Literal["absent", "unknown"] | None:
+def _interface_end(step: StepState, context: _Context) -> Literal["absent", "unknown", "unread"] | None:
     """FR-016: whether an interface a place cites lacks the placed part, a unit's base for a unit, at its ends:
     `absent` when every end resolves and none is it, `unknown` when an end names no occurrence (a descriptive word)
-    and no resolved end is it. None when it is at an end, or when the step isn't judged: no cited interface, no
-    record interfaces, an interface id they don't list, or a unit with no base."""
+    and no resolved end is it, `unread` when the caller gave no interface facts. None when it is at an end, or when
+    the step isn't judged: no cited interface, an interface id the record's interfaces don't list, or a unit with
+    no base."""
     op, facts = step.operation, context.facts
-    if op.kind != "place" or op.interface is None or facts is None or facts.interface_ends is None:
+    if op.kind != "place" or op.interface is None:
         return None
+    if facts is None or facts.interface_ends is None:
+        return "unread"
     ends = facts.interface_ends.get(op.interface)
     placed = _unit_base(context.state, step.part) if op.names_unit else step.part
     if ends is None or placed is None or placed in ends.occurrences:
@@ -2156,17 +2167,29 @@ def _unknown_row(obligation: str, uncertainty: str) -> JsonDict:
     return {**_outcome(obligation, []), "outcome": "unknown", "uncertainty": uncertainty}
 
 
+def _place_doubt(step: StepState, context: _Context) -> str | None:
+    """Why a place with no finding still can't pass: FR-019 needs the placed part's role and the caller gave none, or
+    FR-016 can't tell whether the cited interface has the placed part at an end."""
+    op, facts = step.operation, context.facts
+    if op.retained_by is None and not op.installs_unit and (facts is None or step.part not in facts.roles):
+        return UNDECIDED_PLACE_ROLE
+    end = _interface_end(step, context)
+    if end == "unread":
+        return UNREAD_INTERFACE_ENDS
+    return UNKNOWN_INTERFACE_END if end == "unknown" else None
+
+
 def _doubt(step: StepState, context: _Context) -> str | None:
     """Why a step with no finding still can't pass: a bench step whose role and subassembly facts are missing, or a
     hold whose duration isn't a known positive time (FR-025; #334 `_hold_doubt`), or whose sourced cure time can't be
-    compared with it (bhn-6eef), or a place whose cited interface names a part by a description (FR-016). The text
-    names no record value."""
+    compared with it (bhn-6eef), or a place the facts given can't decide (`_place_doubt`). The text names no record
+    value."""
     if step.operation.kind == "hold":
         if not positive_time(step.operation.duration):
             return UNKNOWN_HOLD
         return UNKNOWN_CURE if isinstance(_cure_order(step.operation), Unknown) else None
     if step.operation.kind == "place":
-        return UNKNOWN_INTERFACE_END if _interface_end(step, context) == "unknown" else None
+        return _place_doubt(step, context)
     if step.operation.kind != "bench":
         return None
     facts = context.facts
