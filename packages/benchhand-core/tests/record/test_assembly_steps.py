@@ -2302,6 +2302,28 @@ def test_envelope_placement_of_a_sub_build_id_is_the_units_base() -> None:
     assert found.placement != placed.placements["mag-a"]  # the base carries no placement of its own
 
 
+@pytest.mark.parametrize(
+    ("base", "expected"),
+    [
+        pytest.param("@mag-a", ("mag-a", True, None), id="an @ reference"),
+        pytest.param("mag-a", ("", False, "unresolved_part"), id="a bare id"),
+    ],
+)
+def test_envelope_placement_takes_a_bench_base_only_from_a_resolved_reference(
+    base: str, expected: tuple[str, bool, str | None]
+) -> None:
+    """FR-021, FR-054: a bench part `@mag-a` resolves, so the unit's install is placed at mag-a's composed
+    placement; a bare `mag-a` is never resolved, so the row stays with no placement, though an occurrence has that
+    id (as `_unit_base` decides for declared_interference)."""
+    unit = with_tools(dict(PLACE), {"envelope_part": TOOL_PART})
+    record = envelope_record([{**BENCH, "part": base}, bond("mag-b"), unit])
+    placed = holding_the_tool_part(record)
+    [found] = ops.envelope_placements(record, placed)
+    occurrence, has_placement, unplaced = expected
+    assert (found.step, found.occurrence, found.unplaced) == ("install-hanger", occurrence, unplaced)
+    assert found.placement == (placed.placements["mag-a"] if has_placement else None)
+
+
 def test_envelope_placement_gives_one_row_per_tool_access_entry_in_step_order() -> None:
     steps = [
         with_tools(bond("mag-b"), {}, {"envelope_part": TOOL_PART}),

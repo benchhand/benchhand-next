@@ -2422,12 +2422,13 @@ def envelope_findings(assembly: Mapping[str, Any], inventory: Inventory) -> list
 def _operated(op: AssemblyOperation, state: AssemblyState, inventory: Inventory) -> Occurrence | Unplaced:
     """The occurrence the step operates (FR-054); else why none.
 
-    A step that installs a unit operates the unit's base, and any other part is an occurrence reference."""
+    A step that installs a unit operates the unit's base as `_unit_base` resolves it: a bench part that is a bare id
+    such as `mag-a` gives no base. Any other part is an occurrence reference."""
     if op.installs_unit:
-        unit = state.builds.get(op.part)
-        if unit is None:
+        if op.part not in state.builds:
             return "unknown_unit"
-        base = None if unit.base is None else inventory.occurrences.get(unit.base)
+        base_id = _unit_base(state, op.part)
+        base = None if base_id is None else inventory.occurrences.get(base_id)
         return "unresolved_part" if base is None else base
     found = inventory.resolve(op.part)
     if isinstance(found, Occurrence):
@@ -2463,8 +2464,10 @@ def envelope_placements(assembly: Mapping[str, Any], inventory: Inventory) -> tu
     `placement` None means unknown for any consumer, with `unplaced` the reason: `incomplete_ancestry` (a
     subassembly above the operated occurrence names a missing parent, so its chain is partial), `unresolved_part`,
     `ambiguous_part` (a bare PN placed several times) or `unknown_unit` (a sub-build id no step builds). An
-    unknown unit fails `assembly.sub_build_unknown`; the part-number and occurrence cases fail
-    `assembly.step_reference`."""
+    unknown unit fails `assembly.sub_build_unknown`. The part-number and occurrence cases usually fail
+    `assembly.step_reference`; where a kind has its own part rule, that rule reports instead, as
+    `assembly.sub_build_part_kind` does for an `adjust` whose part names nothing and for a unit whose bench part is a
+    bare id."""
     if inventory.refused:
         return ()
     try:
