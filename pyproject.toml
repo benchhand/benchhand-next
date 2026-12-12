@@ -49,7 +49,7 @@ ignore = ["E501"]
 max-complexity = 10
 
 [tool.pytest.ini_options]
-testpaths = ["packages", "tests"]
+testpaths = ["packages", "tests", "tools/eval/tests"]
 pythonpath = [
   "tools/gen",
   "tools/equiv",
@@ -62,6 +62,7 @@ pythonpath = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/eval",
 ]
 addopts = "-q -m 'not wheel'"
 markers = [
@@ -81,7 +82,7 @@ exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run and tools/jobs_smoke are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/jobs_smoke and tools/eval are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -94,6 +95,7 @@ extraPaths = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/eval",
 ]
 
 [tool.vulture]
