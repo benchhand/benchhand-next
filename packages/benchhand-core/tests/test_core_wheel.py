@@ -152,6 +152,18 @@ assert table.findings == (), table.findings
 assert len(table.classes) == 6, table.classes
 """
 
+# Runs in the fresh venv: the packaged guide/bootstrap/instructions.md is there (spec 008, FR-029).
+INSTRUCTIONS_SCRIPT = """
+import sys
+from importlib.resources import files
+
+import benchhand_core
+
+assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
+text = (files("benchhand_core") / "guide" / "bootstrap" / "instructions.md").read_text(encoding="utf-8")
+assert "flow.guide" in text, text
+"""
+
 
 @pytest.fixture(scope="module")
 def installed_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -204,3 +216,11 @@ def test_the_installed_wheel_loads_the_shipped_service_class_table_without_a_che
     installed_python: Path, tmp_path: Path
 ) -> None:
     _run(tmp_path, installed_python, "-c", SCOPE_SCRIPT, PACKAGES.parent)
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_installed_wheel_ships_the_server_instructions_without_a_checkout(
+    installed_python: Path, tmp_path: Path
+) -> None:
+    _run(tmp_path, installed_python, "-c", INSTRUCTIONS_SCRIPT, PACKAGES.parent)
