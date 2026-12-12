@@ -45,9 +45,14 @@ export type RecoveryStep = "claim" | "carried_checks" | "managed_files" | "stagi
 export type SealedCheckPath = string;
 
 /**
- * Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload. The idempotency key and the tool descriptor join together once spec 004's IdempotencyKey scalar lands (analyze C6)
+ * Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload
  */
-export interface VersionSealArgumentsProvisional {}
+export interface VersionSealArgumentsProvisional {
+  /**
+   * The caller's idempotency key for this seal, by spec 004's IdempotencyKey rules (its FR-026)
+   */
+  idempotency_key?: string;
+}
 /**
  * The version a seal published, with each staged check it carried and each it didn't, the managed files it restored and its staging cleanup (FR-057, FR-058, FR-030, FR-064, FR-060). That carried and not_carried are sorted by kind, then by subject, and name each kind and subject pair once between them, and that a sealed_path names its kind, the version and its subject, are tool rules, not schema rules
  */
