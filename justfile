@@ -373,6 +373,13 @@ capabilities *args:
 specs *args:
     PYTHONPATH=tools/specs uv run python -m capability_specs {{args}}
 
+# Regenerate tools/eval/inventory/sources.json: one source item for each user story, acceptance scenario, edge case, FR
+# and SC of specs 001 to 016, each issue of the register, each bullet of the design plan's Verification section and each
+# test module of the prototype's skills in reference/ (spec 017 FR-006 to FR-008). With `--check` it regenerates in memory
+# and fails on any difference from the committed file. Offline; reads only this checkout.
+eval-inventory *args:
+    PYTHONPATH=tools/eval uv run python -m release_eval inventory {{args}}
+
 # Install the pi packages that .pi/settings.json lists into this checkout's .pi/npm, which git ignores and so a fresh
 # worktree lacks. Without it the packages' agents (ui-ux-specialist, design-critic and so on) don't resolve there.
 # `pi install -l` is idempotent: it leaves .pi/settings.json as it is when the package is listed already.

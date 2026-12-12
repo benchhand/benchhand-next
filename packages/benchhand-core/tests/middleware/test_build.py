@@ -229,6 +229,24 @@ def test_the_placeholder_still_satisfies_the_body_check_of_the_shipped_registry(
     assert registry.schemas("version.parts").input.id  # the generated descriptor's schemas stay loaded
 
 
+@pytest.mark.parametrize("surface", list(Surface))
+def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
+    surface: Surface, tmp_path: Path
+) -> None:
+    """Its descriptor ships before its body (bhn-mol-9jv.4), so the shipped registry neither lists nor runs it."""
+    assert isinstance(wiring.BODIES["version.seal"](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert registry.schemas("version.seal").input.id
+    assert "version.seal" not in registry.view(surface)
+    result = chain.call(
+        "version.seal", b'{"idempotency_key": "seal:2026-03-02:01"}', _context(tmp_path, surface)
+    )
+    assert result.status == EnvelopeStatus.error
+    assert result.payload is None
+    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert "tool.not_built" not in [finding.code for finding in result.findings]
+
+
 def test_a_placeholder_is_unlisted_and_undispatched_while_a_real_body_is_both(tmp_path: Path) -> None:
     folder = write_registry(tmp_path / "tools", tool_descriptor("built.tool"), tool_descriptor("later.tool"))
     bodies: dict[str, ToolBody] = {"built.tool": _body, "later.tool": PlaceholderBody("later.tool")}
