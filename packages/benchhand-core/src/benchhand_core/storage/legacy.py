@@ -114,14 +114,14 @@ class LegacyTree:
         """The bytes of the regular file `rel`, at most `cap` of them; past it, `FileOverCapError`."""
         try:
             return read_regular(self._path(rel), cap)
-        except NotRegularFileError:
+        except (NotRegularFileError, NotADirectoryError):
             raise LegacyPathRefusedError(_refusal(_NOT_REGULAR, rel)) from None
 
     def sha256(self, rel: str) -> str:
         """The sha256 of the regular file `rel`, streamed."""
         try:
             return sha256_regular(self._path(rel))
-        except NotRegularFileError:
+        except (NotRegularFileError, NotADirectoryError):
             raise LegacyPathRefusedError(_refusal(_NOT_REGULAR, rel)) from None
 
     def kind(self, rel: str) -> EntryKind | None:
@@ -130,6 +130,8 @@ class LegacyTree:
             mode = os.stat(self._path(rel)).st_mode
         except FileNotFoundError:
             return None
+        except NotADirectoryError:  # a file stands where a folder on the path should be
+            raise LegacyPathRefusedError(_refusal(_NOT_REGULAR, rel)) from None
         if stat.S_ISDIR(mode):
             return "folder"
         if stat.S_ISREG(mode):
@@ -138,7 +140,10 @@ class LegacyTree:
 
     def names(self, rel: str) -> list[str]:
         """The entry names of the folder `rel`, in name order; `FileNotFoundError` when it is absent."""
-        return sorted(os.listdir(self._path(rel)))
+        try:
+            return sorted(os.listdir(self._path(rel)))
+        except NotADirectoryError:  # `rel`, or a folder above it, is a file
+            raise LegacyPathRefusedError(_refusal(_NOT_REGULAR, rel)) from None
 
 
 @contextmanager

@@ -354,6 +354,26 @@ def test_legacy_tree_reads_hw_where_it_lies(tmp_path: Path) -> None:
             tree.read("hw/versions/v2/manifest.json", 10)
 
 
+def test_legacy_tree_refuses_a_file_where_a_folder_lies(tmp_path: Path) -> None:
+    """A file at hw/versions/v1, where a version folder belongs, is refused as storage.path_refused on every
+    read below it, not passed on as an OS error the readers report as unbuilt or unreadable (S18 review)."""
+    versions = tmp_path / "hw" / "versions"
+    versions.mkdir(parents=True)
+    (versions / "v1").write_bytes(b"not a folder\n")
+    with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
+        assert tree is not None
+        reads = (
+            lambda: tree.read("hw/versions/v1/manifest.json", 10),
+            lambda: tree.sha256("hw/versions/v1/manifest.json"),
+            lambda: tree.kind("hw/versions/v1/manifest.json"),
+            lambda: tree.names("hw/versions/v1"),
+        )
+        for read in reads:
+            with pytest.raises(LegacyPathRefusedError) as refused:
+                read()
+            assert refused.value.finding.code == PATH_REFUSED
+
+
 def test_legacy_tree_with_no_hw_reads_nothing(tmp_path: Path) -> None:
     with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
         assert tree is not None
