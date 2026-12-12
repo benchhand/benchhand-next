@@ -204,6 +204,21 @@ def test_o5_passes_a_harness_made_change_and_ignores_benchhand_state(project: Pa
     assert refusal_leaves_no_trace(an_envelope(status="error"), testing_state).outcome is Outcome.failed
 
 
+def test_o5_fails_a_refusal_that_made_a_file_unreadable(project: Path) -> None:
+    before = tree_snapshot(project)
+    (project / "design" / "project.yaml").chmod(0)
+    try:
+        after = tree_snapshot(project)
+    finally:
+        (project / "design" / "project.yaml").chmod(0o644)
+
+    assert after["design/project.yaml"] == "unreadable"
+    assert (
+        refusal_leaves_no_trace(an_envelope(status="refused"), TreeChange(before, after)).outcome
+        is Outcome.failed
+    )
+
+
 def test_o5_passes_any_change_by_a_call_that_did_what_was_asked(project: Path) -> None:
     before = tree_snapshot(project)
     (project / "design" / "project.yaml").write_text("name: changed\n")

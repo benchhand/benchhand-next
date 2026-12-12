@@ -17,6 +17,7 @@ a worker and its descendants that O2 judges (lead ruling on bhn-mv7d7)."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import queue
 import signal
@@ -387,3 +388,6 @@ class ContainedChild:
                 raise CleanupFailedError(reason)
             time.sleep(SAMPLE_SECONDS)
         self._reaped = True
+        if self.process.stdin is not None and not self.process.stdin.closed:
+            with contextlib.suppress(OSError):
+                self.process.stdin.close()

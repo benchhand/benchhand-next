@@ -261,8 +261,8 @@ def fail_closed(envelope: Mapping[str, Any] | None, expectation: Expectation | N
 
 
 def tree_snapshot(root: Path) -> dict[str, str]:
-    """Each file, link and folder under ``root`` by its POSIX relative path: a file's SHA-256, a link's target,
-    or ``folder``. Links are recorded, never followed."""
+    """Each file, link and folder under ``root`` by its POSIX relative path: a file's SHA-256 (``unreadable`` when
+    it can't be read), a link's target, or ``folder``. Links are recorded, never followed."""
     snapshot: dict[str, str] = {}
     for folder, folders, names in os.walk(root):
         for name in [*folders, *names]:
@@ -273,8 +273,16 @@ def tree_snapshot(root: Path) -> dict[str, str]:
             elif path.is_dir():
                 snapshot[key] = "folder"
             else:
-                snapshot[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+                snapshot[key] = _file_digest(path)
     return snapshot
+
+
+def _file_digest(path: Path) -> str:
+    """A file's SHA-256, or ``unreadable`` for one the harness can't read, such as a ``chmod 000`` damage."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "unreadable"
 
 
 def changed_paths(before: Mapping[str, str], after: Mapping[str, str]) -> set[str]:
