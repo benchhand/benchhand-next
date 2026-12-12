@@ -28,7 +28,14 @@ from benchhand_core.record.store import load_record
 
 from ..test_existing_parts import MOUNT, PRODUCT, edit, with_mount
 from .conftest import WritePacket, build, sha256, write_yaml
-from .test_evidence import current_fingerprints, expected, ledger_entry, packet, write_ledger
+from .test_evidence import (
+    current_fingerprints,
+    expected,
+    ledger_entry,
+    packet,
+    write_ledger,
+    write_policy,
+)
 
 IF_ID = "IF-900"
 # The five families an existing part's rows are decided in, written out so that dropping one from production
@@ -42,6 +49,7 @@ FAMILIES = (
 )
 ROWS = [f"{family}@{MOUNT}" for family in FAMILIES]
 FIT = f"interface.fit@{IF_ID}"
+POLICY = f"policy.cad_valid@{MOUNT}"
 SEAT = "seat_mount"
 DIMENSIONS_SOURCE = f"parts/{MOUNT}/sources/desk-datasheet.txt"
 # The geometry and source digests of two parts without `existing`, as main 93a6ec61 computed them over the
@@ -327,9 +335,18 @@ def test_a_changed_range_stales_geometry_and_interface_evidence_but_not_the_rows
     """Ported from #333's ExistingEquipmentStaleness.test_a_changed_range_stales_cad_and_interface_evidence_and_no_
     purchase_check (test_impact.py, 2ef059f8). US1 scenario 6: the range joins the part's geometry, so evidence of
     the interface it mounts through is stale, and the five rows, purchase among them, never are."""
-    version_sha = mounted(lamp_arm)
+    mounted(lamp_arm)
+    # the part's own geometry-domain evidence: a ledger pass of its cad_valid policy row (review r1, P1)
+    version_sha = write_policy(lamp_arm, {"PN": MOUNT})
     sealed_fit(lamp_arm, version_sha, write_packet)
-    assert assessed(lamp_arm)[FIT]["result"] == "pass"
+    subject = {"PN": MOUNT}
+    configuration = {"version": "v1", "manifest_sha256": version_sha}
+    entry = ledger_entry(
+        lamp_arm, version_sha, id="EV-902", obligation=POLICY, subject=subject, configuration=configuration
+    )
+    write_ledger(lamp_arm, {**entry, "fingerprints": current_fingerprints(lamp_arm, subject)})
+    found = assessed(lamp_arm)
+    assert (found[FIT]["result"], found[POLICY]["result"]) == ("pass", "pass")
     before = fingerprints(lamp_arm)
     change_range(lamp_arm)
     changed = fp.changed_domains(before, fingerprints(lamp_arm))
@@ -338,14 +355,12 @@ def test_a_changed_range_stales_geometry_and_interface_evidence_but_not_the_rows
     found = assessed(lamp_arm)
     assert found[FIT]["result"] == "stale"
     assert "geometry" in found[FIT]["reasons"][0]
+    assert found[POLICY]["result"] == "stale"
+    assert found[POLICY]["reasons"][0] == "EV-902 relied on geometry that changed"
     assert [found[row]["result"] for row in ROWS] == ["not_applicable"] * 5
     assert not [row for row in ROWS if "changed since" in " ".join(found[row]["reasons"])]
-    # the part's own geometry-domain evidence is stale, and none of its record-decided rows is
-    entry = {"obligation": f"cad.valid@{MOUNT}", "fingerprints": {"geometry": before[MOUNT]["geometry"]}}
-    assert fp.evidence_staleness(entry, before[MOUNT]) == ()
-    assert fp.evidence_staleness(entry, fingerprints(lamp_arm)[MOUNT]) == ("geometry",)
-    expected = required_checks(view(load_record(lamp_arm))).obligations
-    stale = fp.stale_obligations([fp.SubjectOf(o, subject_of(o)) for o in expected], changed)
+    obligations = required_checks(view(load_record(lamp_arm))).obligations
+    stale = fp.stale_obligations([fp.SubjectOf(o, subject_of(o)) for o in obligations], changed)
     assert FIT in stale
     assert not set(ROWS) & set(stale)
 
