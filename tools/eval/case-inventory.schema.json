@@ -85,6 +85,51 @@
       },
       "if": { "properties": { "report_only": { "const": true } } },
       "then": { "properties": { "source": { "properties": { "kind": { "const": "skill" }, "file": { "type": "null" } } } } }
+    },
+    "bindings_file": {
+      "description": "tools/eval/inventory/bindings/<NNN|register|design-plan|skills>.yaml: the authored bindings, a list (spec 017 FR-008).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/binding" }
+    },
+    "binding": {
+      "description": "The hand-written part of one case: what binds a source item to a case (spec 017 FR-008 to FR-014, FR-034). It holds no oracles: FR-034's table sets them per case kind. Exactly one of `kind`, `duplicate_of` and `not_built`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "bound_sha256"],
+      "properties": {
+        "id": { "description": "The source item's id in sources.json.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+        "kind": { "enum": ["simple", "journey", "agent", "fuzz", "cited"] },
+        "surface": {
+          "description": "Where the case reaches the product. `internal` is the only surface a `cited` user story or acceptance scenario may have (FR-011).",
+          "enum": ["mcp", "cli", "debug", "ui", "internal"]
+        },
+        "test": {
+          "description": "A pytest node id, `path` or `path::name`. A `cited` case names an existing repository test (FR-010); a running case with no test yet counts as `incomplete`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {
+          "description": "The independent expectation, written from the spec text before any run, never from a run's output (FR-034).",
+          "type": "object",
+          "minProperties": 1
+        },
+        "bound_sha256": { "description": "The item's `text_sha256` when it was bound (FR-009).", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "reviewed_by": { "description": "The model of the other family that reviewed the binding (FR-046).", "type": "string", "minLength": 1 },
+        "duplicate_of": { "description": "The item this one restates; the case is `excluded` (FR-012).", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+        "not_built": { "description": "The capability of docs/architecture/capabilities.yaml, outside the release scope, that defers the item (FR-014).", "type": "string", "minLength": 1 }
+      },
+      "oneOf": [
+        { "required": ["kind"], "not": { "anyOf": [{ "required": ["duplicate_of"] }, { "required": ["not_built"] }] } },
+        { "required": ["duplicate_of"], "not": { "anyOf": [{ "required": ["kind"] }, { "required": ["not_built"] }] } },
+        { "required": ["not_built"], "not": { "anyOf": [{ "required": ["kind"] }, { "required": ["duplicate_of"] }] } }
+      ],
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "cited" } }, "required": ["kind"] }, "then": { "required": ["test"] } },
+        {
+          "if": { "properties": { "kind": { "enum": ["simple", "journey", "agent", "fuzz"] } }, "required": ["kind"] },
+          "then": { "required": ["surface", "expected"] }
+        }
+      ]
     }
   }
 }
