@@ -57,7 +57,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
-from typing import Any, TypeGuard
+from typing import Any, Literal, TypeGuard
 
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.part_schema import MakeBuy
@@ -66,7 +66,13 @@ from benchhand_contracts.quantity import unit_entry
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer, warning
 from benchhand_core.record.model import Assembly, Part, Record, as_json
-from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, Occurrence, too_large
+from benchhand_core.record.rules.assembly import (
+    TOO_LARGE,
+    ComposedPlacement,
+    Inventory,
+    Occurrence,
+    too_large,
+)
 from benchhand_core.record.rules.nesting import PARENT_UNKNOWN
 from benchhand_core.record.rules.pose import Quaternion, net_pose, rotate
 from benchhand_core.record.rules.roles import resolve_occurrences
@@ -172,6 +178,7 @@ class Tool:
     approach: Vec | None = None
     reach: Mapping[str, Any] | None = None
     envelope: Mapping[str, Any] | None = None
+    envelope_part: str | None = None  # the PN of a project part whose built geometry is the envelope (FR-053)
 
     @property
     def reach_known(self) -> bool:
@@ -436,6 +443,7 @@ def _tools(raw: Mapping[str, Any], where: str) -> tuple[Tool, ...]:
             approach=None if approach is None else _vector(approach, f"{at}/approach"),
             reach=_fact(entry, "reach"),
             envelope=_fact(entry, "envelope"),
+            envelope_part=_optional_text(entry, "envelope_part", at),
         )
         tools.append(tool)
     return tuple(tools)
@@ -2351,6 +2359,128 @@ def direction_frame_findings(
         return []
     found = (_direction_frame(op, inventory) for op in operations.items)
     return [finding for finding in found if finding is not None]
+
+
+# --------------------------------------------------------------------------- tool envelopes (FR-053, FR-054)
+
+ENVELOPE_PART_UNKNOWN = "assembly.envelope_part_unknown"
+ENVELOPE_CONFLICT = "assembly.envelope_conflict"
+
+
+Unplaced = Literal["incomplete_ancestry", "unresolved_part", "ambiguous_part", "unknown_unit"]
+
+
+@dataclass(frozen=True)
+class EnvelopePlacement:
+    """One `tool_access` entry's envelope placement: the step and the entry's index in that step's `tool_access`,
+    the operated occurrence's id, and its composed placement (outermost first; an empty chain is the identity).
+    `placement` is None, and `unplaced` says why, when the entry can't be placed: None means unknown, never the
+    identity. `occurrence` is empty then, unless the occurrence is known (an incomplete ancestry)."""
+
+    step: str
+    entry: int
+    tool: str
+    occurrence: str
+    placement: ComposedPlacement | None
+    unplaced: Unplaced | None = None
+
+
+def _envelope_entry_findings(op: AssemblyOperation, inventory: Inventory) -> list[Finding]:
+    """FR-053 on one step: each `tool_access` entry that cites a part the record doesn't hold, or both an
+    `envelope` and an `envelope_part`. Fixed text: the part number and the tool name stay out of it."""
+    found: list[Finding] = []
+    for number, tool in enumerate(tool for tool in op.tools if tool.declared):
+        if tool.envelope_part is not None and tool.envelope_part not in inventory.part_numbers:
+            at = pointer("operations", op.index, "tool_access", number, "envelope_part")
+            message = "the tool_access entry's envelope_part names no part of the record"
+            action = "name a part number the record holds, or use envelope"
+            found.append(
+                error(ENVELOPE_PART_UNKNOWN, ASSEMBLY, message, pointer=at, subject=op.id, action=action)
+            )
+        if tool.envelope_part is not None and tool.envelope is not None:
+            at = pointer("operations", op.index, "tool_access", number)
+            message = "the tool_access entry has both envelope and envelope_part"
+            action = "keep one of envelope and envelope_part"
+            found.append(
+                error(ENVELOPE_CONFLICT, ASSEMBLY, message, pointer=at, subject=op.id, action=action)
+            )
+    return found
+
+
+def envelope_findings(assembly: Mapping[str, Any], inventory: Inventory) -> list[Finding]:
+    """`assembly.envelope_part_unknown` and `assembly.envelope_conflict` (FR-053), in step order. Steps that can't
+    be normalized, or an inventory past the size budget, give none here: `validator_findings` reports them."""
+    if inventory.too_large:
+        return []
+    try:
+        operations = normalize(assembly)
+    except OperationsError:
+        return []
+    return [found for op in operations.items for found in _envelope_entry_findings(op, inventory)]
+
+
+def _operated(op: AssemblyOperation, state: AssemblyState, inventory: Inventory) -> Occurrence | Unplaced:
+    """The occurrence the step operates (FR-054); else why none.
+
+    A step that installs a unit operates the unit's base as `_unit_base` resolves it: a bench part that is a bare id
+    such as `mag-a` gives no base. Any other part is an occurrence reference."""
+    if op.installs_unit:
+        if op.part not in state.builds:
+            return "unknown_unit"
+        base_id = _unit_base(state, op.part)
+        base = None if base_id is None else inventory.occurrences.get(base_id)
+        return "unresolved_part" if base is None else base
+    found = inventory.resolve(op.part)
+    if isinstance(found, Occurrence):
+        return found
+    several = not op.part.startswith("@") and len(inventory.of(op.part)) > 1
+    return "ambiguous_part" if several else "unresolved_part"
+
+
+def _placed_entry(
+    op: AssemblyOperation, number: int, tool: Tool, operated: Occurrence | Unplaced, inventory: Inventory
+) -> EnvelopePlacement:
+    if isinstance(operated, str):
+        return EnvelopePlacement(op.id, number, tool.name, "", None, operated)
+    chain = inventory.placements.get(operated.id)
+    if chain is None or operated.id in inventory.incomplete_ancestry:
+        return EnvelopePlacement(op.id, number, tool.name, operated.id, None, "incomplete_ancestry")
+    return EnvelopePlacement(op.id, number, tool.name, operated.id, chain)
+
+
+def envelope_placements(assembly: Mapping[str, Any], inventory: Inventory) -> tuple[EnvelopePlacement, ...]:
+    """Each `tool_access` entry's operated occurrence and its placement in the assembly frame (FR-054).
+
+    Frame contract. A tool envelope's geometry is in the model frame of the step's operated part, its `part` or a
+    sub-build's base occurrence, at the engaged pose; a project-part envelope (`envelope_part`) is that part's
+    geometry in its own model frame, placed the same way. The engaged pose is where the geometry is authored
+    relative to the operated part, so it adds no transform. The placement returned is exactly the operated
+    occurrence's composed placement (FR-012) at its installed pose, taken from the inventory unchanged: a step's
+    `path` offsets and its `approach` (in the receiving part's model frame, as `direction` is) don't change it.
+    This function only returns it; the Phase 4 access check applies it to the geometry.
+
+    Fail closed: a refused inventory, or one past the size budget, gives no entries (`()`); so do steps that can't
+    be normalized; validate blocks those. Otherwise every declared `tool_access` entry comes back exactly once, and
+    `placement` None means unknown for any consumer, with `unplaced` the reason: `incomplete_ancestry` (a
+    subassembly above the operated occurrence names a missing parent, so its chain is partial), `unresolved_part`,
+    `ambiguous_part` (a bare PN placed several times) or `unknown_unit` (a sub-build id no step builds). An
+    unknown unit fails `assembly.sub_build_unknown`. The part-number and occurrence cases usually fail
+    `assembly.step_reference`; where a kind has its own part rule, that rule reports instead, as
+    `assembly.sub_build_part_kind` does for an `adjust` whose part names nothing and for a unit whose bench part is a
+    bare id."""
+    if inventory.refused:
+        return ()
+    try:
+        operations = normalize(assembly)
+    except OperationsError:
+        return ()
+    state = sequence(operations, inventory)
+    found: list[EnvelopePlacement] = []
+    for op in operations.items:
+        declared = [tool for tool in op.tools if tool.declared]
+        operated = _operated(op, state, inventory) if declared else "unresolved_part"
+        found += (_placed_entry(op, n, tool, operated, inventory) for n, tool in enumerate(declared))
+    return tuple(found)
 
 
 # --------------------------------------------------------------------------- access plan

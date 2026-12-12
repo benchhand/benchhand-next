@@ -2488,6 +2488,43 @@ def test_the_role_findings_quote_no_identity(lamp_arm: Path) -> None:
     assert all(f.subject is not None for f in findings)
 
 
+def test_validate_gives_the_tool_envelope_findings_at_the_entry_quoting_no_value(lamp_arm: Path) -> None:
+    """FR-053 through validate: a part the record holds is clean, an unknown one and an entry with both fields are
+    each one error at the entry."""
+    unknown_part, held = "LMP-9999", "LMP-0001"
+
+    def change(assembly: dict[str, Any]) -> None:
+        assembly["operations"][0]["tool_access"] = [
+            {"tool": "zq-driver", "envelope_part": held},
+            {"tool": "zq-driver", "envelope_part": unknown_part},
+            {
+                "tool": "zq-driver",
+                "envelope_part": held,
+                "envelope": {"status": "unknown", "reason": "not measured"},
+            },
+        ]
+
+    edit(lamp_arm, "assembly.yaml", change)
+    findings = validate(lamp_arm)
+    assert [(f.code, f.severity, f.pointer, f.subject) for f in findings] == [
+        (
+            "assembly.envelope_part_unknown",
+            Severity.error,
+            "/operations/0/tool_access/1/envelope_part",
+            "heat_set_base_bushing",
+        ),
+        (
+            "assembly.envelope_conflict",
+            Severity.error,
+            "/operations/0/tool_access/2",
+            "heat_set_base_bushing",
+        ),
+    ]
+    for finding in findings:
+        assert not {unknown_part, held, "zq-driver"} & set(finding.message.split())
+        assert unknown_part not in finding.message + (finding.action or "")
+
+
 # --------------------------------------------------------------------------- US4: a bench-built unit (spec 006)
 
 UNIT_STEPS = (

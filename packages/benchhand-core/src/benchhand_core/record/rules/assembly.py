@@ -79,6 +79,9 @@ class Inventory:
     # The id of each subassembly the first definitions' walk from the roots reaches, each after its parent. One on
     # or below a cycle of parent links is never reached.
     subassembly_order: tuple[str, ...] = ()
+    # The id of each occurrence whose `placements` chain is partial: a subassembly above it names a parent that no
+    # subassembly defines, so the chain stops short of the assembly frame (FR-054). Nesting reports the parent.
+    incomplete_ancestry: frozenset[str] = frozenset()
 
     @property
     def too_large(self) -> bool:
@@ -331,6 +334,19 @@ def _subassembly_chains(definitions: Mapping[str, Subassembly]) -> dict[str, Com
     return chains
 
 
+def _incomplete_subassemblies(
+    definitions: Mapping[str, Subassembly], chains: Mapping[str, ComposedPlacement]
+) -> frozenset[str]:
+    """The id of each subassembly whose chain stops short of the assembly frame: its parent names no subassembly,
+    or its parent's own chain is incomplete. `chains` is in the walk's order, so a parent is settled first."""
+    incomplete: set[str] = set()
+    for ident in chains:
+        parent = definitions[ident].parent
+        if parent is not None and (parent not in definitions or parent in incomplete):
+            incomplete.add(ident)
+    return frozenset(incomplete)
+
+
 def _occurrence_placements(
     assembly: Assembly, subassembly_of: Mapping[str, str], chains: Mapping[str, ComposedPlacement]
 ) -> dict[str, ComposedPlacement]:
@@ -426,6 +442,7 @@ def _build_inventory(
             message = f"@{raw.id} belongs to no subassembly"
             findings.append(_error("assembly.occurrence", message, "occurrences", index))
     chains = _subassembly_chains(first_definitions(assembly))
+    truncated = _incomplete_subassemblies(first_definitions(assembly), chains)
     placements = _occurrence_placements(assembly, group_of, chains)
     frames = _frames(Inventory(occurrences, known, placements=placements), parts)
     findings += frames
@@ -439,6 +456,7 @@ def _build_inventory(
         refused=refused,
         subassembly_of=group_of,
         placements=placements,
+        incomplete_ancestry=frozenset(o for o, s in group_of.items() if s in truncated and o in placements),
         subassembly_order=tuple(chains),
     )
     return built, findings
