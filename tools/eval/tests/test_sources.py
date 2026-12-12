@@ -181,6 +181,27 @@ def test_sources_a_quoted_history_note_ends_at_its_closing_quote(tmp_path: Path)
         assert spec_by_id(tmp_path)["S001-FR-001"]["source"]["text_sha256"] != before["text_sha256"]
 
 
+@pytest.mark.parametrize(
+    ("note", "after"),
+    [
+        ('History: "MUST NOT change the others" held\n  without that condition.', ""),
+        (
+            'History: "MUST report "not compared" when a side has none". (Source: a test.)',
+            "(Source: a test.)",
+        ),
+        ('History: "and a stray file", for both modes. (Source: a test.)', "(Source: a test.)"),
+        ('History: "One old sentence." and "A second. Old sentence." (Source: C1.)', "(Source: C1.)"),
+        ('History: "Old words (FR-045)." Current words.', "Current words."),
+    ],
+)
+def test_sources_a_history_note_ends_at_its_sentence_outside_quotes(
+    tmp_path: Path, note: str, after: str
+) -> None:
+    write_spec(tmp_path, f"## Requirements\n\n- **FR-001**: Current rule. {note}\n")
+    text = spec_by_id(tmp_path)["S001-FR-001"]["source"]["text"]
+    assert text == " ".join(f"**FR-001**: Current rule. {after}".split())
+
+
 def test_sources_reordering_two_edge_cases_changes_their_ids(tmp_path: Path) -> None:
     write_spec(tmp_path)
     first = {i for i in spec_by_id(tmp_path) if "EDGE" in i}

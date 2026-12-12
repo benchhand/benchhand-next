@@ -38,9 +38,11 @@ _SCENARIO = re.compile(r"^(\d+)\. (\*\*Given\*\*.*)")
 _REQUIREMENT = re.compile(r"^- (\*\*((?:FR|SC)-\d{3})\*\*.*)")
 _BULLET = re.compile(r"^\s*- (.*)")
 _EDGE_CASES = "Edge Cases"
-_HISTORY_NOTE = re.compile(r'History: "[^"]*"\.?|History:.*?(?=\n\s*- |\n\s*\n|\Z)', re.DOTALL)
-"""A quoted History note ends at its closing quote and an optional full stop. An unquoted one runs to the next list item, the next blank line
-or the end of its block."""
+_HISTORY = "History:"
+_BREAK = re.compile(r"\n\s*(?:- |\n)")
+"""A blank line or the next list item ends a History note wherever it is."""
+_SENTENCE_END = re.compile(r'\.("?)(?=\s+[A-Z(]|\s*$)')
+"""A full stop, with the closing quote after it, before a capital, an opening bracket or the end of the text."""
 
 
 class InventoryError(Exception):
@@ -141,8 +143,26 @@ def normalise(text: str) -> str:
 def cut_history(raw: str) -> str:
     """The text without its History notes, which is where an item's old wording lives; whitespace collapsed.
 
-    The note goes with or without a `Superseded by` marker before it, so the later current lines stay."""
-    return normalise(_HISTORY_NOTE.sub("", raw))
+    The note goes with or without a `Superseded by` marker before it, and the current text after it stays."""
+    kept: list[str] = []
+    rest = raw
+    while (start := rest.find(_HISTORY)) >= 0:
+        kept.append(rest[:start])
+        rest = rest[start + _history_note_length(rest[start:]) :]
+    kept.append(rest)
+    return normalise("".join(kept))
+
+
+def _history_note_length(note: str) -> int:
+    """How far a note that starts with `History:` runs: to its first sentence end outside a quote, or to a blank
+    line or the next list item, whichever comes first."""
+    stop = _BREAK.search(note)
+    limit = stop.start() if stop else len(note)
+    for end in _SENTENCE_END.finditer(note, 0, limit):
+        quotes = note.count('"', 0, end.start()) + len(end.group(1))
+        if quotes % 2 == 0:
+            return end.end()
+    return limit
 
 
 def blocks(text: str) -> Iterator[Block]:
