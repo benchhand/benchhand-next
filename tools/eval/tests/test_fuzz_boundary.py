@@ -326,3 +326,37 @@ def test_an_example_the_cap_cut_short_is_left_unspent_with_no_draft(
     report = cell.budget.report()
     assert (report["counted"], report["incomplete"], report["unspent"], report["capped"]) == (0, 0, 25, True)
     assert (cell.failures, written) == ([], [])
+
+
+@dataclass
+class CrashThenCutTwin:
+    """The primary call crashes; the O6 twin call outlasts what is left of the cap and is killed there."""
+
+    deadline: Deadline
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, Any]:
+        if project.name != "twin":
+            return clean_run(CRASH), ERROR_ENVELOPE
+        time.sleep(self.deadline.left())
+        return ContainedRun(Breach.deadline, deadline_seconds, 0, b"", b"", 0), None
+
+
+def test_a_crash_seen_before_the_cap_cut_the_twin_is_saved_with_its_draft(
+    tmp_path: Path, copies: ProjectCopies
+) -> None:
+    deadline = Deadline.after(0.5)
+    cell = call_cell(CrashThenCutTwin(deadline), copies, deadline=deadline)
+
+    cell.generate(st.just({}))
+    written = cell.finish(tmp_path / "round")
+
+    assert [path.parent.name for path in written] == ["F1", "findings"]
+    reproducer = json.loads(written[0].read_text())
+    assert reproducer["signature"] == {"oracle": "O1", "cause": "KeyError", "site": "benchhand_core/a.py:f"}
+    assert reproducer["reproducers"] == [
+        {"case_id": "F1/recheck.verify/valid", "input": {}, "seed": 0, "twin": True, "reruns": None}
+    ]
+    report = cell.budget.report()
+    assert (report["counted"], report["incomplete"], report["unspent"], report["capped"]) == (0, 0, 25, True)

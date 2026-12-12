@@ -304,3 +304,23 @@ def test_every_target_replays_its_committed_corpus_before_any_target_replays_its
         A_CELL: (1, 0),
         f2_cell: (0, 1),
     }
+
+
+def test_the_cap_passing_during_triage_keeps_the_input_as_found_with_no_rerun(tmp_path: Path) -> None:
+    probes: list[Any] = []
+
+    def check(value: Any, index: int) -> Judged:
+        if cell.generated:
+            probes.append(value)
+            if len(probes) == 2:
+                cell.deadline = Deadline(time.monotonic() - 1.0)
+        return judged(index, failed=True)
+
+    cell = cell_of(BudgetCounter(), CELL, 1, check)
+    cell.generate(st.just([1, 2, 3, 4]))
+
+    written = cell.finish(tmp_path)
+
+    assert len(probes) == 2
+    reproducer = json.loads(written[0].read_text())["reproducers"][0]
+    assert (reproducer["input"], reproducer["reruns"]) == ([1, 2, 3, 4], None)

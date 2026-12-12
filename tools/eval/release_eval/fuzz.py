@@ -258,16 +258,22 @@ class FuzzCell:
         if source is ExampleSource.generated and self._cut_by_cap(index, judged):
             self.budget.capped = True
             self.sources.append(ExampleSource.skipped)
+            self._record_failure(judged, value, index)
             raise CapReached
         self.sources.append(source)
         self.budget.record(source, self.applicable(index), judged.results)
         if source is ExampleSource.generated:
             self.generated += 1
-        if judged.failure is not None and source is not ExampleSource.shrink:
+        if source is not ExampleSource.shrink:
+            self._record_failure(judged, value, index)
+        return judged
+
+    def _record_failure(self, judged: Judged, value: Any, index: int) -> None:
+        """Keep a failure the example showed, also when the cap cut the rest of it short."""
+        if judged.failure is not None:
             sampled = index % O6_SAMPLE_EVERY == 0
             failure = dataclasses.replace(judged.failure, input=value, seed=self.seed, twin=sampled)
             self.failures.append((failure, judged.detail))
-        return judged
 
     def _cut_by_cap(self, index: int, judged: Judged) -> bool:
         """The cap passed during the example and left an applicable oracle unobserved."""
@@ -300,19 +306,21 @@ class FuzzCell:
 
     def finish(self, round_dir: Path) -> list[Path]:
         """Shrink each crash class's first input and write its reproducer and finding draft under the round's
-        folder. Past the cap there is no shrink and no rerun: the input is kept as found. Gives the files
-        written; none when the cell found no failure."""
+        folder. The cap is checked before each shrink probe and rerun: once it has passed, the input is kept as
+        found, with no rerun result. Gives the files written; none when the cell found no failure."""
         first: dict[str, tuple[Failure, str]] = {}
         for failure, detail in self.failures:
             first.setdefault(failure.crash_class.digest, (failure, detail))
         classes = CrashClasses()
         for failure, _ in first.values():
-            if self.deadline is not None and self.deadline.passed:
+            reproduces = self._reproduces(failure)
+            try:
+                shrunk = shrink_json(failure.input, reproduces)
+                reruns = rerun(partial(reproduces, shrunk))
+            except CapReached:
                 classes.add(failure)
                 continue
-            reproduces = self._reproduces(failure)
-            shrunk = shrink_json(failure.input, reproduces)
-            classes.add(dataclasses.replace(failure, input=shrunk), rerun(partial(reproduces, shrunk)))
+            classes.add(dataclasses.replace(failure, input=shrunk), reruns)
         reproducers = classes.write(round_dir / "corpus")
         drafts = [
             write_finding_draft(round_dir, path, self.cell, first[path.stem][1]) for path in reproducers
@@ -321,6 +329,8 @@ class FuzzCell:
 
     def _reproduces(self, failure: Failure) -> Callable[[Any], bool]:
         def reproduces(value: Any) -> bool:
+            if self.deadline is not None and self.deadline.passed:
+                raise CapReached
             found = self.run(value, ExampleSource.shrink, twin=failure.twin).failure
             return found is not None and found.crash_class == failure.crash_class
 
