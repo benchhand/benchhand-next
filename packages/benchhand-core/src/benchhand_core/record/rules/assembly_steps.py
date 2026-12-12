@@ -401,7 +401,8 @@ def _acceptance(raw: Mapping[str, Any], where: str) -> tuple[str | None, tuple[s
     acceptance = raw.get("acceptance")
     if acceptance is None:
         return None, ()
-    if not isinstance(acceptance, Mapping) or acceptance.get("kind") not in ACCEPTANCE:
+    kind = acceptance.get("kind") if isinstance(acceptance, Mapping) else None
+    if not isinstance(kind, str) or kind not in ACCEPTANCE:
         raise OperationsError(f"{where}/acceptance needs kind {'|'.join(ACCEPTANCE)}")
     names = acceptance.get("features")
     if (
@@ -420,7 +421,10 @@ def _acceptance(raw: Mapping[str, Any], where: str) -> tuple[str | None, tuple[s
 def _tools(raw: Mapping[str, Any], where: str) -> tuple[Tool, ...]:
     """The plain `tools` names, then each `tool_access` entry (assembly_operations.py:310)."""
     tools = [Tool(name, declared=False) for name in _names(raw, "tools", where)]
-    for number, entry in enumerate(raw.get("tool_access") or []):
+    entries = raw.get("tool_access") or []
+    if not isinstance(entries, list):
+        raise OperationsError(f"{where}/tool_access must be a list")
+    for number, entry in enumerate(entries):
         at = f"{where}/tool_access/{number}"
         if not isinstance(entry, Mapping):
             raise OperationsError(f"{at} must be a mapping")
@@ -2227,9 +2231,13 @@ class DeclaredInterference:
 
 
 def _unit_base(state: AssemblyState, unit: str) -> str | None:
-    """The base occurrence of the sub-build `unit`, as the build state resolves it (FR-021), else None."""
+    """The base occurrence of the sub-build `unit`, as the build state resolves it (FR-021), else None. A base its
+    bench step names comes only from a resolved occurrence reference: a bench part that is a bare id such as `mag-a`
+    is never resolved, so it gives no base, even when an occurrence has that id."""
     build = state.builds.get(unit)
-    return None if build is None else build.base
+    if build is None or any(op.names_unit or op.id in state.unresolved for op in build.benches[:1]):
+        return None
+    return build.base
 
 
 def _interference_pair(
@@ -2248,7 +2256,7 @@ def _interference_pair(
 
 
 def declared_interference(
-    assembly: Mapping[str, Any], inventory: Inventory
+    assembly: Mapping[str, Any], inventory: Inventory, facts: BuildFacts | None = None
 ) -> tuple[DeclaredInterference, ...]:
     """The occurrence pairs whose interference the steps declare, in step order (spec 006 FR-030): each `heat_set`
     step's `part` and `into`. A sub-build id as the part stands for its unit's base occurrence (the unit's `Build.base`).
@@ -2262,11 +2270,13 @@ def declared_interference(
     inventory gives no pair either; its bench step's `assembly.bench_misplaced` blocks the one case a record can state.
     A unit whose base isn't among the occurrences its first install moved gives none either (an earlier step of the
     sub-build disassembled the base): validate blocks it with `assembly.sub_build_base_absent` at the installing step.
+    `facts` gives the existing occurrences, as validate gives them to `sequence`: an existing base is never moved, so
+    its unit gives no pair, and validate blocks it with `existing.base`.
     The Phase 4 interference check (spec 31) reads the pairs beside the interface fits (RULE-39)."""
     if inventory.refused:
         return ()
     try:
-        state = sequence(normalize(assembly), inventory)
+        state = sequence(normalize(assembly), inventory, facts.existing if facts is not None else frozenset())
     except OperationsError:
         return ()
     pairs = (_interference_pair(step, state, inventory) for step in state.steps)

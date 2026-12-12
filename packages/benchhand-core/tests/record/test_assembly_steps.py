@@ -2105,8 +2105,8 @@ def interference(
 ) -> list[tuple[str, str, str]]:
     """The declared pairs of `steps` as (step, part, into), each occurrence by the PN or id it was placed under."""
     record = record or unit_record()
-    placed, _ = placed_and_facts(record)
-    found = ops.declared_interference({"operations": steps}, placed)
+    placed, facts = placed_and_facts(record)
+    found = ops.declared_interference({"operations": steps}, placed, facts)
     return [(pair.step, pair.part, pair.into) for pair in found]
 
 
@@ -2133,6 +2133,38 @@ def test_declared_interference_resolves_a_sub_build_part_to_the_units_base() -> 
     """FR-021, FR-030: a sub-build id as the part stands for the unit's base occurrence, the bench step's part."""
     steps = [BENCH, bond("mag-a"), heat_set("hanger")]
     assert interference(steps) == [("heat-set", HANGER, HOUSING)]
+
+
+@pytest.mark.parametrize(
+    ("base", "expected"),
+    [
+        pytest.param("@mag-a", [("heat-set", "mag-a", HOUSING)], id="an @ reference"),
+        pytest.param("mag-a", [], id="a bare id"),
+    ],
+)
+def test_declared_interference_takes_a_bench_base_only_from_a_resolved_reference(
+    base: str, expected: list[tuple[str, str, str]]
+) -> None:
+    """FR-021, FR-030: a bench part `@mag-a` resolves to the occurrence, so the unit's heat_set declares the pair; a
+    bare `mag-a` is never resolved, so it gives no base and no guessed pair, though an occurrence has that id."""
+    steps = [{**BENCH, "part": base}, bond("mag-b"), heat_set("hanger")]
+    assert interference(steps) == expected
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        pytest.param(
+            {"acceptance": {"kind": ["flush"], "features": ["top_end"]}}, id="acceptance kind a list"
+        ),
+        pytest.param({"tool_access": 1}, id="tool_access not a list"),
+    ],
+)
+def test_declared_interference_gives_none_for_a_field_of_the_wrong_shape(malformed: dict[str, Any]) -> None:
+    """Fail closed: a step field of the wrong shape is a normalize error, so the reader gives no pair, though the
+    same step with its fields well formed gives one."""
+    assert interference([heat_set("@mag-a")]) == [("heat-set", "mag-a", HOUSING)]
+    assert interference([{**heat_set("@mag-a"), **malformed}]) == []
 
 
 def nested_too_deep(record: dict[str, Any]) -> None:
@@ -2265,6 +2297,19 @@ def test_an_existing_base_is_refused_once_by_existing_base_not_base_absent() -> 
     assert ops.SUB_BUILD_BASE_ABSENT not in codes(report)
 
 
+def test_declared_interference_gives_none_for_a_unit_on_an_existing_base() -> None:
+    """FR-007, FR-030: the reader reads the existing occurrences as validate does, so the existing mount as the
+    hanger's bench base is never moved, and the unit's heat_set declares no pair against it."""
+    steps = [{**BENCH, "part": MOUNT}, bond("mag-a"), bond("mag-b"), heat_set("hanger")]
+    record = mounted(in_hanger=True)
+    assert ops.EXISTING_BASE in codes(existing_order(steps, record), "bench-hanger")
+    assembly = Assembly.model_validate(record)
+    parts = {MOUNT: existing_part(MOUNT)}
+    placed, _ = inventory(assembly, parts)
+    facts = ops.build_facts(assembly, parts, placed)
+    assert ops.declared_interference({"operations": steps}, placed, facts) == ()
+
+
 def test_a_base_disassembled_under_its_installed_unit_gives_base_removed() -> None:
     steps = [*unit_steps(), take_off("drop-base", HANGER)]
     report = order(steps)
@@ -2361,11 +2406,11 @@ def found_by_validate(root: Path, code: str) -> list[tuple[Severity, str | None,
     return [(item.severity, item.subject, item.message) for item in validate(root) if item.code == code]
 
 
-def arm_interference(root: Path) -> tuple[ops.DeclaredInterference, ...]:
-    """`declared_interference` on the record's own assembly.yaml."""
+def arm_pairs(root: Path) -> list[tuple[str, str, str]]:
+    """`declared_interference` on the record's own assembly.yaml, as (step, part, into)."""
     document = yaml.safe_load((root / documents.ASSEMBLY.path).read_text(encoding="utf-8"))
     placed, _ = inventory(Assembly.model_validate(document), {})
-    return ops.declared_interference(document, placed)
+    return [(pair.step, pair.part, pair.into) for pair in ops.declared_interference(document, placed)]
 
 
 def test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_set_install(
@@ -2374,18 +2419,20 @@ def test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_se
     """FR-024, FR-030 through the public validate: the arm unit installed by a heat_set is clean, then the unit's
     base is disassembled first and validate gives `assembly.sub_build_base_absent` at the install, while
     `declared_interference` gives that step no pair, and still gives the record's other heat_sets theirs."""
+    others = [
+        ("heat_set_head_bushing", "LMP-0009", "LMP-0004"),
+        ("heat_set_socket_insert", "LMP-0010", "LMP-0004"),
+        ("heat_set_base_bushing", "LMP-0008", "LMP-0001"),
+    ]
     us4_record(lamp_arm)
     edit(lamp_arm, "assembly.yaml", install_arm_by(HEAT_SET_ARM))
     assert errors_of(lamp_arm) == []
-    before = arm_interference(lamp_arm)
-    assert ARM_INSTALL in {pair.step for pair in before}
+    assert arm_pairs(lamp_arm) == [*others, (ARM_INSTALL, ARM_BASE, "LMP-0001")]
     edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=True))
-    assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_ABSENT) == [
+    assert found_by_validate(lamp_arm, "assembly.sub_build_base_absent") == [
         (Severity.error, ARM_INSTALL, BASE_ABSENT_TEXT)
     ]
-    expected = tuple(pair for pair in before if pair.step != ARM_INSTALL)
-    assert expected
-    assert arm_interference(lamp_arm) == expected
+    assert arm_pairs(lamp_arm) == others
 
 
 def test_validate_gives_base_absent_for_a_place_install(lamp_arm: Path) -> None:
@@ -2394,7 +2441,7 @@ def test_validate_gives_base_absent_for_a_place_install(lamp_arm: Path) -> None:
     us4_record(lamp_arm)
     assert errors_of(lamp_arm) == []
     edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=True))
-    assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_ABSENT) == [
+    assert found_by_validate(lamp_arm, "assembly.sub_build_base_absent") == [
         (Severity.error, ARM_INSTALL, BASE_ABSENT_TEXT)
     ]
 
@@ -2407,6 +2454,6 @@ def test_validate_gives_base_removed_for_the_base_of_an_installed_unit_with_memb
     us4_record(lamp_arm)
     assert errors_of(lamp_arm) == []
     edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=False))
-    assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_REMOVED) == [
+    assert found_by_validate(lamp_arm, "assembly.sub_build_base_removed") == [
         (Severity.error, DROP_ARM_BASE["id"], BASE_REMOVED_TEXT)
     ]

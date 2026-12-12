@@ -109,7 +109,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.sub_build_nested` | error | a unit installed into another open sub-build | FR-023 |
 | `assembly.sub_build_part_kind` | error | a sub-build id as the `part` of a kind other than `place` or a joining kind | FR-024 |
 | `assembly.sub_build_joint_end` | error | a joining step whose `part` is a sub-build id, and whose joint's part end isn't the unit's base occurrence | FR-024 |
-| `assembly.sub_build_base_absent` | error | a step installs a unit whose base occurrence isn't among the occurrences its install moves (an earlier step of the sub-build disassembled it, or the unit has no base) | FR-024, bhn-gh8m (lead ruling 2026-12-04) |
+| `assembly.sub_build_base_absent` | error | the first install of a unit whose base occurrence isn't among the occurrences that install moves (an earlier step of the sub-build disassembled it, or the unit has no base). A repeat install is `assembly.installed_twice`, and an existing base is `existing.base` | FR-024, bhn-gh8m (lead ruling 2026-12-04) |
 | `assembly.sub_build_base_removed` | error | a `disassemble` step whose part is the base of a unit an earlier step installed, while another occurrence that install moved is still in place | FR-024, bhn-gh8m (lead ruling 2026-12-04) |
 | `assembly.customer_group` | error | an existing part whose context group resolves to `mounting` or `neighbours`, stated or inherited | FR-042 |
 | `assembly.envelope_part_unknown` | error | a `tool_access` `envelope_part` that names no part of the record | FR-053 |
