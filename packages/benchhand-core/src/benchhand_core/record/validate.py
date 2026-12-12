@@ -59,10 +59,11 @@ BOM_CHECK = "BOM check"
 
 
 def _build_facts(read: RecordRead, placed: Inventory) -> assembly_steps.BuildFacts | None:
-    """The roles and subassemblies the bench rules read; none from a refused inventory, which gives no build state."""
+    """The roles, subassemblies and interface ends the build and place rules read; none from a refused inventory,
+    which gives no build state."""
     if read.assembly is None or placed.refused:
         return None
-    return assembly_steps.build_facts(read.assembly, read.parts, placed)
+    return assembly_steps.build_facts(read.assembly, read.parts, placed, read.interfaces)
 
 
 def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
