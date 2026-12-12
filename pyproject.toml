@@ -118,6 +118,7 @@ ignore_decorators = [
 ]
 ignore_names = [
   "model_config",       # read by pydantic
+  "__getattr__",        # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
   "exc_type",           # the arguments of __exit__
   "exc",
   "tb",
