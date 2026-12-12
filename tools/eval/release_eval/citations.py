@@ -7,14 +7,17 @@
 A test cites a requirement as ``spec NNN, FR-MMM`` or ``NNN FR-MMM``, an issue of the register as ``IR-NNN``, and a
 prototype test module by its path under ``reference/skills/``; a bare ``FR-MMM`` takes the spec named last
 before it in the same test, or else the one spec its module docstring names. A range ``FR-018 to FR-027`` cites
-each requirement in it. A citation in a test function proposes that test; one in a module-level comment proposes
+each requirement in it. Only comments and docstrings cite: an id in any other string is test data, not what the
+test proves. A citation in a test function proposes that test; one in a module-level comment proposes
 the next test of the file, and one in the module docstring proposes the module. A proposal counts only once a lane
 writes it into a bindings file."""
 
 from __future__ import annotations
 
 import ast
+import io
 import re
+import tokenize
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,7 +72,7 @@ def find_citations(root: Path, path: Path) -> list[Citation]:
     starts = _line_starts(text)
     citations = []
     spec_by_unit: dict[_Unit | int, str] = {}
-    for match in _TOKEN.finditer(text):
+    for match in _TOKEN.finditer(_prose(text, tree, starts)):
         line = _line_of(starts, match.start())
         unit = next((u for u in units if u.start <= line <= u.end), None)
         key: _Unit | int = unit if unit is not None else line
@@ -79,6 +82,23 @@ def find_citations(root: Path, path: Path) -> list[Citation]:
         test = unit.test if unit is not None else _next_test(tests, line, module)
         citations += [Citation(id_, test, line) for id_ in _item_ids(match, spec_by_unit.get(key) or default)]
     return citations
+
+
+def _prose(text: str, tree: ast.AST, starts: list[int]) -> str:
+    """`text` with everything but its comments and docstrings blanked, so offsets and lines stay where they are."""
+    docstrings = {
+        (node.body[0].lineno, node.body[0].col_offset)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+        and ast.get_docstring(node, clean=False) is not None
+    }
+    prose = [char if char == "\n" else " " for char in text]
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type == tokenize.COMMENT or (token.type == tokenize.STRING and token.start in docstrings):
+            first = starts[token.start[0] - 1] + token.start[1]
+            last = starts[token.end[0] - 1] + token.end[1]
+            prose[first:last] = text[first:last]
+    return "".join(prose)
 
 
 def _item_ids(match: re.Match[str], spec: str | None) -> list[str]:

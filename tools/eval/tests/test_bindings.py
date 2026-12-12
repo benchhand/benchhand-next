@@ -320,6 +320,33 @@ def test_bindings_the_proposer_finds_every_citation_of_a_fixture_test_file(tmp_p
     assert found == FIXTURE_CITATIONS
 
 
+DATA_ONLY_TEST_FILE = """\
+import pytest
+
+ISSUE = "IR-004"
+
+
+def helper() -> dict:
+    return {"id": "IR-005", "see": "spec 001 FR-001"}
+
+
+@pytest.mark.parametrize("ref", ["FR-002", "reference/skills/cad-flow/tests/test_setup.py"])
+def test_data(ref: str) -> None:
+    assert f"{ISSUE} spec 001, FR-001" and ref and helper()["id"] == "IR-005"
+"""
+"""Ids only as test data: in constants, dict values, parametrize arguments and f-strings, never in a comment or
+a docstring."""
+
+
+def test_bindings_an_id_only_inside_a_string_literal_gives_no_proposal(root: Path) -> None:
+    path = root / "tests/test_data_only.py"
+    path.parent.mkdir()
+    path.write_text(DATA_ONLY_TEST_FILE, encoding="utf-8")
+    gap = [make_item(id_, Origin("register", "r.yaml", 1, id_[2:]), id_) for id_ in ("R-IR-004", "R-IR-005")]
+    assert find_citations(root, path) == []
+    assert propose_citations(root, [*items_of(root), *gap]) == {}
+
+
 def test_bindings_a_proposal_is_one_per_item_and_known_items_only(root: Path) -> None:
     path = root / "tests/test_fixture.py"
     path.parent.mkdir()

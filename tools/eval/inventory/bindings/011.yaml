@@ -633,8 +633,13 @@
   bound_sha256: df9a7a8f96143f2558bf52ba3d51f66d3817db81313b41708d25f428369041f1
 
 - id: S011-FR-026
-  kind: cited
-  test: packages/benchhand-core/tests/middleware/test_validation_step.py::test_every_invalid_fixture_of_every_input_contract_gives_one_finding_per_violation
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A step MUST refuse by returning an envelope: status
+      `error` with findings for bad input, or status `refused` with
+      a reason and at least one next action for an out-of-order
+      call. A step MUST NOT refuse by raising an error to the transport.'
   bound_sha256: ac93f232b977a6925a0f14fe22238b7429144fca2f28d561ae9ca3f89e332356
 
 - id: S011-FR-027
@@ -737,12 +742,12 @@
 
 - id: S011-FR-043
   kind: cited
-  test: packages/benchhand-core/tests/middleware/test_allowlists.py::test_no_input_contract_in_the_registry_declares_a_credential_field
+  test: packages/benchhand-core/tests/middleware/test_validation_step.py::test_every_invalid_fixture_of_every_input_contract_gives_one_finding_per_violation
   bound_sha256: b1ec187fe638013d60f59da5d9ae0bf0d147c2193be24e1e707b63398fcf7405
 
 - id: S011-FR-044
   kind: cited
-  test: packages/benchhand-core/tests/middleware/test_audit_step.py::test_each_call_refused_and_failed_included_writes_one_line_with_its_final_status
+  test: packages/benchhand-core/tests/middleware/test_allowlists.py
   bound_sha256: d52fcd6b1a6a8b7e48fe30fbf1c8f6670991798f46897bb7e21bf04745596c05
 
 - id: S011-FR-045
@@ -767,7 +772,7 @@
 
 - id: S011-FR-049
   kind: cited
-  test: packages/benchhand-core/tests/middleware/test_allowlists.py::test_no_input_contract_in_the_registry_declares_a_credential_field
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_known_tools_stamp_holds_its_name_version_contracts_and_digest
   bound_sha256: 3b49a48f2b7eceb9cefa2fc6d5fd4029d6b30d89d03cc7ad95dc38ddac86c020
 
 - id: S011-FR-050
@@ -846,7 +851,7 @@
 
 - id: S011-FR-060
   kind: cited
-  test: tests/test_call_path_imports.py::test_no_public_registry_attribute_returns_a_body
+  test: packages/benchhand-core/tests/api/test_chain_acceptance.py
   bound_sha256: 591d284f0e210f35503149b0149493a0ad160d76910c734deea4287cc00993bc
 
 - id: S011-FR-061
@@ -891,7 +896,7 @@
 
 - id: S011-FR-069
   kind: cited
-  test: packages/benchhand-core/tests/config/test_retired_keys.py::test_a_retired_key_in_the_user_file_warns_at_its_line
+  test: packages/benchhand-core/tests/middleware/test_dispatch.py
   bound_sha256: f01e199c00e6e96a050d1a698e2521996b650de5e1d0db3722124f7450dce51b
 
 - id: S011-FR-070

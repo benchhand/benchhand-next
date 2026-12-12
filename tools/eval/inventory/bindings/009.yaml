@@ -1135,7 +1135,7 @@
 
 - id: S009-FR-065
   kind: cited
-  test: packages/benchhand/tests/test_cli_exit_codes.py::test_a_pinned_manifest_in_the_users_file_is_reported_as_loading_by_its_path
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_an_unreadable_config_file_refuses_the_command_and_never_takes_the_defaults
   bound_sha256: 5d3dff170c83ee1aa82d70d12e47630c555f56937e0a8c16e16afc3625366b5e
 
 - id: S009-FR-066

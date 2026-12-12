@@ -10,38 +10,67 @@
 # yamllint disable rule:line-length
 ---
 - id: R-IR-001
-  kind: cited
-  test: tests/test_capability_specs.py::test_the_fixture_holds_together
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A gate test where a process-check fail settled by
+      an approved waiver bound to the bundle does not block, and
+      the same fail without it does.
   bound_sha256: 29a9058bf83fd00d8b1f7771c88eb8b36548c8f52bfc1dacf9dcd3f86a6b74a2
 
 - id: R-IR-002
-  kind: cited
-  test: tests/test_capability_specs.py::test_the_fixture_holds_together
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A checks-process test where a part placed twice
+      with no operations is unknown at layout and fails only once
+      operations are due.
   bound_sha256: 15e2ea5655cdd7b4a293b47360034a6dd57020e271efd3a10b64358b790e9ea6
 
 - id: R-IR-003
-  kind: cited
-  test: tests/test_capability_specs.py::test_the_fixture_holds_together
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: The port survey's tests, where the BOM and product.step
+      leave an existing part out, the scene and the sweep keep it,
+      it has no purchase obligations, and a range is checked at
+      both ends.
   bound_sha256: a8a3f5d2aad2fad1c8d94b48ebe43174033d46daf4ce7312e7ac0e2602141051
 
 - id: R-IR-004
-  kind: cited
-  test: tests/test_capability_specs.py::test_the_fixture_holds_together
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: None needed.
   bound_sha256: d62010afead1ce5fe72791472e4dd7cb774b1ac52d5f2b8e9491ddafb80e940a
 
 - id: R-IR-005
-  kind: cited
-  test: tests/test_capability_specs.py::test_a_joined_phase_2_entry_the_spec_doesnt_list_is_a_problem
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: The port survey's PR 334 tests, plus a migrate fixture
+      where a record using the local bench kind becomes a sub-build.
   bound_sha256: 7c2ddfac6b98d37e5404e151a77777766967c12696ab5c2dfc5636ca1f4bc739
 
 - id: R-IR-006
-  kind: cited
-  test: tests/test_capability_specs.py::test_an_entry_of_another_phase_or_path_is_not_joined
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Contract examples with instructions validate; an
+      access test where a hand-only step is not_applicable with
+      coverage text, and every tool designation the tool emits is
+      read back.
   bound_sha256: 7de8e1572bdc931e97534d7cce5107eda4112a1847ec112cb73d30c6811f6372
 
 - id: R-IR-007
-  kind: cited
-  test: tests/test_capability_specs.py::test_an_entry_of_another_phase_or_path_is_not_joined
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Record tests where a delivered place step without
+      retained_by, or naming a step that isn't a later joint, is
+      refused, a non-delivered one validates without it, and the
+      retaining joint's change makes the placed part's evidence
+      stale.
   bound_sha256: 2aa9ba120a685e01db6be5e45b531b96a22311b104bf49f424b3ee80c0bcbe7f
 
 - id: R-IR-008

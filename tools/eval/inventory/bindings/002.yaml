@@ -555,7 +555,7 @@
 
 - id: S002-FR-008
   kind: cited
-  test: tests/test_contracts_gen_cel.py::test_profile_of_each_shipped_scope_validates_and_holds_its_descriptor_set_hash
+  test: tests/test_contracts_gen_cel.py
   bound_sha256: 1a9e2d471157c1feb39f0773efb302b36af9e6337d0894cb1d92fd06ce931302
 
 - id: S002-FR-009
@@ -565,7 +565,7 @@
 
 - id: S002-FR-010
   kind: cited
-  test: tests/test_contracts_gen_cel.py::test_canonical_vector_reproduced_by_the_host
+  test: tests/test_contracts_gen_cel.py
   bound_sha256: f22d0dbcadec677e1d2c80ea1f9f1b5fc422cdbba648055ef129696cbfc1da69
 
 - id: S002-FR-011
