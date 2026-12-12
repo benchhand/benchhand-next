@@ -54,17 +54,19 @@ def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp
     log = read_log(root / "log.jsonl")
     assert _kinds(log) == [
         "launch",
+        "call_start",
         "call",
         "host_end",
         "gate_wait",
         "reply",
         "resume",
+        "call_start",
         "call",
         "host_end",
         "end",
         "sentinel",
     ]
-    assert log[4] == {
+    assert log[5] == {
         "kind": "reply",
         "gate": "variant",
         "text": "Approved: go with this concept.",
@@ -254,8 +256,11 @@ def test_the_host_check_names_a_host_that_lists_its_own_tools_and_loses_its_sess
     )
 
 
-def test_the_host_check_needs_the_resumed_session_to_answer_the_reply(tmp_path: Path) -> None:
-    setup = _setup(tmp_path, {"launch": [], "resume": [], "resume_answer": "All done: the bracket is added."})
+def test_the_host_check_needs_the_resumed_session_to_answer_the_reply_it_was_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": []})
+    monkeypatch.setattr("release_eval.agent_runner.CHECK_REPLY", "Please carry on.")
 
     check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
 
@@ -350,3 +355,28 @@ def test_the_documented_relative_invocation_runs_from_the_caller_s_folder(
     assert (code, capsys.readouterr().out) == (1, "A01: incomplete (claude 1 fail)\n")
     log = read_log(round_folder / "agents" / "A01" / "claude" / "run-1" / "log.jsonl")
     assert [entry["kind"] for entry in log if entry["kind"] in ("call", "end")] == ["call", "end"]
+
+
+def test_a_zero_exit_host_that_prints_a_traceback_fails_o1(tmp_path: Path) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["inspect"], "resume": [], "traceback": True})
+
+    judgement = run_agent(task, PROFILES["claude"], setup.scratch_root / "run", setup)
+
+    o1 = next(result for result in judgement.checks if result.check.value == "O1")
+    assert (judgement.status, o1.outcome, o1.detail) == (
+        RunStatus.failed,
+        Outcome.failed,
+        "a traceback in the host's output",
+    )
+    assert "Traceback" not in (setup.scratch_root / "run" / "log.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_malformed_ordered_log_mid_run_blocks_the_run(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": ["inspect"], "resume": [], "corrupt_log": True})
+
+    judgement = run_agent(
+        task_from_data(GATE_TASK, "A06"), PROFILES["claude"], setup.scratch_root / "run", setup
+    )
+
+    assert (judgement.status, judgement.blocked) == (RunStatus.blocked, "the run's ordered log doesn't read")

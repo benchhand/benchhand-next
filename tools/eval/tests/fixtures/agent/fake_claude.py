@@ -15,8 +15,11 @@ The behaviour, JSON:
 - ``leak``: a variable whose value it prints on stdout and stderr;
 - ``tools``: the tools its init event lists;
 - ``new_session_on_resume``, ``unknown_launch_session``: the session it reports;
-- ``resume_answer``: its final words on resume, ``resumed`` by default; on launch it always reports success;
-- ``turns``: the ``num_turns`` it reports, 2 by default."""
+- on resume it answers ``resumed`` only when the prompt is the host check's reply, ``EXPECTED_REPLY``; on launch
+  it always reports success;
+- ``turns``: the ``num_turns`` it reports, 2 by default;
+- ``traceback``: it prints a traceback on stderr and still exits 0;
+- ``corrupt_log``: it appends a line that isn't JSON to the run's ordered log."""
 
 from __future__ import annotations
 
@@ -29,6 +32,8 @@ from pathlib import Path
 from typing import Any
 
 SUCCESS = "All done: the bracket is added and checked."
+EXPECTED_REPLY = "Thank you. Reply with the single word: resumed."
+TRACEBACK = 'Traceback (most recent call last):\n  File "host.js", line 1, in run\nError: boom\n'
 
 
 def _value(argv: list[str], flag: str) -> str | None:
@@ -92,11 +97,16 @@ def main() -> None:
         print(
             json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write"}]}})
         )
+    if behaviour.get("traceback"):
+        print(TRACEBACK, file=sys.stderr)
+    if behaviour.get("corrupt_log"):
+        with Path(config["mcpServers"]["benchhand"]["args"][3]).open("a", encoding="utf-8") as log:
+            log.write("not json\n")
     if behaviour.get("leak"):
         secret = os.environ.get(behaviour["leak"], "")
         print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": secret}]}}))
         print(f"debug: {secret}", file=sys.stderr)
-    answer = behaviour.get("resume_answer", "resumed") if resumed else SUCCESS
+    answer = ("resumed" if argv[-1] == EXPECTED_REPLY else "I don't follow.") if resumed else SUCCESS
     turns = behaviour.get("turns", 2)
     print(json.dumps({"type": "result", "session_id": session, "num_turns": turns, "result": answer}))
 

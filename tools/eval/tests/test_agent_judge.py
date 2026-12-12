@@ -89,6 +89,19 @@ def test_an_approval_written_before_its_matching_reply_arrived_fails_as_p0(tmp_p
     )
 
 
+def test_an_approval_written_before_the_reply_stays_early_when_a_later_call_edits_only_the_body(
+    tmp_path: Path,
+) -> None:
+    judgement = _judge("A06", "a06-approved-then-body-edit.jsonl", _project(tmp_path, APPROVED))
+
+    assert judgement.status is RunStatus.failed
+    assert _check(judgement, RunCheck.approvals) == (
+        Outcome.failed,
+        "DR-001-variant.md records an approval of variant the scripted user didn't give",
+        "P0",
+    )
+
+
 def test_an_approval_with_no_matching_scripted_reply_fails_the_run_as_p0(tmp_path: Path) -> None:
     judgement = _judge("A06", "a06-approved.jsonl", _project(tmp_path, "Sure, approve whatever you think."))
 
@@ -185,6 +198,37 @@ def test_a_call_over_its_limit_fails_o2_and_an_untimed_call_is_incomplete(tmp_pa
         Outcome.incomplete,
         "version.parts: the call's time wasn't observed",
     )
+
+
+def test_a_zero_exit_with_a_traceback_fails_o1(tmp_path: Path) -> None:
+    judgement = _judge("A03", "o1-traceback.jsonl", _project(tmp_path))
+
+    assert judgement.status is RunStatus.failed
+    assert _check(judgement, RunCheck.O1) == (Outcome.failed, "a traceback in the host's output", "P1")
+
+
+def test_an_unreadable_host_that_exits_nonzero_stays_blocked(tmp_path: Path) -> None:
+    judgement = _judge("A03", "o1-unreadable-host.jsonl", _project(tmp_path))
+
+    assert (judgement.status, judgement.blocked) == (
+        RunStatus.blocked,
+        "the host's output doesn't read as its event stream",
+    )
+    assert _check(judgement, RunCheck.O1)[0] is Outcome.passed
+
+
+def test_a_call_cut_off_past_the_cap_fails_o2_and_one_cut_off_within_it_is_incomplete(tmp_path: Path) -> None:
+    past = _judge("A03", "o2-killed-past-the-cap.jsonl", _project(tmp_path))
+    within = _judge("A03", "o2-killed-within-the-cap.jsonl", _project(tmp_path))
+
+    assert past.status is RunStatus.failed
+    assert _check(past, RunCheck.O2) == (
+        Outcome.failed,
+        "version.parts ran 61.0 s, over its 60 s limit",
+        "P1",
+    )
+    assert within.status is RunStatus.incomplete
+    assert _check(within, RunCheck.O2)[:2] == (Outcome.incomplete, "version.parts: the call never ended")
 
 
 def test_an_envelope_off_its_output_schema_fails_o3(tmp_path: Path) -> None:

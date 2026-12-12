@@ -9,9 +9,11 @@ The host starts the relay as its only MCP server. The relay starts the candidate
 the runner wrote, which holds no credential, and carries every line both ways unchanged. For each ``tools/call``
 it snapshots the project before the request and after its reply, and appends a ``call`` entry to the run's ordered
 log before it hands the reply to the host, so a write the host makes on reading it falls outside the call: the tool, its envelope, the tree digests, and each
-path the call changed. A change between two calls is then one no benchhand call made (FR-022). Server stderr goes
-to the run's raw folder up to the output bound; a line that is a JSON object with ``runtime`` and ``step`` is a
-provider host trace line, logged as a ``trace`` entry (FR-023).
+path the call changed, with the approval digest of each decision file it changed. A ``call_start`` entry goes
+first, so a call cut off before its reply still shows (O2). A change between two calls is then one no benchhand
+call made (FR-022). Server stderr goes to the run's raw folder up to the output bound; a traceback on it is
+logged as a ``crash`` entry, never as its text (O1), and a line that is a JSON object with ``runtime`` and
+``step`` is a provider host trace line, logged as a ``trace`` entry (FR-023).
 
 Usage: ``python -m release_eval.agent_relay --log <log> --project <dir> --raw <dir> --server-env <json> --
 <server argv>``."""
@@ -28,8 +30,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import IO, Any
 
-from release_eval.agent_log import append, project_digest
-from release_eval.oracles import changed_paths, tree_snapshot
+from release_eval.agent_log import DECISIONS_PREFIX, append, approval_digest, project_digest
+from release_eval.oracles import TRACEBACK_MARK, changed_paths, tree_snapshot
 from release_eval.runner import OUTPUT_BOUND_BYTES, REAP_SECONDS
 
 
@@ -117,12 +119,15 @@ class Relay:
         stderr = self._server.stderr
         if stderr is None:
             return
-        kept = 0
+        kept, crashed = 0, False
         with raw_file.open("ab") as raw:
             for line in stderr:
                 if kept < OUTPUT_BOUND_BYTES:
                     raw.write(line[: OUTPUT_BOUND_BYTES - kept])
                     kept += len(line)
+                if not crashed and TRACEBACK_MARK.encode() in line:
+                    crashed = True
+                    append(self._log, "crash", source="server")
                 trace = trace_line(line)
                 if trace is not None:
                     append(self._log, "trace", runtime=trace[0], step=trace[1])
@@ -139,6 +144,13 @@ class Relay:
         with self._lock:
             self._pending[key] = event
         before = tree_snapshot(self._project)
+        params = request.get("params")
+        append(
+            self._log,
+            "call_start",
+            tool=str(params.get("name") if isinstance(params, dict) else None),
+            at=time.time(),
+        )
         started = time.monotonic()
         if self._closed.is_set():
             event.set()
@@ -148,6 +160,11 @@ class Relay:
         seconds = time.monotonic() - started
         after = tree_snapshot(self._project)
         changed = {path: [before.get(path), after.get(path)] for path in sorted(changed_paths(before, after))}
+        approvals = {
+            path: approval_digest(self._project / path)
+            for path in changed
+            if path.startswith(DECISIONS_PREFIX)
+        }
         reply = self._replies.pop(key, None)
         fields = call_entry(request, None if reply is None else reply[0])
         append(
@@ -158,6 +175,7 @@ class Relay:
             before=project_digest(before),
             after=project_digest(after),
             changed=changed,
+            approvals=approvals,
         )
         if reply is not None:
             self._to_host(reply[1])

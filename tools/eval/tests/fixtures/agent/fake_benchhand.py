@@ -14,6 +14,8 @@ Every call is answered as ``version.parts``, with the published example payload,
 - ``approve`` records a gate decision for ``variant`` quoting ``arguments.quote``, in chat;
 - ``build`` prints a provider host trace line, ``freecad-runtime`` ``build``, on stderr;
 - ``refuse`` refuses, after writing ``design/notes.txt``;
+- ``crash`` prints a traceback on stderr and still answers ok;
+- ``hang`` never answers;
 - ``inspect`` does nothing and answers ok."""
 
 from __future__ import annotations
@@ -77,6 +79,13 @@ def _call(arguments: dict[str, Any]) -> dict[str, Any]:
         print("a line that isn't a trace", file=sys.stderr, flush=True)
         print(json.dumps({"runtime": "freecad-runtime", "step": "build"}), file=sys.stderr, flush=True)
         return _ok()
+    if act == "crash":
+        print(
+            'Traceback (most recent call last):\n  File "x.py", line 1\nRuntimeError: boom',
+            file=sys.stderr,
+            flush=True,
+        )
+        return _ok()
     if act == "refuse":
         (PROJECT / "design").mkdir(exist_ok=True)
         (PROJECT / "design" / "notes.txt").write_text("left behind\n", encoding="utf-8")
@@ -99,6 +108,8 @@ def main() -> None:
             continue
         if message["method"] == "initialize":
             result: dict[str, Any] = {"protocolVersion": "2025-06-18", "capabilities": {}}
+        elif (message["params"].get("arguments") or {}).get("act") == "hang":
+            continue
         else:
             result = {"structuredContent": _call(message["params"].get("arguments") or {})}
         print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)

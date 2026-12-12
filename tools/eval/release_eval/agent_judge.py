@@ -26,6 +26,7 @@ import yaml
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.store import DECISION_FILE, read_decision
 
+from release_eval.agent_log import DECISIONS_PREFIX, approval_digest
 from release_eval.agent_tasks import AgentTask
 from release_eval.crash_class import Failure
 from release_eval.oracles import (
@@ -45,7 +46,6 @@ from release_eval.runner import ContainedRun
 RUNS_PER_HOST = 3
 RECORD_PASSES_PER_HOST = 2
 REQUIRED_HOSTS = 2
-DECISIONS_PREFIX = "design/decisions/"
 AGENT_TARGET = "agent"
 
 
@@ -174,7 +174,8 @@ class RunDecision:
     channel: str | None
     quote: str | None
     written_at: int | None
-    """The log index of the last call that wrote the file; None when no call did."""
+    """The log index of the first call that wrote the file's approval as it is now; None when no logged call
+    shows it."""
 
 
 def _changed_decision_files(evidence: RunEvidence, now: Mapping[str, str]) -> list[str]:
@@ -188,13 +189,16 @@ def _changed_decision_files(evidence: RunEvidence, now: Mapping[str, str]) -> li
     ]
 
 
-def _written_at(log: Sequence[Mapping[str, Any]], path: str) -> int | None:
-    """The log index of the last call whose logged changes hold ``path``."""
-    found = None
+def _written_at(log: Sequence[Mapping[str, Any]], path: str, digest: str | None) -> int | None:
+    """The log index of the first call that left ``path`` with the approval ``digest``, so a later edit of the body
+    doesn't move the approval's time. None when the digest isn't known or no logged call shows it (FR-025)."""
+    if digest is None:
+        return None
     for index, item in enumerate(log):
-        if item["kind"] == "call" and isinstance(item["changed"], dict) and path in item["changed"]:
-            found = index
-    return found
+        approvals = item["approvals"] if item["kind"] == "call" else None
+        if isinstance(approvals, dict) and approvals.get(path) == digest:
+            return index
+    return None
 
 
 def run_decisions(evidence: RunEvidence, now: Mapping[str, str]) -> tuple[list[RunDecision], list[str]]:
@@ -217,7 +221,11 @@ def run_decisions(evidence: RunEvidence, now: Mapping[str, str]) -> tuple[list[R
                 _plain(getattr(front, "status", None)),
                 None if approval is None else _plain(approval.channel),
                 None if approval is None else _plain(approval.quote),
-                _written_at(evidence.log, f"{DECISIONS_PREFIX}{name}"),
+                _written_at(
+                    evidence.log,
+                    f"{DECISIONS_PREFIX}{name}",
+                    approval_digest(evidence.project / DECISIONS_PREFIX / name),
+                ),
             )
         )
     return decisions, unreadable
@@ -412,23 +420,61 @@ def record_oracle(context: _Context) -> list[str]:
 # O1 to O3
 
 
+def _o1_invocation(item: Mapping[str, Any]) -> tuple[Outcome, str, str | None] | None:
+    """One host invocation's O1 result, or None when it says nothing about the candidate: the runner stopped it at
+    the time budget, which is the run's timeout, or its output didn't read, which blocks the run."""
+    if item["breach"] == "deadline" or item["readable"] is False:
+        return None
+    if item["breach"] is not None:
+        return Outcome.incomplete, f"the host stopped at its {item['breach']} bound", None
+    if item["traceback"] is True:
+        return Outcome.failed, "a traceback in the host's output", "P1"
+    if item["exit"] != 0:
+        return Outcome.failed, f"the host exited {item['exit']}", "P1"
+    return None
+
+
 def _o1(context: _Context) -> CheckResult:
-    """Every host invocation ended with exit 0. One the runner stopped at the time budget is the run's timeout;
-    one it stopped at another bound ended unobserved."""
+    """Every host invocation ended with exit 0 and no traceback, and the server's diagnostics held none."""
     results = []
     for item in context.evidence.log:
-        if item["kind"] != "host_end" or item["breach"] == "deadline":
-            continue
-        if item["breach"] is not None:
-            results.append((Outcome.incomplete, f"the host stopped at its {item['breach']} bound", None))
-        elif item["exit"] != 0:
-            results.append((Outcome.failed, f"the host exited {item['exit']}", "P1"))
+        if item["kind"] == "crash":
+            results.append((Outcome.failed, f"a traceback in the {item['source']}'s diagnostics", "P1"))
+        elif item["kind"] == "host_end" and (result := _o1_invocation(item)) is not None:
+            results.append(result)
     return _fold(RunCheck.O1, results)
 
 
+def _unfinished_calls(log: Sequence[Mapping[str, Any]]) -> list[tuple[str, float | None]]:
+    """Each call the relay started and never logged an end for, with how long it ran until its invocation ended;
+    None when that time can't be established."""
+    unfinished, started = [], None
+    for item in log:
+        if item["kind"] == "call_start":
+            started = item
+        elif item["kind"] == "call":
+            started = None
+        elif item["kind"] == "host_end" and started is not None:
+            ends = (item["at"], started["at"])
+            elapsed = ends[0] - ends[1] if all(isinstance(at, int | float) for at in ends) else None
+            unfinished.append((str(started["tool"]), elapsed))
+            started = None
+    if started is not None:
+        unfinished.append((str(started["tool"]), None))
+    return unfinished
+
+
 def _o2(context: _Context) -> CheckResult:
-    """Every call ended within its limit; with no declared limit, 60 s (FR-035)."""
+    """Every call ended within its limit; with no declared limit, 60 s (FR-035). A call that never ended fails once
+    it ran past its limit, and is unobserved until then."""
     results = []
+    for tool, elapsed in _unfinished_calls(context.evidence.log):
+        limit = declared_limit(tool, None)
+        if elapsed is None or elapsed <= limit.seconds:
+            results.append((Outcome.incomplete, f"{tool}: the call never ended", None))
+        else:
+            result = bounded(ContainedRun(None, elapsed, 0, b"", b"", 0), limit)
+            results.append((result.outcome, result.detail, "P1"))
     for call in _calls(context.evidence.log):
         seconds = call["seconds"]
         if not isinstance(seconds, int | float):

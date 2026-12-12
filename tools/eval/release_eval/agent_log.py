@@ -10,9 +10,13 @@ The kinds:
 
 - ``launch``, ``resume``: a host invocation starts; ``tree`` is the project's digest outside ``.benchhand/``.
 - ``host_end``: it ended; its ``exit``, ``breach``, ``turns``, whether its output shows the run's ``session``
-  continued, and the ``tree`` digest.
+  continued, whether that output was ``readable`` as the host's event stream, whether it held a ``traceback``, the
+  wall-clock time ``at`` which it ended, and the ``tree`` digest.
+- ``call_start``: the relay is about to forward a benchhand tool call: ``tool`` and the wall-clock time ``at``.
 - ``call``: a benchhand tool call the relay carried: ``tool``, ``status``, the ``envelope``, the ``seconds`` it
-  took, the ``before`` and ``after`` tree digests, and each path the call ``changed`` with its snapshot values.
+  took, the ``before`` and ``after`` tree digests, each path the call ``changed`` with its snapshot values, and
+  for each decision file it changed the ``approvals`` digest of that file's approval (``approval_digest``).
+- ``crash``: a traceback in the runtime diagnostics of ``source``, which is ``server``; never its text.
 - ``trace``: a provider host trace line the relay read from the server (FR-023): ``runtime`` and ``step``.
 - ``host_tool``: a tool of the host's own the agent used (FR-022).
 - ``gate_wait``: the last call left a next action that waits on the user, for ``gate`` when it names one.
@@ -30,11 +34,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 FIELDS: Mapping[str, tuple[str, ...]] = {
     "launch": ("tree",),
     "resume": ("tree",),
-    "host_end": ("exit", "breach", "turns", "session", "tree"),
-    "call": ("tool", "status", "envelope", "seconds", "before", "after", "changed"),
+    "host_end": ("exit", "breach", "turns", "session", "readable", "traceback", "at", "tree"),
+    "call_start": ("tool", "at"),
+    "call": ("tool", "status", "envelope", "seconds", "before", "after", "changed", "approvals"),
+    "crash": ("source",),
     "trace": ("runtime", "step"),
     "host_tool": ("tool",),
     "gate_wait": ("gate",),
@@ -50,6 +58,21 @@ class LogUnreadableError(ValueError):
 
 
 STATE_PREFIX = ".benchhand/"
+DECISIONS_PREFIX = "design/decisions/"
+
+
+def approval_digest(path: Path) -> str | None:
+    """The digest of a decision file's approval: its ``gate``, ``status`` and ``approval`` front matter, so an edit
+    of the body or another field leaves it as it was. None when the file doesn't read or carries no approval."""
+    try:
+        parts = path.read_text(encoding="utf-8").split("---\n", 2)
+        front = yaml.safe_load(parts[1]) if len(parts) == 3 and parts[0] == "" else None
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    if not isinstance(front, dict) or not front.get("approval"):
+        return None
+    approval = {name: front.get(name) for name in ("gate", "status", "approval")}
+    return hashlib.sha256(json.dumps(approval, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def project_digest(snapshot: Mapping[str, str]) -> str:

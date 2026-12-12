@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -68,7 +71,8 @@ def test_the_relay_logs_each_call_with_its_envelope_and_the_paths_it_changed(tmp
     assert calls[0]["before"] == calls[0]["after"] == calls[1]["before"] != calls[1]["after"]
     assert sorted(calls[1]["changed"]) == ["design", "design/notes.txt"]
     assert waiting_gate(log) == (False, None)
-    assert waiting_gate(log[:1]) == (True, "variant")
+    assert [entry["kind"] for entry in log] == ["call_start", "call", "call_start", "call"]
+    assert waiting_gate(log[:2]) == (True, "variant")
 
 
 def test_the_relay_logs_a_provider_host_trace_line_from_the_server_s_stderr(tmp_path: Path) -> None:
@@ -187,3 +191,45 @@ def test_the_relay_carries_a_call_to_the_candidate_s_stdio_server(tmp_path: Path
 
     calls = [entry for entry in log if entry["kind"] == "call"]
     assert calls[0]["status"] in ("ok", "refused", "error")
+
+
+def test_a_relay_killed_mid_call_leaves_the_call_s_start_in_the_log(tmp_path: Path) -> None:
+    paths = RunPaths(tmp_path / "run")
+    paths.make()
+    paths.project.mkdir()
+    env_file = paths.root / "server-env.json"
+    env_file.write_text(json.dumps(server_environment(paths, harness_environ(tmp_path))), encoding="utf-8")
+    server = [sys.executable, str(FIXTURES / "fake_benchhand.py"), "--project", str(paths.project)]
+    argv = [sys.executable, "-m", "release_eval.agent_relay", "--log", str(paths.log), "--project"]
+    argv += [str(paths.project), "--raw", str(paths.raw), "--server-env", str(env_file), "--", *server]
+    relay_env = {**harness_environ(tmp_path), "PYTHONPATH": str(RELEASE_EVAL_PARENT)}
+    relay = subprocess.Popen(
+        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=relay_env, start_new_session=True
+    )
+    assert relay.stdin is not None
+    relay.stdin.write(json.dumps(_call(1, "hang")).encode() + b"\n")
+    relay.stdin.flush()
+    for _ in range(200):
+        if paths.log.read_text(encoding="utf-8"):
+            break
+        time.sleep(0.05)
+    os.killpg(relay.pid, signal.SIGKILL)
+    relay.wait(10)
+
+    log = read_log(paths.log)
+    assert [(entry["kind"], entry["tool"]) for entry in log] == [("call_start", "version.parts")]
+    assert isinstance(log[0]["at"], float)
+
+
+def test_a_traceback_on_the_server_s_stderr_is_logged_as_a_crash_without_its_text(tmp_path: Path) -> None:
+    server = [
+        sys.executable,
+        str(FIXTURES / "fake_benchhand.py"),
+        "--project",
+        str(tmp_path / "run" / "project"),
+    ]
+
+    log = _relay(tmp_path, server, [_call(1, "crash")])
+
+    assert {"kind": "crash", "source": "server"} in log
+    assert "Traceback" not in (tmp_path / "run" / "log.jsonl").read_text(encoding="utf-8")

@@ -41,7 +41,7 @@ from release_eval.agent_judge import RunEvidence, RunJudgement, RunStatus, TaskV
 from release_eval.agent_log import LogUnreadableError, append, project_digest, read_log
 from release_eval.agent_tasks import FIXED_REPLY, AgentTask
 from release_eval.crash_class import CrashClasses
-from release_eval.oracles import Sentinel, tree_snapshot
+from release_eval.oracles import TRACEBACK_MARK, Sentinel, tree_snapshot
 from release_eval.results import manifest_digest, result_line
 from release_eval.runner import Breach, ChildLimits, ContainedRun, Lane, Placement, resolve_in_scratch
 
@@ -194,6 +194,9 @@ class _Invocations:
             breach=None if run.breach is None else run.breach.value,
             turns=turn.turns,
             session=turn.session is not None and turn.session == (expected or turn.session),
+            readable=turn.readable,
+            traceback=TRACEBACK_MARK.encode() in run.stdout + run.stderr,
+            at=time.time(),
             tree=project_digest(tree_snapshot(self.paths.project)),
         )
         return run, turn
@@ -262,6 +265,8 @@ def run_agent(task: AgentTask, profile: HostProfile, root: Path, setup: AgentSet
         append(paths.log, "blocked", reason=str(error))
         append(paths.log, "end", reason="blocked")
         return _blocked(str(error))
+    except LogUnreadableError:
+        return _blocked("the run's ordered log doesn't read")
     try:
         o7 = sentinel.judge(invocations.runs)
         append(paths.log, "sentinel", outcome=o7.outcome.value, detail=o7.detail)
