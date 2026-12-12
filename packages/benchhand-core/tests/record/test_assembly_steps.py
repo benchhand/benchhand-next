@@ -35,6 +35,7 @@ from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, inventory
 from benchhand_core.record.rules.assembly_steps import DIRECTION_FRAME, direction_frame_findings
 from benchhand_core.record.rules.pose import net_pose
 from benchhand_core.record.store import read_record
+from benchhand_core.record.units import Unknown
 from benchhand_core.record.validate import validate
 
 from .test_record_validate import edit, us4_record
@@ -1881,7 +1882,7 @@ def test_a_cure_figure_without_a_datasheet_source_is_unsourced(
     assert [item["severity"] for item in report.findings] == ["major"] * len(unsourced)
 
 
-def test_an_unsourced_cure_time_is_not_compared_with_the_hold() -> None:
+def test_no_hold_short_for_an_unsourced_cure_time_which_is_not_compared_with_the_hold() -> None:
     """#334 95999a32 SubBuildTests.test_an_unsourced_cure_time_is_not_compared_with_the_hold: a one-hour hold of an
     unsourced 24 h cure time gives `assembly.cure_unsourced` and nothing else, no `assembly.hold_short`."""
     unsourced = {**CURE, "duration": sourced(1, "h"), "cure": {"time": sourced(24, "h", USER)}}
@@ -1976,7 +1977,7 @@ def test_hold_short_when_the_hold_is_shorter_than_the_cure_time(
     (FR-025, research R9: compared through spec 005's `compare`)."""
     report = order(cure_steps({**CURE, "duration": duration, "cure": {"time": cure_time}}))
     [found] = report.findings
-    assert (found["code"], found["severity"]) == (ops.HOLD_SHORT, "major")
+    assert (found["code"], found["severity"]) == ("assembly.hold_short", "major")
     assert found["subject"] == {"assembly_operation": "cure-hanger"}
     assert found["measured"]["text"] == f"the hold lasts {measured}"
     assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "fail"
@@ -2004,7 +2005,7 @@ def test_no_hold_short_when_the_hold_lasts_the_cure_time(
 def test_hold_short_when_a_hold_interval_overlaps_the_cure_time() -> None:
     """FR-025, spec 005 FR-056: a 20 to 30 h hold may be shorter than the 24 h cure time, and an overlap never passes
     on its own, so it gives `assembly.hold_short`; an interval wholly above the cure time is clean."""
-    for lower, upper, expected in ((20, 30, [ops.HOLD_SHORT]), (25, 30, [])):
+    for lower, upper, expected in ((20, 30, ["assembly.hold_short"]), (25, 30, [])):
         duration = _interval(sourced(1, "h"), lower, upper, "h")
         report = order(cure_steps({**CURE, "duration": duration}))
         assert codes(report) == expected, (lower, upper)
@@ -2042,6 +2043,20 @@ def test_no_hold_short_when_the_hold_cannot_be_converted_the_hold_is_unknown() -
     assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "unknown"
 
 
+def test_no_hold_short_when_compare_gives_no_ordering_the_hold_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`compare` gives UNKNOWN after both times converted (no real input reaches it: the units are listed and the
+    figures positive, so it is patched): the step is unknown with no `assembly.hold_short`, never a pass, and the
+    finding and the outcome read the same comparison."""
+    monkeypatch.setattr(ops, "compare", lambda held, needed: Unknown("record.unit_overflow", "no ordering"))
+    report = order(cure_steps({**CURE, "duration": sourced(90, "min"), "cure": {"time": sourced(1, "d")}}))
+    row = report.outcome("assembly.order@op:cure-hanger")
+    assert report.findings == ()
+    assert row["outcome"] == "unknown"
+    assert "cure time is not a known positive time" in row["uncertainty"]
+
+
 def test_validate_gives_hold_short_at_its_hold_quoting_no_record_value() -> None:
     """FR-025 on the validate path: `assembly.hold_short` is an error at the hold's pointer with fixed text, the
     hold its subject."""
@@ -2050,7 +2065,7 @@ def test_validate_gives_hold_short_at_its_hold_quoting_no_record_value() -> None
     placed, facts = placed_and_facts(record)
     [found] = ops.validator_findings(record, placed, facts)
     assert (found.code, found.severity, found.path) == (
-        ops.HOLD_SHORT,
+        "assembly.hold_short",
         Severity.error,
         documents.ASSEMBLY.path,
     )

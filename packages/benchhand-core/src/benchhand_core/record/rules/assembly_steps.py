@@ -1882,16 +1882,23 @@ def _time_quantity(fact: Any) -> Quantity | Quantity4 | None:
     return None if isinstance(canonical, Unknown) else canonical
 
 
-def _cure_times(op: AssemblyOperation) -> tuple[Quantity | Quantity4, Quantity | Quantity4] | Unknown | None:
-    """The hold's duration and datasheet cure time to compare, or None when there is no sourced cure time (no cure, or
-    `assembly.cure_unsourced`'s case), or UNKNOWN when either isn't a known positive time that converts."""
+def _cure_order(
+    op: AssemblyOperation,
+) -> tuple[Quantity | Quantity4, Quantity | Quantity4, Ordering] | Unknown | None:
+    """The hold's duration, its datasheet cure time and how the first stands to the second (spec 005 `compare`): the
+    one comparison that gives both `assembly.hold_short` and the step's outcome. None when there is no sourced cure
+    time (no cure, or `assembly.cure_unsourced`'s case); UNKNOWN when either isn't a known positive time that
+    converts, or `compare` gives no ordering."""
     cure = op.cure
     if cure is None or not cure_sourced(cure.get("time")):
         return None
     held, needed = _time_quantity(op.duration), _time_quantity(cure["time"])
     if held is None or needed is None:
         return Unknown(UNIT_INCOMPARABLE, UNKNOWN_CURE)
-    return held, needed
+    ordering = compare(held, needed)
+    if isinstance(ordering, Unknown):
+        return ordering
+    return held, needed, ordering
 
 
 def _hours(time: Quantity | Quantity4) -> str:
@@ -1908,14 +1915,10 @@ def _hours(time: Quantity | Quantity4) -> str:
 def _hold_short(op: AssemblyOperation) -> list[Problem]:
     """FR-025, spec 005 `compare` (research R9): the hold is shorter than its datasheet cure time, or can't be shown
     to last it because their intervals overlap. An unreadable figure is no finding: it leaves the step `unknown`."""
-    times = _cure_times(op)
-    if (
-        times is None
-        or isinstance(times, Unknown)
-        or compare(*times) not in (Ordering.less, Ordering.overlap)
-    ):
+    order = _cure_order(op)
+    if order is None or isinstance(order, Unknown) or order[2] not in (Ordering.less, Ordering.overlap):
         return []
-    held, needed = times
+    held, needed, _ = order
     return [
         Problem(
             HOLD_SHORT,
@@ -1995,7 +1998,7 @@ def _doubt(step: StepState, context: _Context) -> str | None:
     if step.operation.kind == "hold":
         if not positive_time(step.operation.duration):
             return UNKNOWN_HOLD
-        return UNKNOWN_CURE if isinstance(_cure_times(step.operation), Unknown) else None
+        return UNKNOWN_CURE if isinstance(_cure_order(step.operation), Unknown) else None
     if step.operation.kind != "bench":
         return None
     facts = context.facts
