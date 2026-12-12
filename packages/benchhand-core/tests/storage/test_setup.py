@@ -18,20 +18,35 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts import validate
-from benchhand_contracts.models.record.product_schema import SealedBinaries
-from benchhand_core.storage import ProjectLayout
-from benchhand_core.storage.ignores import (
-    GITATTRIBUTES,
-    GITIGNORE,
-    IGNORES_RESTORED,
-    PATH_REFUSED,
-    render_gitattributes,
-    render_gitignore,
-)
-from benchhand_core.storage.setup import SetupRefused, SetupResult, setup
+from benchhand_core import storage
+from benchhand_core.storage import ProjectLayout, SetupRefused, SetupResult
 
 _PRODUCT_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
+
+
+_HEADER = "# Managed by benchhand: edits are overwritten on the next setup or seal (spec 003, FR-026).\n"
+_IGNORE_HEAD = "/*\n!/.gitignore\n!/.gitattributes\n!/sealed/\n/sealed/**\n!/sealed/**/\n"
+_IGNORE_TEXT = "!/sealed/**/*.json\n!/sealed/**/*.yaml\n!/sealed/**/*.csv\n!/sealed/**/*.md\n"
+_IGNORE_RECORD = "!/sealed/versions/*/record/**\n"
+_BINARIES = ("step", "stl", "3mf", "glb", "png", "pdf", "svg", "FCStd")
+_NO_CONVERSION = "sealed/** linguist-generated -diff -text -eol -working-tree-encoding -ident -filter\n"
+# The managed files for no recorded choice, which means `ignored`, and for `lfs`, as literal text.
+GITIGNORE_IGNORED = (_HEADER + _IGNORE_HEAD + _IGNORE_TEXT + _IGNORE_RECORD).encode()
+GITATTRIBUTES_IGNORED = (_HEADER + _NO_CONVERSION).encode()
+GITIGNORE_LFS = (
+    _HEADER
+    + _IGNORE_HEAD
+    + _IGNORE_TEXT
+    + "".join(f"!/sealed/**/*.{ext}\n" for ext in _BINARIES)
+    + _IGNORE_RECORD
+).encode()
+GITATTRIBUTES_LFS = (
+    _HEADER
+    + _NO_CONVERSION
+    + "".join(f"sealed/**/*.{ext} filter=lfs merge=lfs -text\n" for ext in _BINARIES)
+    + "sealed/versions/*/record/** -filter !merge -diff -text\n"
+).encode()
 
 
 @pytest.fixture(autouse=True)
@@ -92,23 +107,23 @@ def _refusal(outcome: SetupResult | SetupRefused) -> SetupRefused:
 def test_a_fresh_git_project_gets_its_branch_recorded_and_both_managed_files(tmp_path: Path) -> None:
     project = _project(tmp_path / "project", branch="trunk")
 
-    result = _result(setup(ProjectLayout(project)))
+    result = _result(storage.setup(ProjectLayout(project)))
 
     assert result.main_line == "trunk"
-    assert result.restored == (GITIGNORE, GITATTRIBUTES)
+    assert result.restored == (".gitignore", ".gitattributes")
     assert [(finding.code, finding.path) for finding in result.findings] == [
-        (IGNORES_RESTORED, ".benchhand/.gitignore"),
-        (IGNORES_RESTORED, ".benchhand/.gitattributes"),
+        ("ignores.restored", ".benchhand/.gitignore"),
+        ("ignores.restored", ".benchhand/.gitattributes"),
     ]
-    assert (project / ".benchhand/.gitignore").read_bytes() == render_gitignore(None)
-    assert (project / ".benchhand/.gitattributes").read_bytes() == render_gitattributes(None)
+    assert (project / ".benchhand/.gitignore").read_bytes() == GITIGNORE_IGNORED
+    assert (project / ".benchhand/.gitattributes").read_bytes() == GITATTRIBUTES_IGNORED
     assert _stored(project)["storage"] == {"main_line": "trunk"}
 
 
 def test_the_edited_product_record_validates_against_the_product_contract(tmp_path: Path) -> None:
     project = _project(tmp_path / "project", storage={"sealed_binaries": "git"}, branch="trunk")
 
-    setup(ProjectLayout(project))
+    storage.setup(ProjectLayout(project))
 
     stored = _stored(project)
     validate(_PRODUCT_SCHEMA, stored)
@@ -117,10 +132,10 @@ def test_the_edited_product_record_validates_against_the_product_contract(tmp_pa
 
 def test_a_second_call_changes_no_byte(tmp_path: Path) -> None:
     project = _project(tmp_path / "project", branch="trunk")
-    setup(ProjectLayout(project))
+    storage.setup(ProjectLayout(project))
     first = _bytes_of(project)
 
-    second = _result(setup(ProjectLayout(project)))
+    second = _result(storage.setup(ProjectLayout(project)))
 
     assert _bytes_of(project) == first
     assert second.main_line is None
@@ -131,10 +146,10 @@ def test_a_second_call_changes_no_byte(tmp_path: Path) -> None:
 def test_a_project_outside_git_records_no_branch_and_still_gets_the_managed_files(tmp_path: Path) -> None:
     project = _project(tmp_path / "project")
 
-    result = _result(setup(ProjectLayout(project)))
+    result = _result(storage.setup(ProjectLayout(project)))
 
     assert result.main_line is None
-    assert result.restored == (GITIGNORE, GITATTRIBUTES)
+    assert result.restored == (".gitignore", ".gitattributes")
     assert "storage" not in _stored(project)
 
 
@@ -142,7 +157,7 @@ def test_a_recorded_main_line_is_never_overwritten(tmp_path: Path) -> None:
     project = _project(tmp_path / "project", storage={"main_line": "release"}, branch="trunk")
     before = (project / "design/product.yaml").read_bytes()
 
-    result = _result(setup(ProjectLayout(project)))
+    result = _result(storage.setup(ProjectLayout(project)))
 
     assert result.main_line is None
     assert (project / "design/product.yaml").read_bytes() == before
@@ -152,7 +167,7 @@ def test_a_detached_head_records_no_branch(tmp_path: Path) -> None:
     project = _project(tmp_path / "project", branch="trunk")
     _git(project, "checkout", "-q", "--detach")
 
-    result = _result(setup(ProjectLayout(project)))
+    result = _result(storage.setup(ProjectLayout(project)))
 
     assert result.main_line is None
     assert "storage" not in _stored(project)
@@ -161,21 +176,21 @@ def test_a_detached_head_records_no_branch(tmp_path: Path) -> None:
 def test_the_managed_files_follow_the_recorded_storage_choice(tmp_path: Path) -> None:
     project = _project(tmp_path / "project", storage={"sealed_binaries": "lfs"})
 
-    setup(ProjectLayout(project))
+    storage.setup(ProjectLayout(project))
 
-    assert (project / ".benchhand/.gitignore").read_bytes() == render_gitignore(SealedBinaries.lfs)
-    assert (project / ".benchhand/.gitattributes").read_bytes() == render_gitattributes(SealedBinaries.lfs)
+    assert (project / ".benchhand/.gitignore").read_bytes() == GITIGNORE_LFS
+    assert (project / ".benchhand/.gitattributes").read_bytes() == GITATTRIBUTES_LFS
 
 
 def test_an_edited_managed_file_is_restored_and_reported(tmp_path: Path) -> None:
     project = _project(tmp_path / "project", storage={"main_line": "trunk"})
-    setup(ProjectLayout(project))
+    storage.setup(ProjectLayout(project))
     (project / ".benchhand/.gitignore").write_text("# edited\n")
 
-    result = _result(setup(ProjectLayout(project)))
+    result = _result(storage.setup(ProjectLayout(project)))
 
-    assert result.restored == (GITIGNORE,)
-    assert (project / ".benchhand/.gitignore").read_bytes() == render_gitignore(None)
+    assert result.restored == (".gitignore",)
+    assert (project / ".benchhand/.gitignore").read_bytes() == GITIGNORE_IGNORED
 
 
 def test_with_design_replaced_by_a_link_setup_refuses_and_writes_no_product_outside_the_project(
@@ -188,10 +203,10 @@ def test_with_design_replaced_by_a_link_setup_refuses_and_writes_no_product_outs
     _git(project, "init", "-q", "-b", "trunk")
     os.symlink(elsewhere / "design", project / "design")
 
-    refusal = _refusal(setup(ProjectLayout(project)))
+    refusal = _refusal(storage.setup(ProjectLayout(project)))
 
     assert [(finding.code, finding.path) for finding in refusal.findings] == [
-        (PATH_REFUSED, "design/product.yaml")
+        ("storage.path_refused", "design/product.yaml")
     ]
     assert _bytes_of(elsewhere) == outside_before
     assert not (project / ".benchhand").exists()
@@ -206,9 +221,9 @@ def test_with_the_machine_folder_replaced_by_a_link_setup_refuses_and_writes_not
     os.symlink(outside, project / ".benchhand")
     product_before = (project / "design/product.yaml").read_bytes()
 
-    refusal = _refusal(setup(ProjectLayout(project)))
+    refusal = _refusal(storage.setup(ProjectLayout(project)))
 
-    assert [finding.code for finding in refusal.findings] == [PATH_REFUSED]
+    assert [finding.code for finding in refusal.findings] == ["storage.path_refused"]
     assert list(outside.iterdir()) == []
     assert (project / "design/product.yaml").read_bytes() == product_before
 
@@ -217,7 +232,7 @@ def test_a_project_with_no_product_record_is_refused_and_writes_nothing(tmp_path
     project = tmp_path / "project"
     project.mkdir()
 
-    refusal = _refusal(setup(ProjectLayout(project)))
+    refusal = _refusal(storage.setup(ProjectLayout(project)))
 
     assert [(finding.code, finding.path) for finding in refusal.findings] == [
         ("record.missing", "design/product.yaml")
@@ -233,7 +248,7 @@ def test_a_branch_the_product_contract_refuses_is_refused_before_any_managed_fil
     _git(project, "symbolic-ref", "HEAD", "refs/heads/-odd")
     product_before = (project / "design/product.yaml").read_bytes()
 
-    refusal = _refusal(setup(ProjectLayout(project)))
+    refusal = _refusal(storage.setup(ProjectLayout(project)))
 
     assert [finding.code for finding in refusal.findings] == ["record.schema"]
     assert (project / "design/product.yaml").read_bytes() == product_before
@@ -247,8 +262,24 @@ def test_a_git_that_cannot_run_refuses_setup_and_is_not_taken_for_no_repository(
     product_before = (project / "design/product.yaml").read_bytes()
     monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
 
-    refusal = _refusal(setup(ProjectLayout(project)))
+    refusal = _refusal(storage.setup(ProjectLayout(project)))
 
     assert [finding.code for finding in refusal.findings] == ["version.git_unavailable"]
     assert (project / "design/product.yaml").read_bytes() == product_before
     assert not (project / ".benchhand/.gitignore").exists()
+
+
+def test_a_malformed_product_record_is_refused_with_the_reader_s_finding_and_nothing_is_written(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path / "project", storage={"sealed_binaries": "somewhere"}, branch="trunk")
+    product_before = (project / "design/product.yaml").read_bytes()
+
+    refusal = _refusal(storage.setup(ProjectLayout(project)))
+
+    assert [(finding.code, finding.path) for finding in refusal.findings] == [
+        ("record.schema", "design/product.yaml")
+    ]
+    assert (project / "design/product.yaml").read_bytes() == product_before
+    assert not (project / ".benchhand/.gitignore").exists()
+    assert not (project / ".benchhand/.gitattributes").exists()
