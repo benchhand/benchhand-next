@@ -24,6 +24,8 @@ dev = [
   "pytest-cov==7.1.0",
   "pytest-xdist==3.8.0",
   "pytest-split==0.11.0",
+  "hypothesis==6.173.2",
+  "hypothesis-jsonschema==0.23.2",
 ]
 
 [tool.ruff]
@@ -49,7 +51,7 @@ ignore = ["E501"]
 max-complexity = 10
 
 [tool.pytest.ini_options]
-testpaths = ["packages", "tests"]
+testpaths = ["packages", "tests", "tools/eval/tests"]
 pythonpath = [
   "tools/gen",
   "tools/equiv",
@@ -62,13 +64,17 @@ pythonpath = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/eval",
 ]
-addopts = "-q -m 'not wheel'"
+addopts = "-q -m 'not wheel and not eval and not agent'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
   "rc2: the acceptance of release candidate 2 (docs/release/candidates.md); the release gate runs `pytest -m rc2`",
   "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",
+  "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
+  "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
+  "agent: an agent-driven eval task (spec 017); never in CI",
 ]
 
 [tool.pyright]
@@ -81,7 +87,8 @@ exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run and tools/jobs_smoke are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/jobs_smoke and tools/eval are imported by their tests through pytest's pythonpath,
+# not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -94,6 +101,7 @@ extraPaths = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/eval",
 ]
 
 [tool.vulture]
