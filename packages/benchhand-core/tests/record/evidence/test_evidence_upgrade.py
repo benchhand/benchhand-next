@@ -330,7 +330,7 @@ def _replay_project(tmp_path: Path, version: str) -> Path:
         encoding="utf-8",
     )
     assembly = record / "assembly.yaml"
-    assembly.write_text(assembly.read_text(encoding="utf-8") + REPLAY_ASSEMBLY_ADDED, encoding="utf-8")
+    assembly.write_bytes(assembly.read_bytes() + REPLAY_ASSEMBLY_ADDED.encode("utf-8"))
     (record / "manufacturing/selection.yaml").write_text(
         "status: not_assessed\ncandidates: []\n", encoding="utf-8"
     )
@@ -413,11 +413,7 @@ def test_a_replay_snapshot_reads_through_the_reader_and_its_bytes_are_untouched(
     assert hashes(fixture) == REPLAY_SHA256[version]
     root = _replay_project(tmp_path, version)
     record = root / f"hw/versions/{version}/record"
-    assert (
-        (record / "assembly.yaml")
-        .read_text(encoding="utf-8")
-        .startswith((fixture / "assembly.yaml").read_text(encoding="utf-8"))
-    )
+    assert (record / "assembly.yaml").read_bytes().startswith((fixture / "assembly.yaml").read_bytes())
     assert "record_version: 2" in (record / "product.yaml").read_text(encoding="utf-8")
     copied = hashes(record)
     snapshot = _snapshot(root, load_record(migrated_v2), f"hw/versions/{version}")
