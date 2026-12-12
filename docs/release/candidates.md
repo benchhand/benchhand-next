@@ -140,7 +140,9 @@ date = 2026-12-10
 evidence = ["https://github.com/benchhand/benchhand-next/pull/190#issuecomment-1"]
 ```
 
-The next candidate's gate reads the file, so rc.N+1 can't be cut before rc.N is signed off. The file stays out of the tree: a committed sign-off would change the tree that a stable tag must share with its candidate. Work for the next candidate may wait on a branch, but it doesn't merge before the sign-off (design plan, Steps).
+The next candidate's gate reads the file, so rc.N+1 can't be cut before rc.N is signed off. The file stays out of the tree: a committed sign-off would change the tree that a stable tag must share with its candidate. For rc.1 to rc.9, work for the next candidate may wait on a branch, but it doesn't merge before the sign-off (design plan, Steps).
+
+From rc.10 on, the eval and fuzz rounds of spec 017 turn each candidate's findings into the next one's fixes (FR-044). Reviewed fixes merge to `main` while candidate N's sign-off is pending. The sign-off still gates the next tag and the stable promotion: rc.N+1 isn't cut, and no stable tag is made, until the owner has signed off rc.N. The gate already reads the sign-off before each cut, so nothing in it changes.
 
 ## Check without publishing
 
