@@ -1834,6 +1834,106 @@ def test_the_hold_record_is_valid_against_the_schema() -> None:
     assert violations(ASSEMBLY_OPERATION, {**CURE, "cure": {"temperature": sourced(23, "deg_C")}}) != []
 
 
+# --------------------------------------------------------------------------- summary of a hold (FR-025)
+
+SUMMARY_DATASHEET = {
+    "kind": "datasheet",
+    "reference": "Loctite EA 9466 TDS, cure schedule",
+    "url": "https://example.com/ea9466.pdf",
+    "accessed": "2026-11-24",
+}
+
+
+def summary_of(*steps: dict[str, Any]) -> list[dict[str, Any]]:
+    return ops.summary(ops.normalize({"operations": list(steps)}))
+
+
+def test_a_hold_summary_row_holds_duration_fixture_orientation_and_cure() -> None:
+    """Bhn-mol-592.3: a hold's row carries its duration, fixture and orientation, and its cure time and temperature,
+    as the record states them. The orientation is the unit vector `normalize` reads."""
+    row = summary_of({**CURE, "orientation": [0, 0, 2]})[0]
+    assert row == {
+        "id": "cure-hanger",
+        "kind": "hold",
+        "part": "TST-0102",
+        "fixture": "bench cure jig",
+        "orientation": [0.0, 0.0, 1.0],
+        "duration": {
+            "status": "known",
+            "value": {"value": 24, "units": "h"},
+            "basis": "supplier_typical",
+            "sources": [SUMMARY_DATASHEET],
+        },
+        "cure": {
+            "time": {
+                "status": "known",
+                "value": {"value": 24, "units": "h"},
+                "basis": "supplier_typical",
+                "sources": [SUMMARY_DATASHEET],
+            },
+            "temperature": {
+                "status": "known",
+                "value": {"value": 23, "units": "deg_C"},
+                "basis": "supplier_typical",
+                "sources": [SUMMARY_DATASHEET],
+            },
+        },
+    }
+
+
+def test_a_hold_summary_row_without_cure_has_no_cure_key() -> None:
+    """Bhn-mol-592.3: a hold with no cure block has no `cure` key, and an open duration shows as the record states
+    it, not as a number."""
+    open_duration = {"status": "unknown", "reason": "not looked up"}
+    plain = {key: value for key, value in CURE.items() if key not in ("cure", "duration")}
+    row = summary_of({**plain, "duration": open_duration})[0]
+    assert row == {
+        "id": "cure-hanger",
+        "kind": "hold",
+        "part": "TST-0102",
+        "fixture": "bench cure jig",
+        "orientation": [0.0, 0.0, 1.0],
+        "duration": {"status": "unknown", "reason": "not looked up"},
+    }
+
+
+def test_a_hold_summary_row_keys_follow_334() -> None:
+    """Bhn-mol-592.3, R13: the hold keys are those of prototype #334's `summary` at merge 95999a32, in its order:
+    `fixture` among the text fields, then `orientation`, `duration` and `cure`, then the lists."""
+    row = summary_of({**CURE, "predecessors": ["bond-mag-a"]})[0]
+    assert list(row) == [
+        "id", "kind", "part", "fixture", "orientation", "duration", "cure", "predecessors"
+    ]  # fmt: skip
+
+
+def test_the_summary_rows_of_other_kinds_have_no_hold_keys() -> None:
+    """Bhn-mol-592.3: a bench, a join and a place keep the rows they had: no `fixture`, `orientation`, `duration`
+    or `cure` key."""
+    rows = summary_of(dict(BENCH), bond("mag-a"), dict(PLACE))
+    assert rows == [
+        {"id": "bench-hanger", "kind": "bench", "part": "TST-0102"},
+        {
+            "id": "bond-mag-a",
+            "kind": "join",
+            "part": "@mag-a",
+            "into": "TST-0102",
+            "acceptance": "flush",
+            "direction": [0.0, 0.0, -1.0],
+            "features": ["magnet_face", "pocket_rim"],
+            "consumables": ["epoxy"],
+        },
+        {
+            "id": "install-hanger",
+            "kind": "place",
+            "part": "hanger",
+            "into": "TST-0101",
+            "acceptance": "engaged",
+            "direction": [0.0, 0.0, -1.0],
+            "features": ["hinge_pin"],
+        },
+    ]
+
+
 SUPPLIER = [{"kind": "supplier", "reference": "email"}]
 USER = [{"kind": "user", "reference": "the user", "origin": "TST"}]
 OPEN_FACT = {"status": "unknown", "reason": "not looked up"}
