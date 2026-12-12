@@ -35,6 +35,7 @@ from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, inventory
 from benchhand_core.record.rules.assembly_steps import DIRECTION_FRAME, direction_frame_findings
 from benchhand_core.record.rules.pose import net_pose
 from benchhand_core.record.store import read_record
+from benchhand_core.record.units import Unknown
 from benchhand_core.record.validate import validate
 
 from .test_record_validate import edit, us4_record
@@ -1881,9 +1882,9 @@ def test_a_cure_figure_without_a_datasheet_source_is_unsourced(
     assert [item["severity"] for item in report.findings] == ["major"] * len(unsourced)
 
 
-def test_an_unsourced_cure_time_is_not_compared_with_the_hold() -> None:
+def test_no_hold_short_for_an_unsourced_cure_time_which_is_not_compared_with_the_hold() -> None:
     """#334 95999a32 SubBuildTests.test_an_unsourced_cure_time_is_not_compared_with_the_hold: a one-hour hold of an
-    unsourced 24 h cure time gives `assembly.cure_unsourced` and nothing else; `assembly.hold_short` is bhn-6eef's."""
+    unsourced 24 h cure time gives `assembly.cure_unsourced` and nothing else, no `assembly.hold_short`."""
     unsourced = {**CURE, "duration": sourced(1, "h"), "cure": {"time": sourced(24, "h", USER)}}
     assert codes(order(cure_steps(unsourced))) == [ops.CURE_UNSOURCED]
 
@@ -1944,12 +1945,134 @@ def test_a_hold_that_is_not_a_positive_time_stays_unknown(duration: dict[str, An
     assert {other["outcome"] for other in report.outcomes if other is not row} == {"pass"}
 
 
-def test_a_cured_hold_with_a_non_positive_duration_is_unknown_too() -> None:
-    """#334's `_hold_doubt` is the same with or without a cure: a datasheet cure time doesn't make a zero duration
-    known."""
-    report = order(cure_steps({**CURE, "duration": sourced(0, "h")}))
-    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "unknown"
+def test_no_hold_short_when_a_cured_hold_has_a_non_positive_duration_it_is_unknown() -> None:
+    """#334 95999a32 SubBuildTests.test_a_hold_that_is_not_a_positive_time_is_short (a -48 h hold of a 24 h cure time)
+    and `_hold_doubt`: the same with or without a cure, a datasheet cure time doesn't make a zero or negative duration
+    known, and main gives it `unknown` instead of `assembly.hold_short`."""
+    for duration in (sourced(0, "h"), sourced(-48, "h")):
+        report = order(cure_steps({**CURE, "duration": duration}))
+        assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "unknown"
+        assert report.findings == ()
+
+
+@pytest.mark.parametrize(
+    ("duration", "cure_time", "measured"),
+    [
+        pytest.param(
+            sourced(90, "min"), sourced(1, "d"), "1.5 h, the cure time is 24 h", id="minutes and a day"
+        ),
+        pytest.param(
+            sourced(90, "min"), sourced(2, "h"), "1.5 h, the cure time is 2 h", id="minutes and hours"
+        ),
+        pytest.param(
+            sourced(1, "s"), sourced(24, "h"), "0.000277778 h, the cure time is 24 h", id="a second"
+        ),
+    ],
+)
+def test_hold_short_when_the_hold_is_shorter_than_the_cure_time(
+    duration: dict[str, Any], cure_time: dict[str, Any], measured: str
+) -> None:
+    """#334 95999a32 SubBuildTests.test_a_hold_shorter_than_the_cure_time_fails (a 90 min hold of a 1 d cure time
+    gives `assembly.hold_short`, `1.5 h, the cure time is 24 h`), with the hold and the cure time in different units
+    (FR-025, research R9: compared through spec 005's `compare`)."""
+    report = order(cure_steps({**CURE, "duration": duration, "cure": {"time": cure_time}}))
+    [found] = report.findings
+    assert (found["code"], found["severity"]) == ("assembly.hold_short", "major")
+    assert found["subject"] == {"assembly_operation": "cure-hanger"}
+    assert found["measured"]["text"] == f"the hold lasts {measured}"
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "fail"
+
+
+@pytest.mark.parametrize(
+    ("duration", "cure_time"),
+    [
+        pytest.param(sourced(1, "d"), sourced(24, "h"), id="a day for 24 hours"),
+        pytest.param(sourced(25, "h"), sourced(1, "d"), id="longer than the cure"),
+        pytest.param(sourced(1500, "min"), sourced(1, "d"), id="minutes for a day"),
+    ],
+)
+def test_no_hold_short_when_the_hold_lasts_the_cure_time(
+    duration: dict[str, Any], cure_time: dict[str, Any]
+) -> None:
+    """#334 95999a32 SubBuildTests.test_magnets_bonded_on_the_bench_then_the_hanger_installed_is_clean (a 24 h hold of
+    a 24 h cure time passes), across units: a hold that lasts the cure time, however its units are stated, gives no
+    `assembly.hold_short`."""
+    report = order(cure_steps({**CURE, "duration": duration, "cure": {"time": cure_time}}))
     assert report.findings == ()
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "pass"
+
+
+def test_hold_short_when_a_hold_interval_overlaps_the_cure_time() -> None:
+    """FR-025, spec 005 FR-056: a 20 to 30 h hold may be shorter than the 24 h cure time, and an overlap never passes
+    on its own, so it gives `assembly.hold_short`; an interval wholly above the cure time is clean."""
+    for lower, upper, expected in ((20, 30, ["assembly.hold_short"]), (25, 30, [])):
+        duration = _interval(sourced(1, "h"), lower, upper, "h")
+        report = order(cure_steps({**CURE, "duration": duration}))
+        assert codes(report) == expected, (lower, upper)
+    report = order(cure_steps({**CURE, "duration": _interval(sourced(1, "h"), 20, 30, "h")}))
+    assert report.findings[0]["measured"]["text"] == "the hold lasts 20 to 30 h, the cure time is 24 h"
+
+
+@pytest.mark.parametrize(
+    "cure_time",
+    [
+        pytest.param(sourced(-24, "h"), id="negative"),
+        pytest.param(sourced(0, "h"), id="zero"),
+        pytest.param(sourced(1e308, "d"), id="overflowing"),
+    ],
+)
+def test_no_hold_short_when_the_cure_time_cannot_be_compared_the_hold_is_unknown(
+    cure_time: dict[str, Any],
+) -> None:
+    """#334 95999a32 SubBuildTests.test_a_cure_time_that_is_not_a_positive_time_fails_the_hold (its negative and zero
+    cure time), which main reads as `unknown` instead of `assembly.hold_short` (FR-025: a time that isn't positive
+    stays unknown; lead ruling 2026-12-04, bhn-6eef). A cure time whose conversion isn't finite is no ordering of
+    `compare`, so it is unknown too, never a pass."""
+    report = order(cure_steps({**CURE, "cure": {"time": cure_time}}))
+    row = report.outcome("assembly.order@op:cure-hanger")
+    assert report.findings == ()
+    assert row["outcome"] == "unknown"
+    assert "cure time is not a known positive time" in row["uncertainty"]
+
+
+def test_no_hold_short_when_the_hold_cannot_be_converted_the_hold_is_unknown() -> None:
+    """The hold's own duration is a positive time whose conversion to the canonical unit overflows: `compare` has no
+    ordering, so the step is unknown with no `assembly.hold_short`, never a pass."""
+    report = order(cure_steps({**CURE, "duration": sourced(1e308, "d")}))
+    assert report.findings == ()
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "unknown"
+
+
+def test_no_hold_short_when_compare_gives_no_ordering_the_hold_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`compare` gives UNKNOWN after both times converted (no real input reaches it: the units are listed and the
+    figures positive, so it is patched): the step is unknown with no `assembly.hold_short`, never a pass, and the
+    finding and the outcome read the same comparison."""
+    monkeypatch.setattr(ops, "compare", lambda held, needed: Unknown("record.unit_overflow", "no ordering"))
+    report = order(cure_steps({**CURE, "duration": sourced(90, "min"), "cure": {"time": sourced(1, "d")}}))
+    row = report.outcome("assembly.order@op:cure-hanger")
+    assert report.findings == ()
+    assert row["outcome"] == "unknown"
+    assert "cure time is not a known positive time" in row["uncertainty"]
+
+
+def test_validate_gives_hold_short_at_its_hold_quoting_no_record_value() -> None:
+    """FR-025 on the validate path: `assembly.hold_short` is an error at the hold's pointer with fixed text, the
+    hold its subject."""
+    steps = cure_steps({**CURE, "duration": sourced(90, "min"), "cure": {"time": sourced(1, "d")}})
+    record = {**unit_record(), "operations": steps}
+    placed, facts = placed_and_facts(record)
+    [found] = ops.validator_findings(record, placed, facts)
+    assert (found.code, found.severity, found.path) == (
+        "assembly.hold_short",
+        Severity.error,
+        documents.ASSEMBLY.path,
+    )
+    assert (found.pointer, found.subject) == ("/operations/3", "cure-hanger")
+    for value in ("cure-hanger", "1.5", "24", "90", HANGER, "bench cure jig"):
+        assert value not in found.message
+        assert value not in (found.action or "")
 
 
 def _interval(fact: dict[str, Any], lower: float, upper: float, units: str) -> dict[str, Any]:
@@ -1990,7 +2113,8 @@ def test_a_hold_figure_with_a_reversed_interval_is_refused_not_read_as_known(fie
 
 @pytest.mark.parametrize(("lower", "upper"), [(5, 10), (5, 5)])
 def test_an_ordered_or_degenerate_interval_is_still_read(lower: float, upper: float) -> None:
-    hold = {**CURE, "duration": _interval(sourced(1, "s"), lower, upper, "s")}
+    plain = {key: value for key, value in CURE.items() if key != "cure"}  # no cure time to be short of
+    hold = {**plain, "duration": _interval(sourced(1, "s"), lower, upper, "s")}
     report = order(cure_steps(hold))
     assert report.findings == ()
     assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "pass"
@@ -2051,7 +2175,7 @@ def test_a_cure_figure_that_is_no_quantity_of_its_dimension_is_refused(
 ) -> None:
     """#334 95999a32 SubBuildTests.test_the_record_reader_refuses_a_cure_or_duration_of_the_wrong_dimension (its
     cure time in mm and cure temperature in h) and the one-sided interval case, on the cure figures (FR-025, R9).
-    Whether a cure time is long enough is `assembly.hold_short`'s (bhn-6eef)."""
+    Whether a cure time is long enough is `assembly.hold_short`'s (`test_hold_short_when_the_hold_is_shorter_than_the_cure_time`)."""
     hold = {**CURE, "cure": {**CURE["cure"], figure: fact}}
     with pytest.raises(ops.OperationsError) as refused:
         ops.normalize({"operations": [hold]})
