@@ -51,10 +51,11 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def serial_run() -> None:
+def serial_run(request: pytest.FixtureRequest) -> None:
     """The fuzz targets run serially, so the corpus replay item runs before any generation (lead ruling on
-    bhn-ma9cz): under pytest-xdist every fuzz item fails at once."""
-    if os.environ.get("PYTEST_XDIST_WORKER"):
+    bhn-ma9cz): in a pytest-xdist worker session every fuzz item fails at once. The session itself is asked, not
+    the environment, which a child pytest inherits from its worker."""
+    if hasattr(request.config, "workerinput"):
         pytest.fail("the fuzz targets run serially: run them with -p no:xdist, as `just test-fuzz` does")
 
 
