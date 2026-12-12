@@ -480,10 +480,11 @@ class _VolatileWalk:
 
 def volatile_fields(
     contracts: Traversable | None = None, pointers: Iterable[tuple[str, str]] = VOLATILE_POINTERS
-) -> frozenset[str]:
-    """The result locations O6 drops, as JSON pointers with ``*`` for an array item or a map value: wherever a
-    tool's published output schema places a property whose format is ``date-time`` or one of ``pointers``, each
-    pointer checked against its published schema."""
+) -> dict[str, frozenset[str]]:
+    """The result locations O6 drops, per tool, as JSON pointers with ``*`` for an array item or a map value:
+    wherever a tool's published output schema places a property whose format is ``date-time`` or one of
+    ``pointers``, each pointer checked against its published schema. A location volatile in one tool stays
+    compared in another."""
     root = contracts or files("benchhand_contracts")
     volatile: set[tuple[str, str]] = set()
     for schema, pointer in pointers:
@@ -492,16 +493,23 @@ def volatile_fields(
         except (FileNotFoundError, KeyError) as error:
             raise VolatileFieldsError(f"{schema}#{pointer} isn't in the published schema") from error
         volatile.add(_bundled_property(schema, pointer))
-    locations: set[str] = set()
-    for document in _output_schemas(root / "tools"):
-        locations |= _VolatileWalk(document, volatile).node(document, None)
-    return frozenset(locations)
+    return {
+        tool: frozenset(_VolatileWalk(document, volatile).node(document, None))
+        for tool, document in _output_schemas(root / "tools")
+    }
 
 
-def _output_schemas(folder: Traversable) -> Iterator[Any]:
+_OUTPUT_SCHEMA_SUFFIX = ".output.schema.json"
+
+
+def _output_schemas(folder: Traversable) -> Iterator[tuple[str, Any]]:
+    """Each tool's name and published output schema."""
     for entry in folder.iterdir() if folder.is_dir() else ():
-        if entry.name.endswith(".output.schema.json"):
-            yield json.loads(entry.read_text(encoding="utf-8"))
+        if entry.name.endswith(_OUTPUT_SCHEMA_SUFFIX):
+            yield (
+                entry.name.removesuffix(_OUTPUT_SCHEMA_SUFFIX),
+                json.loads(entry.read_text(encoding="utf-8")),
+            )
 
 
 _Trie = dict[str | None, "_Trie"]

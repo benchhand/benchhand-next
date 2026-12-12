@@ -36,7 +36,7 @@ def _is_reply_to(line: bytes, request_id: int) -> bool:
     skipped; a line that isn't a JSON object is taken, and O3 judges it."""
     try:
         message = json.loads(line)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return True
     if not isinstance(message, dict):
         return True
@@ -81,7 +81,7 @@ class McpStdioSession:
         )
         try:
             message = json.loads(run.stdout) if run.stdout else None
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             message = None
         return McpReply(run, message if isinstance(message, dict) else None)
 

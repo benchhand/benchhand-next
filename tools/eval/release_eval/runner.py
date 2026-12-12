@@ -42,6 +42,8 @@ SCRATCH_SAMPLE_SECONDS = 1.0
 REAP_SECONDS = 5.0
 _PS_SECONDS = 5.0
 _CHUNK_BYTES = 65536
+_LINES_PER_SAMPLE = 1024
+"""The most queued lines a request reads between two watchdog samples."""
 
 
 class Breach(StrEnum):
@@ -165,9 +167,10 @@ class ContainedRun:
 
 
 class _BoundedStream:
-    """One child stream, read on a daemon thread. Bytes mode keeps the first ``bound`` bytes of the current
-    window; line mode queues each line, and keeps the queued lines and the partial one within ``bound`` bytes in
-    total. The rest is read and dropped, so the child never blocks on a full pipe."""
+    """One child stream, read on a daemon thread, keeping at most ``bound`` bytes per window, the span between two
+    takes. Bytes mode keeps the first ``bound`` bytes; line mode queues each line, and taking a queued line gives
+    no room back, so the bound holds over the whole call. Lines a window leaves queued count toward the next. The
+    rest is read and dropped, so the child never blocks on a full pipe."""
 
     def __init__(self, stream: IO[bytes], bound: int, *, lines: bool) -> None:
         self._stream = stream
@@ -176,6 +179,7 @@ class _BoundedStream:
         self._lock = threading.Lock()
         self._kept = bytearray()
         self._dropped = 0
+        self._spent = 0
         self._queued_bytes = 0
         self._queue: queue.Queue[bytes] = queue.Queue()
         self.closed = threading.Event()
@@ -204,12 +208,13 @@ class _BoundedStream:
         self._keep(chunk)
 
     def _keep(self, data: bytes) -> None:
-        room = max(self._bound - self._queued_bytes - len(self._kept), 0)
-        self._kept += data[:room]
-        self._dropped += max(len(data) - room, 0)
+        kept = data[: max(self._bound - self._spent, 0)]
+        self._kept += kept
+        self._spent += len(kept)
+        self._dropped += len(data) - len(kept)
 
     def next_line(self) -> bytes | None:
-        """The oldest queued line, which leaves the pending total, or None when none is queued."""
+        """The oldest queued line, or None when none is queued."""
         try:
             line = self._queue.get_nowait()
         except queue.Empty:
@@ -224,6 +229,7 @@ class _BoundedStream:
             kept, dropped = bytes(self._kept), self._dropped
             self._kept.clear()
             self._dropped = 0
+            self._spent = self._queued_bytes
         return kept, dropped
 
     def join(self, seconds: float) -> None:
@@ -271,7 +277,7 @@ def _write_all(stream: IO[bytes], data: bytes) -> None:
 class Lane:
     """The children of one suite step, started one at a time (FR-050). A failed cleanup or a full scratch stops
     the lane: it keeps the reason and refuses every later start (FR-049, FR-050). A deadline or memory breach
-    doesn't: the next start is the fresh child R15 asks for."""
+    alone doesn't: the next start is the fresh child R15 asks for."""
 
     def __init__(self) -> None:
         self.stopped: str | None = None
@@ -331,8 +337,9 @@ class ContainedChild:
         self.reap()
 
     def _watch(self, deadline_seconds: float, done: Callable[[], bool]) -> tuple[Breach | None, float, int]:
-        """Sample the child until ``done`` or a breach, then check scratch once more: a child can write past the
-        total and exit between two samples (FR-050)."""
+        """Sample the child until ``done`` or a breach, then check scratch once more, after a breach too: a child
+        can write past the total between two samples and then exit, hang or blow its cap (FR-050). A breach keeps
+        its kind for O2, and a full scratch stops the lane whatever ended the call."""
         watch = _Watch(self._limits, self._scratch_root, self.group)
         start = time.monotonic()
         end = start + deadline_seconds
@@ -341,12 +348,15 @@ class ContainedChild:
             breach = watch.breach(time.monotonic(), end)
             if breach is None:
                 time.sleep(SAMPLE_SECONDS)
-        if breach is None and scratch_bytes(self._scratch_root) > self._limits.scratch_total_bytes:
-            breach = Breach.scratch_total
         if breach is not None:
             self.reap()
-            if breach is Breach.scratch_total:
-                self._lane.stopped = f"the round's scratch passed {self._limits.scratch_total_bytes} bytes"
+        if (
+            breach is Breach.scratch_total
+            or scratch_bytes(self._scratch_root) > self._limits.scratch_total_bytes
+        ):
+            self.reap()
+            self._lane.stopped = f"the round's scratch passed {self._limits.scratch_total_bytes} bytes"
+            breach = breach or Breach.scratch_total
         return breach, time.monotonic() - start, watch.peak_rss_bytes
 
     def run(self, deadline_seconds: float) -> ContainedRun:
@@ -374,17 +384,21 @@ class ContainedChild:
     ) -> ContainedRun:
         """Write ``line`` to a session child and wait for the first stdout line ``accept`` takes, skipping the
         others, all within ``deadline_seconds``. The write runs on its own thread, so a child that stops reading
-        still meets the deadline. A breach reaps the child; so does its exit, which ``returncode`` then reports."""
+        still meets the deadline, and the skipped lines are read in batches with a watchdog sample between two.
+        A breach reaps the child; so does its exit, which ``returncode`` then reports."""
         if self.process.stdin is None:
             raise RuntimeError("Popen gave no stdin")
         replies: list[bytes] = []
 
         def replied() -> bool:
-            while (reply := self._stdout.next_line()) is not None:
+            for _ in range(_LINES_PER_SAMPLE):
+                reply = self._stdout.next_line()
+                if reply is None:
+                    return self.process.poll() is not None
                 if accept(reply):
                     replies.append(reply)
                     return True
-            return self.process.poll() is not None
+            return False
 
         data = line.rstrip(b"\n") + b"\n"
         threading.Thread(target=_write_all, args=(self.process.stdin, data), daemon=True).start()

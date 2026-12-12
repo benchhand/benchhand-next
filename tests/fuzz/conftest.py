@@ -38,7 +38,7 @@ def fuzz_budget() -> BudgetCounter:
 
 
 @pytest.fixture(scope="session")
-def o6_volatile_fields() -> frozenset[str]:
-    """The result locations O6 drops, as JSON pointers, read once at start-up: a pointer missing from the
-    published schemas fails the session (research R6)."""
+def o6_volatile_fields() -> dict[str, frozenset[str]]:
+    """The result locations O6 drops per tool, as JSON pointers, read once at start-up: a pointer missing from
+    the published schemas fails the session (research R6)."""
     return VOLATILE_FIELDS

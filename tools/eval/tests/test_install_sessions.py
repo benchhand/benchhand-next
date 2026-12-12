@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from release_eval.oracles import Outcome, contract, no_crash
 from release_eval.runner import ChildLimits, Lane, Placement
 from release_eval.sessions import McpStdioSession, stdio_server_argv
 
@@ -66,6 +67,30 @@ def test_a_notification_before_the_reply_is_skipped(tmp_path: Path) -> None:
 
     assert first.envelope == {"status": "ok", "id": 1}
     assert second.envelope == {"status": "ok", "id": 2}
+
+
+ACCENTED_REPLY = (
+    '{"jsonrpc": "2.0", "id": 1, "result": {"structuredContent": {"status": "ok", "name": "café"}}}'
+)
+ACCENTED_SERVER = f"""import sys
+sys.stdin.readline()
+sys.stdout.buffer.write({ACCENTED_REPLY.encode()!r} + b"\\n")
+sys.stdout.flush()
+sys.stdin.readline()
+"""
+
+
+def test_a_reply_cut_inside_a_utf_8_character_is_incomplete(tmp_path: Path) -> None:
+    cut_inside_e_acute = ACCENTED_REPLY.encode().index("é".encode()) + 1
+    limits = ChildLimits(CAP, output_bound_bytes=cut_inside_e_acute)
+    with McpStdioSession(
+        Lane(), [sys.executable, "-c", ACCENTED_SERVER], Placement(tmp_path, tmp_path), limits
+    ) as session:
+        reply = session.call_tool("version.parts", {}, deadline_seconds=30)
+
+    assert reply.message is None
+    assert no_crash(reply.run, (0,)).outcome is Outcome.incomplete
+    assert contract(reply.envelope, "version.parts").outcome is Outcome.incomplete
 
 
 @pytest.mark.skipif(

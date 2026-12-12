@@ -9,6 +9,7 @@ at the scratch total, and a path that resolves outside scratch is refused before
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import subprocess
@@ -174,6 +175,35 @@ def test_a_session_child_s_many_short_lines_keep_bounded_output(placement: Place
     assert run.dropped_bytes > 90000
 
 
+def test_a_session_child_that_streams_skipped_lines_without_end_meets_its_deadline(
+    placement: Placement,
+) -> None:
+    streamer = (
+        "import sys\n"
+        'note = \'{"jsonrpc": "2.0", "method": "notifications/progress"}\\n\' * 1000\n'
+        "while True:\n    sys.stdout.write(note)\n"
+    )
+    limits = ChildLimits(CAP, output_bound_bytes=64 << 10)
+
+    skipped = itertools.count()
+
+    def slow_skip(line: bytes) -> bool:
+        if next(skipped) % 64 == 0:
+            time.sleep(0.01)
+        return False
+
+    started = time.monotonic()
+    with Lane().start([sys.executable, "-c", streamer], placement, limits, session=True) as child:
+        run = child.request(b"", deadline_seconds=2, accept=slow_skip)
+
+    assert run.breach is Breach.deadline
+    assert time.monotonic() - started < 15
+    assert run.stdout == b""
+    assert run.dropped_bytes > 0
+    assert not alive(child.process.pid)
+    assert not runner.launched_processes(process_table(), child.group)
+
+
 def test_a_noisy_child_keeps_bounded_output(placement: Placement) -> None:
     noisy = "import sys\nfor _ in range(2000):\n    sys.stdout.write('x' * 4096)\n    sys.stderr.write('y' * 4096)\n"
     limits = ChildLimits(CAP, output_bound_bytes=1024)
@@ -221,6 +251,24 @@ def test_a_child_that_writes_past_the_scratch_total_and_exits_at_once_stops_the_
 
     assert run.returncode == 0
     assert run.breach is Breach.scratch_total
+    with pytest.raises(LaneStoppedError, match="scratch"):
+        lane.start([sys.executable, "-c", "pass"], placement, limits)
+
+
+def test_a_child_that_writes_past_the_scratch_total_and_then_hangs_fails_o2_and_stops_the_lane(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "SCRATCH_SAMPLE_SECONDS", 3600.0)
+    writer = "import time\ntime.sleep(1)\nopen('big.bin', 'wb').write(b'z' * (3 << 20))\ntime.sleep(60)\n"
+    limits = ChildLimits(CAP, scratch_total_bytes=2 << 20)
+
+    lane = Lane()
+    with lane.start([sys.executable, "-c", writer], placement, limits) as child:
+        run = child.run(deadline_seconds=3)
+
+    assert run.breach is Breach.deadline
+    assert bounded(run, declared_limit("selection.assess", None)).outcome is Outcome.failed
+    assert not alive(child.process.pid)
     with pytest.raises(LaneStoppedError, match="scratch"):
         lane.start([sys.executable, "-c", "pass"], placement, limits)
 

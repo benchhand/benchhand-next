@@ -278,7 +278,7 @@ def test_o5_passes_any_change_by_a_call_that_did_what_was_asked(project: Path) -
 
 
 def test_o6_ignores_a_date_time_field_and_fails_a_changed_value() -> None:
-    names = volatile_fields()
+    names = volatile_fields()["env.doctor"]
     job = published_example("schemas/jobs/job.schema.json")
     later = job | {"jobId": "a-second-id", "createdAt": "2026-12-11T10:00:07Z", "logPath": "/work/other.log"}
 
@@ -290,7 +290,7 @@ def test_o6_ignores_a_date_time_field_and_fails_a_changed_value() -> None:
 
 
 def test_o6_ignores_a_key_only_at_its_volatile_location() -> None:
-    names = volatile_fields()
+    names = volatile_fields()["env.doctor"]
     job = published_example("schemas/jobs/job.schema.json")
     first = an_envelope(job=job, payload={"parts": [{"jobId": "kept-1"}]})
 
@@ -313,7 +313,26 @@ def test_o6_drops_a_field_whose_published_format_is_date_time(tmp_path: Path) ->
     }
     (tmp_path / "tools" / "event.list.output.schema.json").write_text(json.dumps(schema))
 
-    assert volatile_fields(tmp_path, pointers=()) == {"/payload/*/recordedAt"}
+    assert volatile_fields(tmp_path, pointers=()) == {"event.list": {"/payload/*/recordedAt"}}
+
+
+def test_o6_drops_a_pointer_only_in_the_tool_whose_schema_marks_it_volatile(tmp_path: Path) -> None:
+    (tmp_path / "tools").mkdir()
+    marked = {
+        "$defs": {"Run": {"properties": {"runId": {"type": "string"}}}},
+        "properties": {"payload": {"$ref": "#/$defs/Run"}},
+    }
+    stable = {"properties": {"payload": {"properties": {"runId": {"type": "string"}}}}}
+    (tmp_path / "tools" / "run.start.output.schema.json").write_text(json.dumps(marked))
+    (tmp_path / "tools" / "run.show.output.schema.json").write_text(json.dumps(stable))
+    pointer = (("tools/run.start.output.schema.json", "/$defs/Run/properties/runId"),)
+
+    names = volatile_fields(tmp_path, pointers=pointer)
+
+    assert names == {"run.start": {"/payload/runId"}, "run.show": set()}
+    first, second = an_envelope(payload={"runId": "run-1"}), an_envelope(payload={"runId": "run-2"})
+    assert deterministic(first, second, names["run.start"]).outcome is Outcome.passed
+    assert deterministic(first, second, names["run.show"]).outcome is Outcome.failed
 
 
 def test_start_up_fails_when_an_o6_pointer_is_missing_from_the_published_schema() -> None:
