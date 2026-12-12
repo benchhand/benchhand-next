@@ -15,23 +15,22 @@ from __future__ import annotations
 
 import builtins
 import json
+import re
 import shutil
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.record.documents import ASSEMBLY
-from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed
 from benchhand_core.record.evidence.reader import read_built_version, read_snapshot
 from benchhand_core.record.evidence.view import view
-from benchhand_core.record.migrate.sealed import upgrade_packet, upgrade_snapshot_document
+from benchhand_core.record.migrate.sealed import upgrade_snapshot_document
 from benchhand_core.record.model import Record
 from benchhand_core.record.rules.assembly import inventory
-from benchhand_core.record.store import document_from_text, load_record
+from benchhand_core.record.store import load_record
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import legacy_tree
 from record_support import convert
@@ -180,11 +179,11 @@ def test_a_v3_packet_that_breaks_its_contract_stays_packet_invalid(migrated_v2: 
     assert [finding.code for finding in built.packet_findings] == ["packet.invalid"]
 
 
-def _snapshot(root: Path, record: Record) -> Record:
-    """The record snapshot of v1, read through the legacy tree as the reader reads it."""
+def _snapshot(root: Path, record: Record, version: str = VERSION) -> Record:
+    """The record snapshot of a version (default v1), read through the legacy tree as the reader reads it."""
     with legacy_tree(ProjectLayout(root, legacy_record=True)) as tree:
         assert tree is not None
-        return read_snapshot(tree, f"{VERSION}/record", record)
+        return read_snapshot(tree, f"{version}/record", record)
 
 
 def rebuilt_in_v3(migrated_v2: Path, tmp_path: Path) -> Path:
@@ -262,86 +261,187 @@ def test_a_consistent_packet_earns_its_obligation_status_in_both_forms(
 
 # --- Sealed history reads unchanged after the 006 contract bumps (006 FR-033, FR-019) -------------------------
 
-REPLAY_ROOT = REPLAY_HW.parent
-REFUSED_SNAPSHOTS = ("v1", "v2")
-PACKETS = sorted(
-    path.relative_to(REPLAY_HW).as_posix() for path in (REPLAY_HW / "checks").glob("*/*/result.json")
-)
-# sha256 of the replay product.yaml of each snapshot, read off the files with `shasum -a 256` (a literal, not
-# computed by the code under test): the read must leave them as they are.
-REPLAY_PRODUCT_SHA256 = {
-    "v1": "cf20e1943c5b2210c0ea7b143e258ec16898f2ff2764dcf7777cf51396722435",
-    "v2": "29334450cb637cc9d65949e16f8cf9440ceaafc1e2a3c329a10604c5b6b69488",
+REPLAY_VERSIONS = ("v1", "v2")
+# sha256 of every file of each replay snapshot's record/, read off the fixture with `shasum -a 256` (literals,
+# not computed by the code under test): no read may change one.
+REPLAY_SHA256 = {
+    "v1": {
+        "assembly.yaml": "9b87bd59aa391ba64550bac9afcee77c58d3daa7f10f887cfd5fbf728dfadb8e",
+        "interfaces.yaml": "cca7d81a16af2db16193b0480cbd7b11431416b9367ff92c0c2aee2e9dd9d2ee",
+        "manufacturing/selection.yaml": "c5108e0278bac4ffacbda6d49b2c299a06f087b98c6514abd88da6582149f3d4",
+        "product.yaml": "cf20e1943c5b2210c0ea7b143e258ec16898f2ff2764dcf7777cf51396722435",
+        "requirements.yaml": "735d565f259b3a2b39e63b180112132b44672b986968af9f9272bde0b2e374c8",
+    },
+    "v2": {
+        "assembly.yaml": "9b87bd59aa391ba64550bac9afcee77c58d3daa7f10f887cfd5fbf728dfadb8e",
+        "interfaces.yaml": "cca7d81a16af2db16193b0480cbd7b11431416b9367ff92c0c2aee2e9dd9d2ee",
+        "manufacturing/selection.yaml": "c5108e0278bac4ffacbda6d49b2c299a06f087b98c6514abd88da6582149f3d4",
+        "product.yaml": "29334450cb637cc9d65949e16f8cf9440ceaafc1e2a3c329a10604c5b6b69488",
+        "requirements.yaml": "735d565f259b3a2b39e63b180112132b44672b986968af9f9272bde0b2e374c8",
+    },
 }
+REPLAY_STAGE = {"v1": "layout", "v2": "reconcile"}
+# What spec 001's synthetic hybrid-replay snapshot lacks of a complete record (the contracts require it), added
+# to a temporary copy. Its assembly keeps every key it has, and gains only the keys the contract requires.
+REPLAY_ASSEMBLY_ADDED = (
+    "    direction: [0, 0, -1]\n"
+    "    acceptance: {kind: seated, features: [underside, floor]}\n"
+    "subassemblies:\n"
+    "  - id: main\n"
+    "    title: Main\n"
+    "    occurrences: ['@body', '@base']\n"
+    "joints: []\n"
+)
+V1_PARTS = [f"LMP-{number:04d}" for number in range(1, 12)]
 
 
-def test_the_complete_sealed_snapshot_still_reads_and_its_bytes_are_untouched(migrated_v2: Path) -> None:
-    """The migrated v2 build is the only complete sealed snapshot under tests/. It reads, document by document
-    upgraded, after the record/part, record/assembly and record/common contract bumps (FR-033), and the read
-    leaves every byte of it as it was."""
-    record = load_record(migrated_v2)
-    before = hashes(migrated_v2 / VERSION)
-    snapshot = _snapshot(migrated_v2, record)
-    assert snapshot.assembly.operations
-    assert snapshot.parts
-    assert hashes(migrated_v2 / VERSION) == before
+def _lamp_arm_product_additions() -> str:
+    """What the reference lamp-arm product.yaml has that the replay product.yaml lacks: units, regime, general
+    tolerance and the whole use case (a block that runs to the end of that file)."""
+    lines = (LAMP_ARM_HW / "product.yaml").read_text(encoding="utf-8").splitlines(keepends=True)
+    assert lines[1].startswith("units:")
+    assert lines[3].startswith("general_tolerance:")
+    return "".join(lines[1:4]) + "".join(lines[lines.index("use_case:\n") :])
 
 
-@pytest.mark.parametrize("version", REFUSED_SNAPSHOTS)
-def test_the_replay_snapshots_upgrade_document_by_document_but_are_refused_whole(
-    version: str, migrated_v2: Path
-) -> None:
-    """The replay v1 and v2 snapshots are spec 001's synthetic hybrid-replay fixture, never a complete record
-    (no `units`), so FR-033's \"still reads\" does not apply and refusal is the fail-closed answer. Their
-    documents still upgrade and the bytes stay as they were."""
-    record = REPLAY_HW / "versions" / version / "record"
-    documents = sorted(path for path in record.rglob("*.yaml") if path.is_file())
-    assert {path.name for path in documents} >= {"product.yaml", "assembly.yaml"}
-    before = hashes(record)
-    assert sha256(record / "product.yaml") == REPLAY_PRODUCT_SHA256[version]
-    for path in documents:
-        relative = path.relative_to(record).as_posix()
-        upgraded = upgrade_snapshot_document(relative, path.read_text(encoding="utf-8"))
-        assert upgraded
-        if relative == "product.yaml":
-            assert "record_version: 3" in upgraded
-    with pytest.raises(RecordError), legacy_tree(ProjectLayout(REPLAY_ROOT, legacy_record=True)) as tree:
-        assert tree is not None
-        read_snapshot(tree, f"hw/versions/{version}/record", load_record(migrated_v2))
-    assert hashes(record) == before
-
-
-@pytest.mark.parametrize("relative", PACKETS)
-def test_every_sealed_packet_still_upgrades_and_its_bytes_are_untouched(relative: str) -> None:
-    path = REPLAY_HW / relative
-    before = sha256(path)
-    data = json.loads(path.read_text(encoding="utf-8"))
-    upgraded = upgrade_packet(data)
-    assert upgraded["outcomes"] == data["outcomes"]
-    assert sha256(path) == before
-
-
-def test_a_sealed_assembly_with_a_place_step_and_no_retained_by_reads(tmp_path: Path) -> None:
-    """The schema never requires retained_by, so a sealed snapshot's place step without one reads whole."""
-    record = tmp_path / "record"
-    shutil.copytree(REPLAY_HW / "versions/v2/record", record)
-    assembly = record / "assembly.yaml"
-    text = (
-        "occurrences:\n  - id: body\n    PN: SYN-0001\n  - id: base\n    PN: SYN-0002\n"
-        "subassemblies:\n  - id: main\n    title: Main\n    occurrences: ['@body', '@base']\n"
-        "joints: []\n"
-        "operations:\n  - id: op-1\n    kind: place\n    part: '@body'\n"
-        "    into: '@base'\n    direction: [0, 0, -1]\n"
-        "    acceptance: {kind: seated, features: [underside, floor]}\n"
+def _replay_project(tmp_path: Path, version: str) -> Path:
+    """A project root whose hw/versions/<version>/record/ is a copy of the replay snapshot with the documents a
+    complete record needs and the fixture lacks added: product.yaml's units, regime, tolerance and use case, the
+    requirements' rationale and source, the interfaces' contract form, the assembly's place step direction and
+    acceptance with its subassemblies and joints, and a manufacturing selection that is not assessed."""
+    root = tmp_path / f"replay-{version}"
+    record = root / f"hw/versions/{version}/record"
+    shutil.copytree(REPLAY_HW / "versions" / version / "record", record)
+    product = record / "product.yaml"
+    product.write_text(product.read_text(encoding="utf-8") + _lamp_arm_product_additions(), encoding="utf-8")
+    requirements = record / "requirements.yaml"
+    requirements.write_text(
+        requirements.read_text(encoding="utf-8").replace(
+            "    priority: must\n",
+            "    priority: must\n    rationale: Replay rationale.\n    source: replay\n",
+        ),
+        encoding="utf-8",
     )
-    assembly.write_text(text, encoding="utf-8")
-    assert "kind: place" in text
-    assert "retained_by" not in text
-    before = hashes(record)
-    upgraded = upgrade_snapshot_document("assembly.yaml", text)
-    document = document_from_text(ASSEMBLY, upgraded).model_dump(mode="json", exclude_none=True)
-    assert [step["kind"] for step in document["operations"]] == ["place"]
-    assert hashes(record) == before
+    interfaces = record / "interfaces.yaml"
+    interfaces.write_text(
+        re.sub(r"    functional: .*\n", "", interfaces.read_text(encoding="utf-8")).replace(
+            "type: mechanical", "type: mounting"
+        ),
+        encoding="utf-8",
+    )
+    assembly = record / "assembly.yaml"
+    assembly.write_text(assembly.read_text(encoding="utf-8") + REPLAY_ASSEMBLY_ADDED, encoding="utf-8")
+    (record / "manufacturing/selection.yaml").write_text(
+        "status: not_assessed\ncandidates: []\n", encoding="utf-8"
+    )
+    return root
+
+
+def _dump(document: Any) -> dict[str, Any]:
+    result: dict[str, Any] = document.model_dump(mode="json", exclude_none=True)
+    return result
+
+
+def _with_sealed_edit(root: Path, document: str, old: str, new: str) -> None:
+    """Edit one document of v1's sealed snapshot and seal the version again, as a build of that record would."""
+    path = root / VERSION / "record" / document
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1) if old else text + new, encoding="utf-8")
+    seal(root / VERSION, version="v1")
+
+
+def test_the_complete_sealed_snapshot_reads_as_sealed_not_as_the_live_record(migrated_v2: Path) -> None:
+    """A complete sealed snapshot (the migrated v2 build) reads document by document, upgraded, after the
+    record/part, record/assembly and record/common contract bumps (FR-033), as it was sealed and not as the
+    live record is: a sealed tolerance the live record no longer has comes back, so reading the live record
+    instead would fail, and the read leaves every byte of the snapshot as it was."""
+    _with_sealed_edit(
+        migrated_v2, "product.yaml", 'general_tolerance: "ISO 2768-m"', 'general_tolerance: "ISO 2768-f"'
+    )
+    on_disk = (migrated_v2 / VERSION / "record/product.yaml").read_text(encoding="utf-8")
+    assert "record_version: 2" in on_disk
+    live = load_record(migrated_v2)
+    before = hashes(migrated_v2 / VERSION)
+    snapshot = _snapshot(migrated_v2, live)
+    assert hashes(migrated_v2 / VERSION) == before
+    assert live.product.general_tolerance == "ISO 2768-m"
+    assert snapshot.product.general_tolerance == "ISO 2768-f"
+    assert snapshot.product.record_version == 3  # upgraded in memory, still 2 on disk
+    assert sorted(snapshot.parts) == V1_PARTS
+    assert _dump(snapshot.assembly)["operations"][0]["id"] == "heat_set_base_bushing"
+    first_heat_set = _dump(snapshot.interfaces)["interfaces"][0]["limits"]["heat_set"][0]
+    assert first_heat_set["hole_diameter_mm"] == 7.77  # `hole_d` in the sealed bytes (heat-set keys rule)
+    assert "hole_d" not in first_heat_set
+
+
+def test_a_sealed_assembly_with_a_place_step_and_no_retained_by_reads(migrated_v2: Path) -> None:
+    """The schema never requires retained_by, so the place step of a complete sealed snapshot without one reads
+    whole, through the snapshot reader, and comes back as the sealed step."""
+    place = (
+        "  - id: place_cover\n    kind: place\n    part: LMP-0001\n    into: LMP-0002\n"
+        "    direction: [0, 0, -1]\n    acceptance: {kind: seated, features: [underside, floor]}\n"
+    )
+    _with_sealed_edit(migrated_v2, "assembly.yaml", "", place)
+    sealed_text = (migrated_v2 / VERSION / "record/assembly.yaml").read_text(encoding="utf-8")
+    assert "kind: place" in sealed_text
+    assert "retained_by" not in sealed_text
+    before = hashes(migrated_v2 / VERSION)
+    snapshot = _snapshot(migrated_v2, load_record(migrated_v2))
+    assert hashes(migrated_v2 / VERSION) == before
+    operations = _dump(snapshot.assembly)["operations"]
+    assert operations[-1] == {
+        "id": "place_cover",
+        "kind": "place",
+        "part": "LMP-0001",
+        "into": "LMP-0002",
+        "direction": [0.0, 0.0, -1.0],
+        "acceptance": {"kind": "seated", "features": ["underside", "floor"]},
+    }
+    assert [step["id"] for step in operations].count("place_cover") == 1
+
+
+@pytest.mark.parametrize("version", REPLAY_VERSIONS)
+def test_a_replay_snapshot_reads_through_the_reader_and_its_bytes_are_untouched(
+    version: str, migrated_v2: Path, tmp_path: Path
+) -> None:
+    """Spec 001's synthetic hybrid-replay snapshots (record_version 2) are not complete records: the product
+    lacks units, the requirements a rationale, and so on. With those added to a temporary copy, each reads
+    through the snapshot reader, upgraded in memory, and its legacy assembly comes back as the fixture has it.
+    Neither the fixture nor the copy changes by a byte."""
+    fixture = REPLAY_HW / "versions" / version / "record"
+    assert hashes(fixture) == REPLAY_SHA256[version]
+    root = _replay_project(tmp_path, version)
+    record = root / f"hw/versions/{version}/record"
+    assert (
+        (record / "assembly.yaml")
+        .read_text(encoding="utf-8")
+        .startswith((fixture / "assembly.yaml").read_text(encoding="utf-8"))
+    )
+    assert "record_version: 2" in (record / "product.yaml").read_text(encoding="utf-8")
+    copied = hashes(record)
+    snapshot = _snapshot(root, load_record(migrated_v2), f"hw/versions/{version}")
+    assert hashes(fixture) == REPLAY_SHA256[version]
+    assert hashes(record) == copied
+    assert snapshot.product.id == "synthetic-replay"
+    assert snapshot.product.record_version == 3
+    assert snapshot.product.flow.stage == REPLAY_STAGE[version]
+    assembly = _dump(snapshot.assembly)
+    assert assembly["operations"] == [
+        {
+            "id": "op-1",
+            "kind": "place",
+            "part": "@body",
+            "into": "@base",
+            "direction": [0.0, 0.0, -1.0],
+            "acceptance": {"kind": "seated", "features": ["underside", "floor"]},
+        }
+    ]
+    assert [(o["id"], o["pn"]) for o in assembly["occurrences"]] == [
+        ("body", "SYN-0001"),
+        ("base", "SYN-0002"),
+    ]
+    assert [r["id"] for r in _dump(snapshot.requirements)["requirements"]] == ["REQ-001", "REQ-002"]
 
 
 def test_the_upgrade_opens_no_path_however_the_text_names_one(monkeypatch: pytest.MonkeyPatch) -> None:
