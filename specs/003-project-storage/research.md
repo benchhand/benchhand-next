@@ -564,6 +564,8 @@ _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-046 to FR
 
 _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-063. The text below stays as history._
 
+_Superseded by security cut S18 (bead bhn-5wqf.18): `benchhand_core.storage.paths`, with `ProjectAnchor` and `SafeRoot`, is deleted. A caller contains a path with `storage.inside`'s `inside` and reads a regular file with `read_regular`. History: the decision below._
+
 - **Decision**: `benchhand_core.storage.paths` holds one `ProjectAnchor`, the project folder opened once by
   its path with `O_DIRECTORY`, and one `SafeRoot` per allowed root of FR-063, each reached from the anchor one
   part at a time with `dir_fd` and `O_NOFOLLOW`, so `.benchhand` or `design` replaced by a link is refused
@@ -626,6 +628,8 @@ _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-064. The 
 ## R18. Tunable limits (ADR-0024)
 
 _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-064. The text below stays as history._
+
+_Superseded by security cut S18 (bead bhn-5wqf.18): `storage.max_path_bytes` is retired, and `storage/limits.py` with it. The read of a state subfolder's `project` marker has a fixed bound of 4,097 bytes, one past Linux's `PATH_MAX`. History: the table's `storage.max_path_bytes` row below._
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `storage` table in `benchhand.toml`. Its

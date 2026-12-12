@@ -8,7 +8,7 @@ A project has three zones. `design/` holds the authored record, `releases/<REV>/
 `.benchhand/` every piece of machine data. The prototype's record root `hw/` is named only when the
 edge passes `legacy_record=True`, the value of the `record-migration` flag.
 
-The layout names paths and touches nothing on disk. Opening them safely is `storage.paths`' work.
+The layout names paths and touches nothing on disk. Its readers contain a path with `storage.inside`.
 """
 
 from __future__ import annotations

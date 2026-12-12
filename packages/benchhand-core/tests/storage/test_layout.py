@@ -14,8 +14,7 @@ from pathlib import Path
 import pytest
 from benchhand_core.storage import BundleKind, ProjectLayout
 from benchhand_core.storage.inside import FileOverCapError
-from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
-from benchhand_core.storage.paths import PATH_REFUSED
+from benchhand_core.storage.legacy import PATH_REFUSED, LegacyPathRefusedError, legacy_tree
 
 _DIGEST = "0123456789abcdef" * 4
 # A state directory, the edge's BENCHHAND_STATE_DIR: a pure path, as the layout touches nothing on disk.
@@ -355,6 +354,26 @@ def test_legacy_tree_reads_hw_where_it_lies(tmp_path: Path) -> None:
             tree.read("hw/versions/v2/manifest.json", 10)
 
 
+def test_legacy_tree_refuses_a_file_where_a_folder_lies(tmp_path: Path) -> None:
+    """A file at hw/versions/v1, where a version folder belongs, is refused as storage.path_refused on every
+    read below it, not passed on as an OS error the readers report as unbuilt or unreadable (S18 review)."""
+    versions = tmp_path / "hw" / "versions"
+    versions.mkdir(parents=True)
+    (versions / "v1").write_bytes(b"not a folder\n")
+    with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
+        assert tree is not None
+        reads = (
+            lambda: tree.read("hw/versions/v1/manifest.json", 10),
+            lambda: tree.sha256("hw/versions/v1/manifest.json"),
+            lambda: tree.kind("hw/versions/v1/manifest.json"),
+            lambda: tree.names("hw/versions/v1"),
+        )
+        for read in reads:
+            with pytest.raises(LegacyPathRefusedError) as refused:
+                read()
+            assert refused.value.finding.code == PATH_REFUSED
+
+
 def test_legacy_tree_with_no_hw_reads_nothing(tmp_path: Path) -> None:
     with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
         assert tree is not None
@@ -365,29 +384,30 @@ def test_legacy_tree_with_no_hw_reads_nothing(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("linked", ["file", "folder", "root"])
 def test_legacy_tree_refuses_a_link_in_the_prototype_tree(tmp_path: Path, linked: str) -> None:
-    """A link on the path whose target leaves hw/, even for a file inside the project, and a linked hw/ itself,
-    are refused with storage.path_refused before a byte is read (bhn-kumu, T006)."""
-    hw = tmp_path / "hw"
+    """A link on the path whose target leaves hw/, even for a file inside the project, and a linked hw/ itself whose
+    target leaves the project, are refused with storage.path_refused before a byte is read (bhn-kumu, T006)."""
+    project = tmp_path / "project"
+    hw = project / "hw"
     (hw / "checks" / "v1").mkdir(parents=True)
     (hw / "checks" / "v1" / "result.json").write_text("{}\n", encoding="utf-8")
-    (tmp_path / "outside").mkdir()
-    (tmp_path / "outside" / "result.json").write_text("{}\n", encoding="utf-8")
+    (project / "outside").mkdir()
+    (project / "outside" / "result.json").write_text("{}\n", encoding="utf-8")
     if linked == "file":
-        (hw / "checks" / "v1" / "linked.json").symlink_to(tmp_path / "outside" / "result.json")
+        (hw / "checks" / "v1" / "linked.json").symlink_to(project / "outside" / "result.json")
         target = "hw/checks/v1/linked.json"
     elif linked == "folder":
-        (hw / "checks" / "v2").symlink_to(tmp_path / "outside", target_is_directory=True)
+        (hw / "checks" / "v2").symlink_to(project / "outside", target_is_directory=True)
         target = "hw/checks/v2/result.json"
     else:
         hw.rename(tmp_path / "real-hw")
         hw.symlink_to(tmp_path / "real-hw", target_is_directory=True)
         target = "hw/checks/v1/result.json"
-    with legacy_tree(ProjectLayout(tmp_path, legacy_record=True)) as tree:
+    with legacy_tree(ProjectLayout(project, legacy_record=True)) as tree:
         assert tree is not None
         for read in (lambda: tree.read(target, 100), lambda: tree.kind(target), lambda: tree.sha256(target)):
             with pytest.raises(LegacyPathRefusedError) as refused:
                 read()
-            assert refused.value.refusal.finding.code == PATH_REFUSED
+            assert refused.value.finding.code == PATH_REFUSED
 
 
 @pytest.mark.parametrize("linked", ["file", "folder"])
@@ -433,4 +453,4 @@ def test_legacy_tree_refuses_a_malformed_path_without_resolving_it(tmp_path: Pat
         ):
             with pytest.raises(LegacyPathRefusedError) as refused:
                 read()
-            assert refused.value.refusal.finding.code == PATH_REFUSED
+            assert refused.value.finding.code == PATH_REFUSED

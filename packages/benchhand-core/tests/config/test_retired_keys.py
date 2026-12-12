@@ -101,20 +101,20 @@ def test_a_retired_key_leaves_every_limit_readable(tmp_path: Path) -> None:
     assert not {"jobs.result_max_bytes", "jobs.max_arguments_bytes"} & set(names)
 
 
-def test_a_retired_storage_key_warns_while_the_storage_limit_beside_it_applies(tmp_path: Path) -> None:
-    project = "[storage]\nmax_git_file_bytes = 1\nmax_path_bytes = 1000\n"
+def test_each_retired_storage_key_warns_while_the_neighbouring_tables_still_apply(tmp_path: Path) -> None:
+    """Security cut S18: the storage table lost its last key, so a file that still sets both keys loads."""
+    project = "[storage]\nmax_git_file_bytes = 1\nmax_path_bytes = 1000\n[assembly]\nmax_depth = 8\n"
 
     loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
     resolved = resolve_limits(loaded.layers)
 
-    finding = _only(loaded.findings)
-    assert (finding.code, finding.severity, finding.pointer) == (
-        SETTINGS_RETIRED_KEY,
-        Severity.warning,
-        "/storage/max_git_file_bytes",
-    )
+    assert [(f.code, f.severity, f.pointer) for f in loaded.findings] == [
+        (SETTINGS_RETIRED_KEY, Severity.warning, "/storage/max_git_file_bytes"),
+        (SETTINGS_RETIRED_KEY, Severity.warning, "/storage/max_path_bytes"),
+    ]
     assert loaded.unusable == ()
-    assert resolved.values["storage.max_path_bytes"].value == 1000
+    assert resolved.values["assembly.max_depth"].value == 8
+    assert not {entry.name for entry in REGISTRY.entries() if entry.name.startswith("storage.")}
 
 
 def test_each_retired_assembly_count_warns_while_the_depth_limit_beside_it_applies(tmp_path: Path) -> None:
@@ -252,9 +252,10 @@ def test_a_retired_key_outside_its_table_is_an_unknown_key(tmp_path: Path) -> No
 @pytest.mark.parametrize("parts", sorted(RETIRED_KEYS))
 def test_each_retired_key_is_out_of_the_contract(parts: tuple[str, str]) -> None:
     """A retired key is taken out of the contract in the change that retires it, so no layer can set it. A table
-    that lost its last key (`evidence`, `cel`, `doctor`, `setup`, `rules`) is out of the contract too, so the refusal is at the document."""
+    that lost its last key (`evidence`, `storage`, `cel`, `doctor`, `setup`, `rules`) is out of the contract too, so the
+    refusal is at the document."""
     table, key = parts
-    refused_at = "" if table in {"evidence", "cel", "doctor", "setup", "rules"} else f"/{table}"
+    refused_at = "" if table in {"evidence", "storage", "cel", "doctor", "setup", "rules"} else f"/{table}"
     found = violations(BENCHHAND_CONFIG_SCHEMA_ID, {table: {key: 1}})
     assert [violation.pointer for violation in found] == [refused_at]
 

@@ -7,7 +7,6 @@
 export interface BenchhandConfig {
   providers?: BenchhandProviderSettingsProvisional;
   flow?: FlowSettings;
-  storage?: StorageSettings;
   jobs?: JobSettings;
   assembly?: AssemblySettings;
   record?: RecordSettings;
@@ -84,15 +83,6 @@ export interface FlowSettings {
    * The most packets the issue view holds (spec 001, FR-067)
    */
   max_view_packets?: number;
-}
-/**
- * The storage table, the bounds of project storage (spec 003, research R18)
- */
-export interface StorageSettings {
-  /**
-   * The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
-   */
-  max_path_bytes?: number;
 }
 /**
  * The jobs table, spec 004's job settings (spec 004, research R21)
@@ -187,15 +177,6 @@ export interface FlowSettings1 {
    * The most packets the issue view holds (spec 001, FR-067)
    */
   max_view_packets?: number;
-}
-/**
- * The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18)
- */
-export interface StorageSettings1 {
-  /**
-   * The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
-   */
-  max_path_bytes?: number;
 }
 /**
  * The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)

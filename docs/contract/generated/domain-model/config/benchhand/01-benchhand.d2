@@ -10,7 +10,6 @@ direction: right
     shape: sql_table
     "providers": "settings"
     "flow": "FlowSettings"
-    "storage": "StorageSettings"
     "jobs": "JobSettings"
     "assembly": "AssemblySettings"
     "record": "RecordSettings"
@@ -25,12 +24,6 @@ direction: right
     "excerpt_max_chars": "integer"
     "escalate_after_attempts": "integer"
     "max_view_packets": "integer"
-  }
-  "config_benchhand__StorageSettings": {
-    class: owned
-    label: "StorageSettings  «type»"
-    shape: sql_table
-    "max_path_bytes": "integer"
   }
   "config_benchhand__AssemblySettings": {
     class: owned
@@ -70,7 +63,6 @@ direction: right
 
 "aggregate__config_benchhand"."config_benchhand"."providers" -> "stub__provider_settings": "providers [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."flow" -> "aggregate__config_benchhand"."config_benchhand__FlowSettings": "flow [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."storage" -> "aggregate__config_benchhand"."config_benchhand__StorageSettings": "storage [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."jobs" -> "stub__jobs_job__JobSettings": "jobs [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."assembly" -> "aggregate__config_benchhand"."config_benchhand__AssemblySettings": "assembly [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."record" -> "aggregate__config_benchhand"."config_benchhand__RecordSettings": "record [0..1]" { class: composition }

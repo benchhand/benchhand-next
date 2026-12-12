@@ -298,7 +298,7 @@ def _version_side(tree: LegacyTree | None, current: Record, version: str) -> Sid
     except RecordError as failure:
         return NoSide(tuple(failure.findings()))
     except LegacyPathRefusedError as refused:
-        found = refused.refusal.finding
+        found = refused.finding
         return NoSide((found if found.path else found.model_copy(update={"path": sealed}),))
     except (OSError, ValueError, RecursionError):
         return NoSide((error(UNREADABLE, sealed, f"{version} does not read"),))

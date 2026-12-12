@@ -5,7 +5,6 @@ import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
 export declare const validateFlowSettings: ValidateFunction;
-export declare const validateStorageSettings: ValidateFunction;
 export declare const validateAssemblySettings: ValidateFunction;
 export declare const validateRecordSettings: ValidateFunction;
 export declare const validateChainSettings: ValidateFunction;

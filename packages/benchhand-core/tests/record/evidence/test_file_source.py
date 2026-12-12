@@ -36,7 +36,6 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError
 from benchhand_core.storage.legacy import LegacyPathRefusedError
-from benchhand_core.storage.paths import PathRefusal
 
 from .digest_case import write_case
 
@@ -507,7 +506,7 @@ class ChecksAncestorRefused(FixedFiles):
                     "message": "refused",
                 }
             )
-            raise LegacyPathRefusedError(PathRefusal(finding, ()))
+            raise LegacyPathRefusedError(finding)
         return super().names(path)
 
 
