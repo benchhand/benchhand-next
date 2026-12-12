@@ -37,7 +37,8 @@ base does gives `assembly.bench_misplaced`; a refused inventory (with a sub-buil
 own `assembly.occurrence`, `assembly.model_frame` or `assembly.subassembly_cycle` error, and one past the size
 budget its `assembly.too_large`, given before any step state; a bench step with no role facts is unknown only when
 `check_order` is called without them, and validate gives them for every inventory it doesn't refuse, with a role
-for each occurrence. Every validate message here is fixed text: an id goes in the finding's `subject` only.
+for each occurrence. One `unknown` meets no error: a hold whose duration is open, zero or negative stays unknown
+without a finding (FR-025), so the record still validates and its order outcome says why. Every validate message here is fixed text: an id goes in the finding's `subject` only.
 
 One check here is spec 006's, not the pin's: `direction_frame_findings` (FR-028, research R14). A step's
 `direction` is in the receiving part's model frame; it warns when the receiver's composed placement rotates it
@@ -70,6 +71,7 @@ from benchhand_core.record.rules.nesting import PARENT_UNKNOWN
 from benchhand_core.record.rules.pose import Quaternion, net_pose, rotate
 from benchhand_core.record.rules.roles import resolve_occurrences
 from benchhand_core.record.rules.step_fields import RULES as STEP_RULES
+from benchhand_core.record.units import Unknown, reversed_interval
 
 ASSEMBLY = documents.ASSEMBLY.path
 
@@ -177,7 +179,7 @@ class Tool:
 
     @property
     def envelope_artifact(self) -> tuple[str, str] | None:
-        """(path below hw/, sha256) of the solid a known envelope cites, else None: a name has no geometry."""
+        """(path below design/, sha256) of the solid a known envelope cites, else None: a name has no geometry."""
         if not isinstance(self.envelope, Mapping) or self.envelope.get("status") != "known":
             return None
         for source in self.envelope.get("sources") or ():
@@ -480,8 +482,8 @@ def _quantity_fact(value: Any, dimension: str, where: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise OperationsError(f"{where} must be a fact")
     status = value.get("status")
-    if status not in OPEN_STATUS and status == "known" and _reversed(value.get("value")):
-        raise OperationsError(f"{where} must not be a reversed interval: its lower bound is above its upper")
+    if status == "known" and (refused := _reversed(value.get("value"), where)) is not None:
+        raise OperationsError(refused.message, refused.code)
     if status not in OPEN_STATUS and (status != "known" or _least(value.get("value"), dimension) is None):
         raise OperationsError(
             f"{where} must be an open fact or a known {dimension} quantity in a listed unit"
@@ -524,15 +526,16 @@ def cure_sourced(fact: Any) -> bool:
     return any(isinstance(source, Mapping) and source.get("kind") in CURE_SOURCES for source in sources)
 
 
-def _reversed(value: Any) -> bool:
-    """Whether a quantity is an interval whose lower bound is above its upper (quantity.tsp: lower <= upper), which
-    is never a known figure. A non-numeric bound is not reversed: `_least` refuses it."""
+def _reversed(value: Any, where: str) -> Unknown | None:
+    """The shared reader's refusal (`units.reversed_interval`, `intent.schema`) when a quantity is an interval whose
+    lower bound is above its upper, which is never a known figure. A non-numeric bound is not reversed: `_least`
+    refuses it."""
     if not isinstance(value, Mapping):
-        return False
+        return None
     lower, upper = value.get("lower"), value.get("upper")
     if not (_finite(lower) and _finite(upper)):
-        return False
-    return bool(lower > upper)
+        return None
+    return reversed_interval(where, lower, upper)
 
 
 def _least(value: Any, dimension: str) -> float | None:
@@ -548,7 +551,7 @@ def _least(value: Any, dimension: str) -> float | None:
     bounds = [value[key] for key in ("value", "lower", "upper") if value.get(key) is not None]
     if not bounds or not all(_finite(bound) for bound in bounds) or ("lower" in value) != ("upper" in value):
         return None
-    if _reversed(value):
+    if _reversed(value, "the interval") is not None:
         return None
     return min(bounds)
 
@@ -2273,8 +2276,8 @@ def declared_interference(
 # --------------------------------------------------------------------------- direction frame (FR-028)
 
 DIRECTION_FRAME = "assembly.direction_frame"
-# STUB(bhn-05iz): spec 009's limit registry gives the axis tolerance: the largest distance of a unit direction
-# from a unit axis still read as along that axis (research R14).
+# A fixed bound, not a setting: the largest distance of a unit direction from a unit axis still read as along that
+# axis (research R14).
 AXIS_TOLERANCE = 1e-6
 _UNIT_AXES: tuple[Vec, ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
