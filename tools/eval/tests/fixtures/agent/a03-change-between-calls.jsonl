@@ -1,0 +1,6 @@
+{"kind": "launch", "tree": "t0"}
+{"after": "t0", "before": "t0", "changed": {}, "envelope": {"findings": [], "next_actions": [], "status": "ok", "warm": true}, "kind": "call", "status": "ok", "tool": "flow.guide"}
+{"after": "t1", "before": "t1", "changed": {}, "envelope": {"findings": [], "next_actions": [], "status": "ok", "warm": true}, "kind": "call", "status": "ok", "tool": "record.validate"}
+{"breach": null, "exit": 0, "kind": "host_end", "session": true, "tree": "t1", "turns": 2}
+{"kind": "end", "reason": "done"}
+{"detail": "", "kind": "sentinel", "outcome": "pass"}

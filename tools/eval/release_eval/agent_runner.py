@@ -243,10 +243,10 @@ def run_agent(task: AgentTask, profile: HostProfile, root: Path, setup: AgentSet
         append(paths.log, "end", reason="blocked")
         return _blocked(problem)
     invocations = _Invocations(profile, paths, setup)
-    _drive(task, invocations)
-    o7 = sentinel.judge(invocations.runs)
-    append(paths.log, "sentinel", outcome=o7.outcome.value, detail=o7.detail)
     try:
+        _drive(task, invocations)
+        o7 = sentinel.judge(invocations.runs)
+        append(paths.log, "sentinel", outcome=o7.outcome.value, detail=o7.detail)
         log = read_log(paths.log)
     except LogUnreadableError:
         return _blocked("the run's ordered log doesn't read")

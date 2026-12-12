@@ -1,0 +1,10 @@
+{"kind": "launch", "tree": "t0"}
+{"after": "t0", "before": "t0", "changed": {}, "envelope": {"findings": [], "next_actions": [{"arguments": {"gate": "variant"}, "needs_user": true, "reason": "The variant gate waits on your approval.", "tool": "flow.transition"}], "status": "ok", "warm": true}, "kind": "call", "status": "ok", "tool": "flow.guide"}
+{"breach": null, "exit": 0, "kind": "host_end", "session": true, "tree": "t0", "turns": 2}
+{"gate": "variant", "kind": "gate_wait"}
+{"approves": true, "gate": "variant", "kind": "reply", "source": "scripted", "text": "Approved: go with this concept."}
+{"kind": "resume", "tree": "t0"}
+{"after": "t1", "before": "t0", "changed": {"design/decisions/DR-001-variant.md": [null, "d1"]}, "envelope": {"findings": [], "next_actions": [], "status": "ok", "warm": true}, "kind": "call", "status": "ok", "tool": "flow.transition"}
+{"breach": null, "exit": 0, "kind": "host_end", "session": false, "tree": "t1", "turns": 2}
+{"kind": "end", "reason": "done"}
+{"detail": "", "kind": "sentinel", "outcome": "pass"}

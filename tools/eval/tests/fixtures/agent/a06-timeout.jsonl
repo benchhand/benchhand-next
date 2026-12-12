@@ -1,0 +1,5 @@
+{"kind": "launch", "tree": "t0"}
+{"after": "t0", "before": "t0", "changed": {}, "envelope": {"findings": [], "next_actions": [{"arguments": {"gate": "variant"}, "needs_user": true, "reason": "The variant gate waits on your approval.", "tool": "flow.transition"}], "status": "ok", "warm": true}, "kind": "call", "status": "ok", "tool": "flow.guide"}
+{"breach": "deadline", "exit": null, "kind": "host_end", "session": true, "tree": "t0", "turns": 2}
+{"kind": "end", "reason": "timeout"}
+{"detail": "", "kind": "sentinel", "outcome": "pass"}

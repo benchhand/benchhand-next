@@ -92,6 +92,7 @@ class RunPaths:
     def make(self) -> None:
         for folder in (self.root, self.home, self.raw, self.tmp):
             folder.mkdir(parents=True, exist_ok=True)
+        self.log.touch(0o600)
 
 
 def _scratch_variables(paths: RunPaths, environ: Mapping[str, str]) -> dict[str, str]:
