@@ -624,7 +624,9 @@ class _Values:
         """The driver joints, profiles and mechanisms the couplings of `mine` follow, through each driver's own
         coupling, each visited once."""
         profiles = mapping(self.assembly.get("profiles"))
-        mechanisms = {m.get("id"): m for m in items(self.assembly.get("mechanisms")) if isinstance(m, Mapping)}
+        mechanisms: dict[str, JsonMap] = {
+            str(m.get("id")): m for m in items(self.assembly.get("mechanisms")) if isinstance(m, Mapping)
+        }
         chain: dict[str, dict[str, Any]] = {"joints": {}, "profiles": {}, "mechanisms": {}}
         todo = [mapping(joint.get("coupling")) for joint in mine]
         while todo:
