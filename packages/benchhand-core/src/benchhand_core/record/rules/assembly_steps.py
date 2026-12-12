@@ -35,10 +35,13 @@ a step left `unknown` must still meet an error that blocks the record. Each path
 reference names no single occurrence of a usable inventory gives `assembly.step_reference`, and a bench step whose
 base does gives `assembly.bench_misplaced`; a refused inventory (with a sub-build, every step is unknown) has its
 own `assembly.occurrence`, `assembly.model_frame` or `assembly.subassembly_cycle` error, and one past the size
-budget its `assembly.too_large`, given before any step state; a bench step with no role facts is unknown only when
+budget its `assembly.too_large`, given before any step state; a bench step with no role facts, and a place whose
+retained_by or cited interface needs role or interface facts the caller didn't give, is unknown only when
 `check_order` is called without them, and validate gives them for every inventory it doesn't refuse, with a role
-for each occurrence. One `unknown` meets no error: a hold whose duration is open, zero or negative stays unknown
-without a finding (FR-025), so the record still validates and its order outcome says why. Every validate message here is fixed text: an id goes in the finding's `subject` only.
+for each occurrence. Two unknowns meet no error: a hold whose duration is open, zero or negative stays unknown
+without a finding (FR-025), and so does a place whose cited interface has an end that is a description, not a part,
+and no resolved end that is the placed part (FR-016); the record still validates and its order outcome says why.
+Every validate message here is fixed text: an id goes in the finding's `subject` only.
 
 One check here is spec 006's, not the pin's: `direction_frame_findings` (FR-028, research R14). A step's
 `direction` is in the receiving part's model frame; it warns when the receiver's composed placement rotates it
@@ -67,7 +70,7 @@ from pydantic import ValidationError
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer, warning
-from benchhand_core.record.model import Assembly, Part, Record, as_json
+from benchhand_core.record.model import Assembly, Interfaces, Part, Record, as_json
 from benchhand_core.record.rules.assembly import (
     TOO_LARGE,
     ComposedPlacement,
@@ -236,6 +239,9 @@ class AssemblyOperation:
     fixture: str | None = None
     orientation: Vec | None = None
     cure: Mapping[str, Any] | None = None  # {time, temperature?}, each a quantity fact
+    # A place's retaining steps (FR-017): their ids, or the record's open fact (unknown or not_applicable with a
+    # reason); None when the step states none.
+    retained_by: tuple[str, ...] | Mapping[str, Any] | None = None
 
     @property
     def installs(self) -> bool:
@@ -537,6 +543,23 @@ def _hold_fields(raw: Mapping[str, Any], kind: str, where: str) -> dict[str, Any
     }
 
 
+def _retained_by(raw: Mapping[str, Any], where: str) -> tuple[str, ...] | Mapping[str, Any] | None:
+    """A place's `retained_by` (FR-017): a list of at least one unique step id, or an open fact with a reason. Anything
+    else is refused, so a malformed one never satisfies `assembly.place_unretained`."""
+    if "retained_by" not in raw:
+        return None
+    value, at = raw["retained_by"], f"{where}/retained_by"
+    if isinstance(value, list):
+        ids = tuple(_text(item, at) for item in value)
+        if ids and len(set(ids)) == len(ids):
+            return ids
+    elif isinstance(value, Mapping) and value.get("status") in OPEN_STATUS:
+        reason = value.get("reason")
+        if isinstance(reason, str) and reason.strip():
+            return types.MappingProxyType(dict(value))
+    raise OperationsError(f"{at} must be a list of unique step ids, or an open fact with a reason")
+
+
 def cure_sourced(fact: Any) -> bool:
     """Whether a cure time or temperature counts: a known fact with a datasheet source (FR-025; #334 `cure_sourced`).
     Anything else, an open fact or a malformed one, doesn't."""
@@ -618,6 +641,7 @@ def _operation(entry: Any, index: int, where: str) -> AssemblyOperation:
         raw=types.MappingProxyType(raw),
         path=_path(raw, kind, direction, where),
         sub_build=sub_build,
+        retained_by=_retained_by(raw, where),
         **_hold_fields(raw, kind, where),
     )
 
@@ -682,8 +706,8 @@ class Build:
 
     A unit's first install moves its present members (`moved`) and its closures into the receiving build
     (`_advance`); `assembly.never_installed` is judged per build over `starting` less `base` and the existing
-    occurrences. Hook still to come: bhn-02o2's `retained_by` reads `steps` for the later joining steps of the same
-    build."""
+    occurrences. A place's `retained_by` ids are judged against the joining steps of its own build that come later
+    and before the build's unit is installed (`_place_retainers`)."""
 
     key: str | None  # None for the main build
     # The main build: the pin's inferred base over its own steps (FR-022). A sub-build: its first bench step's part
@@ -1084,9 +1108,42 @@ class BuildFacts:
     joint_children: Mapping[str, str] = field(default_factory=dict)
     # The ids of the record's joints: a unit-joining step's `verify_joint` that names none shows no part end (FR-024).
     joints: frozenset[str] = frozenset()
+    # Each interface id -> the occurrences its `from`, `to` and `pair` ends name (FR-016). None when interfaces.yaml
+    # wasn't read, so no end is judged.
+    interface_ends: Mapping[str, InterfaceEnds] | None = None
 
 
-def build_facts(assembly: Assembly, parts: Mapping[str, Part], placed: Inventory) -> BuildFacts:
+@dataclass(frozen=True)
+class InterfaceEnds:
+    """The occurrences an interface's ends name: an `@` end that resolves, and every occurrence of a part number end.
+    `resolved` is False when some end names neither, such as a descriptive word, so the interface may join a part
+    this can't name."""
+
+    occurrences: frozenset[str]
+    resolved: bool
+
+
+def _interface_ends(interfaces: Interfaces, placed: Inventory) -> Mapping[str, InterfaceEnds]:
+    """Each interface id -> the occurrences its ends name; the first interface of a repeated id counts."""
+    by_pn: dict[str, set[str]] = {}
+    for ident, occurrence in placed.occurrences.items():
+        by_pn.setdefault(occurrence.pn, set()).add(ident)
+    ends: dict[str, InterfaceEnds] = {}
+    for interface in interfaces.interfaces:
+        named: set[str] = set()
+        resolved = True
+        for ref in (interface.from_, interface.to, *(end.root for end in interface.pair or ())):
+            found = placed.resolve(ref) if ref.startswith("@") else None
+            occurrences = {found.id} if isinstance(found, Occurrence) else by_pn.get(ref, set())
+            resolved = resolved and bool(occurrences)
+            named |= occurrences
+        ends.setdefault(interface.id, InterfaceEnds(frozenset(named), resolved))
+    return types.MappingProxyType(ends)
+
+
+def build_facts(
+    assembly: Assembly, parts: Mapping[str, Part], placed: Inventory, interfaces: Interfaces | None = None
+) -> BuildFacts:
     """The BuildFacts of a record whose inventory isn't refused. AssemblyTooLargeError past the size budget."""
     resolved = resolve_occurrences(assembly, parts, placed)
     roles = {ident: found.role for ident, found in resolved.items()}
@@ -1103,6 +1160,7 @@ def build_facts(assembly: Assembly, parts: Mapping[str, Part], placed: Inventory
         existing,
         types.MappingProxyType(children),
         frozenset(joint.id for joint in assembly.joints),
+        None if interfaces is None else _interface_ends(interfaces, placed),
     )
 
 
@@ -1347,6 +1405,25 @@ EXISTING_REFUSED = JOINING | {"close", "bench"}
 # `existing.equipment_operated`): an adjust, an inspect and a hold (lead ruling 2026-12-04; bhn-b120 teaches `hold`).
 EXISTING_OPERATED_KINDS = frozenset(("adjust", "inspect", "hold"))
 STEP_REFERENCE = "assembly.step_reference"
+PLACE_UNRETAINED = "assembly.place_unretained"
+RETAINED_BY_UNKNOWN = "assembly.retained_by_unknown"
+RETAINED_BY_NOT_JOINING = "assembly.retained_by_not_joining"
+PLACE_INTERFACE_END = "assembly.place_interface_end"
+UNKNOWN_INTERFACE_END = (
+    "an end of the interface the place step cites is a description, not a part, so whether the placed part is at one "
+    "of its ends is unknown"
+)
+UNDECIDED_PLACE_ROLE = (
+    "the placed part's role isn't known, so whether the place step needs retained_by is undecided"
+)
+UNREAD_INTERFACE_ENDS = (
+    "the record's interfaces aren't known, so whether the interface the place step cites has the placed part at one "
+    "of its ends is unknown"
+)
+UNDECIDED_UNIT_JOINT_END = (
+    "the record's joints weren't given, so whether the joint the unit-installing step verifies has the unit's base as "
+    "its part end is unknown"
+)
 UNKNOWN_HOLD = "the hold's duration is not a known positive time, so the hold may not keep the part in place"
 UNKNOWN_CURE = (
     "the hold's datasheet cure time is not a known positive time that can be compared with the hold, "
@@ -1377,6 +1454,8 @@ class _Context:
     # An installed unit's base -> (the unit, the index of its first install, the occurrences that install moved):
     # one entry per unit, so a disassemble of a base is judged in one lookup.
     unit_bases: Mapping[str, tuple[str, int, frozenset[str]]] = field(default_factory=dict)
+    # Each step id -> its step state, for a place's `retained_by` (FR-018).
+    steps_by_id: Mapping[str, StepState] = field(default_factory=dict)
 
     def build(self, step: StepState) -> Build:
         return self.state.builds[step.build]
@@ -1438,6 +1517,7 @@ def _context(operations: Operations, state: AssemblyState, facts: BuildFacts | N
         facts,
         first_installs,
         _unit_bases(state, first_installs),
+        {step.operation.id: step for step in state.steps},
     )
 
 
@@ -1646,7 +1726,8 @@ def _unit_joint_end(step: StepState, context: _Context) -> list[Problem]:
     """FR-024: a joining step that installs a unit makes its joint at the unit's base, so the joint its
     `verify_joint` names has that base as its part end, the joint's child, as a step's part is the child of the
     joint it makes (the record's parent and child order). A step that names no joint of the record shows no end, so
-    it fails too. Without the record's facts (a caller that isn't the validator) the end isn't judged."""
+    it fails too. Without the record's facts (a caller that isn't the validator) the end isn't judged, and the step is
+    unknown (`_unit_joint_doubt`)."""
     op = step.operation
     facts = context.facts
     unit = context.state.builds.get(step.part)
@@ -1930,12 +2011,111 @@ def _hold_short(op: AssemblyOperation) -> list[Problem]:
     ]
 
 
+def _place_unretained(step: StepState, context: _Context) -> list[Problem]:
+    """FR-019: a place of a unit, or of a part that resolves to product, names its retaining steps. An open fact
+    satisfies it (FR-017). Context, tooling and kit parts need none; without the part's role (a caller that isn't the
+    validator) it isn't judged, and the step is unknown (`_place_doubt`)."""
+    op = step.operation
+    if op.retained_by is not None:
+        return []
+    role = None if context.facts is None else context.facts.roles.get(step.part)
+    if not op.installs_unit and role is not Role.product:
+        return []
+    return [
+        Problem(
+            PLACE_UNRETAINED,
+            "the place step names no step that retains what it places",
+            "nothing is recorded to hold the placed part, so it can shift or fall out",
+            "list the joining steps that retain it in retained_by, or record retained_by as unknown with a reason",
+        )
+    ]
+
+
+def _retains(step: StepState, retainer: StepState, context: _Context) -> bool:
+    """FR-018: `retainer` is a joining step of the place's own build, later in record order, and, in a sub-build,
+    before the unit's first install."""
+    op, other = step.operation, retainer.operation
+    if other.kind not in JOINING or retainer.build != step.build or other.index <= op.index:
+        return False
+    install = None if step.build is None else context.first_installs.get(step.build)
+    return install is None or other.index < install
+
+
+def _place_retainers(step: StepState, context: _Context) -> list[Problem]:
+    """FR-018: one problem per `retained_by` id that names no step, or a step that can't retain the place."""
+    ids = step.operation.retained_by
+    problems: list[Problem] = []
+    for ident in ids if isinstance(ids, tuple) else ():
+        retainer = context.steps_by_id.get(ident)
+        if retainer is None:
+            problems.append(
+                Problem(
+                    RETAINED_BY_UNKNOWN,
+                    f"retained_by names {ident}, which is no step of the assembly",
+                    "the step that holds the placed part is unknown, so nothing is shown to hold it",
+                    "name the id of the joining step that retains the part",
+                )
+            )
+        elif not _retains(step, retainer, context):
+            problems.append(
+                Problem(
+                    RETAINED_BY_NOT_JOINING,
+                    f"retained_by names {ident}, which isn't a later joining step of the place's build before "
+                    "its unit is installed",
+                    "the named step doesn't hold the placed part, so it can shift or fall out",
+                    "name a joining step of the same build that comes later, and before the build's unit is installed",
+                )
+            )
+    return problems
+
+
+def _interface_end(step: StepState, context: _Context) -> Literal["absent", "unknown", "unread"] | None:
+    """FR-016: whether an interface a place cites lacks the placed part, a unit's base for a unit, at its ends:
+    `absent` when every end resolves and none is it, `unknown` when an end names no occurrence (a descriptive word)
+    and no resolved end is it, `unread` when the caller gave no interface facts. None when it is at an end, or when
+    the step isn't judged: no cited interface, an interface id the record's interfaces don't list, or a unit with
+    no base."""
+    op, facts = step.operation, context.facts
+    if op.kind != "place" or op.interface is None:
+        return None
+    if facts is None or facts.interface_ends is None:
+        return "unread"
+    ends = facts.interface_ends.get(op.interface)
+    placed = _unit_base(context.state, step.part) if op.names_unit else step.part
+    if ends is None or placed is None or placed in ends.occurrences:
+        return None
+    return "absent" if ends.resolved else "unknown"
+
+
+def _place_interface_end(step: StepState, context: _Context) -> list[Problem]:
+    """FR-016: an interface a place cites, all of whose ends resolve, has the placed part at one end."""
+    if _interface_end(step, context) != "absent":
+        return []
+    return [
+        Problem(
+            PLACE_INTERFACE_END,
+            f"the interface the step cites, {step.operation.interface}, doesn't have the placed part at either end",
+            "the interface describes another pair of parts, so its fit and limits don't apply to this placement",
+            "cite the interface between the placed part and its receiver, or correct the interface's ends",
+        )
+    ]
+
+
+def _place_problems(step: StepState, context: _Context) -> list[Problem]:
+    """FR-016 to FR-019 on a place step: what retains it, and the interface it cites."""
+    if step.operation.kind != "place":
+        return []
+    return [
+        *_place_unretained(step, context),
+        *_place_retainers(step, context),
+        *_place_interface_end(step, context),
+    ]
+
+
 def _problems(step: StepState, context: _Context) -> list[Problem]:
     """Every order rule on one step against its own build's state: a bench step's rules, else the pin's, then
-    #334's unit rules; then a unit id's kind, a sub-build left uninstalled, existing equipment, and whether it shares
-    an occurrence with another build.
-
-    STUB(bhn-02o2): the retained_by rules join here, over the step's build's `steps`."""
+    #334's unit rules; then a unit id's kind, a sub-build left uninstalled, existing equipment, a hold's and a place's
+    own rules, and whether it shares an occurrence with another build."""
     if step.operation.kind == "bench":
         own = _bench_problems(step, context)
     else:
@@ -1946,6 +2126,7 @@ def _problems(step: StepState, context: _Context) -> list[Problem]:
         *_not_installed(step, context),
         *_existing_problems(step, context),
         *_hold_problems(step, context),
+        *_place_problems(step, context),
         *_shared(step, context),
     ]
 
@@ -1991,16 +2172,39 @@ def _unknown_row(obligation: str, uncertainty: str) -> JsonDict:
     return {**_outcome(obligation, []), "outcome": "unknown", "uncertainty": uncertainty}
 
 
+def _place_doubt(step: StepState, context: _Context) -> str | None:
+    """Why a place with no finding still can't pass: FR-019 needs the placed part's role and the caller gave none, or
+    FR-016 can't tell whether the cited interface has the placed part at an end."""
+    op, facts = step.operation, context.facts
+    if op.retained_by is None and not op.installs_unit and (facts is None or step.part not in facts.roles):
+        return UNDECIDED_PLACE_ROLE
+    end = _interface_end(step, context)
+    if end == "unread":
+        return UNREAD_INTERFACE_ENDS
+    return UNKNOWN_INTERFACE_END if end == "unknown" else None
+
+
+def _unit_joint_doubt(step: StepState, context: _Context) -> str | None:
+    """Why a joining step that installs a unit with no finding still can't pass: FR-024 needs the record's joints and
+    the caller gave none (`_unit_joint_end` judges nothing without them)."""
+    op = step.operation
+    judged = op.kind in JOINING and op.installs_unit and step.part in context.state.builds
+    return UNDECIDED_UNIT_JOINT_END if judged and context.facts is None else None
+
+
 def _doubt(step: StepState, context: _Context) -> str | None:
     """Why a step with no finding still can't pass: a bench step whose role and subassembly facts are missing, or a
     hold whose duration isn't a known positive time (FR-025; #334 `_hold_doubt`), or whose sourced cure time can't be
-    compared with it (bhn-6eef). The text names no record value."""
+    compared with it (bhn-6eef), or a place the facts given can't decide (`_place_doubt`), or a unit-installing joining
+    step with no facts (`_unit_joint_doubt`). The text names no record value."""
     if step.operation.kind == "hold":
         if not positive_time(step.operation.duration):
             return UNKNOWN_HOLD
         return UNKNOWN_CURE if isinstance(_cure_order(step.operation), Unknown) else None
+    if step.operation.kind == "place":
+        return _place_doubt(step, context)
     if step.operation.kind != "bench":
-        return None
+        return _unit_joint_doubt(step, context)
     facts = context.facts
     return UNDECIDED_BENCH if facts is None or step.part not in facts.roles else None
 
@@ -2173,6 +2377,22 @@ VALIDATE_TEXT = types.MappingProxyType(
         STEP_REFERENCE: (
             "the step names a part, a receiver or a closed part that resolves to no single occurrence of the assembly",
             "name an occurrence by its @id, or a PN the assembly places exactly once",
+        ),
+        PLACE_UNRETAINED: (
+            "the place step names no step that retains what it places",
+            "list the joining steps that retain it in retained_by, or record retained_by as unknown with a reason",
+        ),
+        RETAINED_BY_UNKNOWN: (
+            "a retained_by id of the place step names no step",
+            "name the id of the joining step that retains the part",
+        ),
+        RETAINED_BY_NOT_JOINING: (
+            "a retained_by id of the place step names no later joining step of its build before its unit is installed",
+            "name a joining step of the same build that comes later, and before the build's unit is installed",
+        ),
+        PLACE_INTERFACE_END: (
+            "the interface the place step cites doesn't have the placed part at either end",
+            "cite the interface between the placed part and its receiver, or correct the interface's ends",
         ),
     }
 )

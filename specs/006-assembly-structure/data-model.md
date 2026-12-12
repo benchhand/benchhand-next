@@ -102,7 +102,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.place_unretained` | error | a `place` of a `product` part or of a unit, with no `retained_by` | FR-019 |
 | `assembly.retained_by_unknown` | error | a `retained_by` id names no step | FR-018 |
 | `assembly.retained_by_not_joining` | error | it names a non-joining step, a step of another build, or an earlier step, or a sub-build step retained after its unit's install | FR-018 |
-| `assembly.place_interface_end` | error | a `place` cites an interface whose ends don't include the placed part | FR-016 |
+| `assembly.place_interface_end` | error | a `place` cites an interface whose ends all resolve (an `@` occurrence, a PN of a placed occurrence, or a `pair` entry) and don't include the placed part, a unit's base for a unit. An interface with an end that names no occurrence, such as a descriptive word, and no resolved end that is the placed part gives no finding and leaves the step `unknown`. Bead bhn-02o2, lead ruling | FR-016 |
 | `assembly.bench_misplaced` | error | two `bench` steps for one sub-build, a `bench` that isn't first, a `bench` whose part names no single occurrence, a `bench` whose part the build installs, or whose part isn't `product` | FR-021 |
 | `assembly.bench_subassembly_unknown` | error | a `bench`'s `sub_build` names no record subassembly | FR-021 |
 | `assembly.sub_build_unfinished`, `_shared`, `_unknown`, `_not_installed`, `assembly.installed_twice`, `assembly.closed_before_install`, `assembly.never_installed` | as #334 | #334's order rules, per build | FR-023, FR-008 |
