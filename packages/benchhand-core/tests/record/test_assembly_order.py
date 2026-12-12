@@ -500,9 +500,8 @@ class TestNeverInstalledPacket:
         assert self.results(result)["assembly.order@product"] == "pass"
 
 
-# The step kind record/assembly 1.2.0 added (spec 006 B4) before this module knows it: bhn-b120 teaches it hold and
-# removes it from this set.
-SCHEMA_ONLY_KINDS = frozenset({"hold"})
+# A step kind the published schema has before this module knows it. None now: bhn-b120 taught `hold`, the last.
+SCHEMA_ONLY_KINDS: frozenset[str] = frozenset()
 
 
 class TestSchemaParity:

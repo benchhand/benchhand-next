@@ -285,6 +285,37 @@ def unit_steps() -> list[dict[str, Any]]:
     return [dict(BENCH), bond("mag-a"), bond("mag-b"), dict(PLACE)]
 
 
+DATASHEET = {
+    "kind": "datasheet",
+    "reference": "Loctite EA 9466 TDS, cure schedule",
+    "url": "https://example.com/ea9466.pdf",
+    "accessed": "2026-11-24",
+}
+
+
+def sourced(value: float, units: str, sources: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """#334 SubBuildTests' `sourced`: a known quantity fact, from the adhesive's datasheet unless `sources` says."""
+    return {
+        "status": "known",
+        "value": {"value": value, "units": units},
+        "basis": "supplier_typical",
+        "sources": [DATASHEET] if sources is None else sources,
+    }
+
+
+# #334 SubBuildTests.CURE: the hanger's cure hold, in the hanger sub-build.
+CURE: dict[str, Any] = {
+    "id": "cure-hanger",
+    "kind": "hold",
+    "sub_build": "hanger",
+    "part": HANGER,
+    "duration": sourced(24, "h"),
+    "fixture": "bench cure jig",
+    "orientation": [0, 0, 1],
+    "cure": {"time": sourced(24, "h"), "temperature": sourced(23, "deg_C")},
+}
+
+
 def order(
     steps: list[dict[str, Any]], record: dict[str, Any] | None = None, *, facts: bool = True
 ) -> ops.OrderReport:
@@ -441,13 +472,22 @@ def test_a_mistyped_bench_receiver_leaves_its_step_unknown(benched: bool) -> Non
         pytest.param({**bond("mag-a"), "retained_by": ["bond-mag-b"]}, id="retained_by on a join"),
         pytest.param({**PLACE, "closes": ["@mag-a"]}, id="closes on a place"),
         pytest.param({**PLACE, "torque": {"status": "unknown", "reason": "r"}}, id="torque on a place"),
+        pytest.param({**CURE, "cure": {"temperature": sourced(23, "deg_C")}}, id="cure without a time"),
+        pytest.param(
+            {**CURE, "cure": {**CURE["cure"], "pot_life": sourced(1, "h")}}, id="cure, extra figure"
+        ),
+        pytest.param({**CURE, "cure": "24 h"}, id="cure not a mapping"),
+        pytest.param({**CURE, "duration": 24}, id="duration not a fact"),
+        pytest.param({**CURE, "orientation": [0, 0, 0]}, id="zero orientation"),
+        pytest.param({**CURE, "into": HOUSING}, id="hold with a receiver"),
+        pytest.param({key: v for key, v in CURE.items() if key != "duration"}, id="hold, no duration"),
     ],
 )
 def test_bench_operations_are_normalized_strictly(item: dict[str, Any]) -> None:
-    """#334 95999a32 SubBuildTests.test_bench_operations_are_normalized_strictly: its "duration on a join" and
-    "sub-build id" cases, then record/assembly 1.2.0's per-kind fields. #334's "install of a part" doesn't apply
-    (a place takes a part), "install inside a sub-build" is a validate finding now (FR-023,
-    test_a_unit_installed_into_an_open_sub_build_is_nested), and "cure without a time" is bhn-b120's."""
+    """#334 95999a32 SubBuildTests.test_bench_operations_are_normalized_strictly: its "duration on a join",
+    "cure without a time" and "sub-build id" cases, then record/assembly 1.2.0's per-kind fields. #334's "install of
+    a part" doesn't apply (a place takes a part), and "install inside a sub-build" is a validate finding now (FR-023,
+    test_a_unit_installed_into_an_open_sub_build_is_nested)."""
     with pytest.raises(ops.OperationsError):
         ops.normalize({"operations": [item]})
 
@@ -1490,14 +1530,26 @@ REMOVE_MOUNT = {
     [
         pytest.param(ADJUST_MOUNT, "adjust-mount", id="adjust"),
         pytest.param(look("look-mount", MOUNT), "look-mount", id="inspect"),
+        pytest.param(
+            {
+                "id": "hold-mount",
+                "kind": "hold",
+                "part": MOUNT,
+                "duration": {"status": "unknown", "reason": "not chosen"},
+                "fixture": "bench jig",
+                "orientation": [0, 0, 1],
+            },
+            "hold-mount",
+            id="hold",
+        ),
     ],
 )
-def test_existing_equipment_as_the_part_of_an_adjust_or_inspect_is_operated(
+def test_existing_equipment_as_the_part_of_an_adjust_inspect_or_hold_is_operated(
     step: dict[str, Any], ident: str
 ) -> None:
-    """FR-008 (lead ruling 2026-12-04, bhn-jv5p): the build can't act on existing equipment, so an adjust or an
-    inspect of it is `existing.equipment_operated`, an error with fixed text, and the step fails. It isn't also
-    `assembly.part_absent` after a disassemble of it: the existing code says what is wrong."""
+    """FR-008 (lead ruling 2026-12-04, bhn-jv5p, bhn-b120): the build can't act on existing equipment, so an adjust,
+    an inspect or a hold of it is `existing.equipment_operated`, an error with fixed text, and the step fails. It
+    isn't also `assembly.part_absent` after a disassemble of it: the existing code says what is wrong."""
     report = existing_order([put("place-tab", TAB), step], mounted())
     assert codes(report, ident) == [ops.EXISTING_OPERATED]
     assert report.outcome(f"assembly.order@op:{ident}")["outcome"] == "fail"
@@ -1726,6 +1778,297 @@ def test_the_step_field_rules_come_from_the_published_schema() -> None:
     }
     assert step_fields.RULES.required["bench"] == ("sub_build",)
     assert {"retained_by", "fixture", "orientation", "duration", "cure"} <= set(step_fields.RULES.gated)
+
+
+# --------------------------------------------------------------------------- hold (FR-025)
+
+
+def cure_steps(hold: dict[str, Any]) -> list[dict[str, Any]]:
+    """#334 SubBuildTests.items with a bench step first: the bonds, the hold, then the place of the hanger."""
+    bench, bond_a, bond_b, place = unit_steps()
+    return [bench, bond_a, bond_b, hold, place]
+
+
+def test_magnets_bonded_then_cured_then_the_hanger_installed_is_clean() -> None:
+    """#334 95999a32 SubBuildTests.test_magnets_bonded_on_the_bench_then_the_hanger_installed_is_clean, its cure
+    half: the hold is the hanger build's last bench step and passes with every other step."""
+    steps = cure_steps(dict(CURE))
+    report = order(steps)
+    assert report.findings == ()
+    assert {row["outcome"] for row in report.outcomes} == {"pass"}
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "pass"
+    placed, _ = placed_and_facts(unit_record())
+    state = ops.sequence(ops.normalize({"operations": steps}), placed)
+    assert [op.id for op in state.builds["hanger"].steps] == [
+        "bench-hanger",
+        "bond-mag-a",
+        "bond-mag-b",
+        "cure-hanger",
+    ]
+
+
+def test_a_hold_normalizes_its_own_fields() -> None:
+    """FR-025: a hold reads its duration, fixture, orientation and cure; no other kind has them. It acts on its
+    part in place, so it installs and removes nothing."""
+    hold, bond_a = ops.normalize({"operations": [{**CURE, "orientation": [0, 0, 2]}, bond("mag-a")]}).items
+    assert (hold.kind, hold.installs, hold.removes, hold.installs_unit) == ("hold", False, False, False)
+    assert hold.duration == CURE["duration"]
+    assert (hold.fixture, hold.orientation, hold.cure) == ("bench cure jig", (0.0, 0.0, 1.0), CURE["cure"])
+    assert (bond_a.duration, bond_a.fixture, bond_a.orientation, bond_a.cure) == (None, None, None, None)
+    plain = {key: value for key, value in CURE.items() if key != "cure"}
+    assert ops.normalize({"operations": [plain]}).items[0].cure is None
+
+
+def test_the_hold_record_is_valid_against_the_schema() -> None:
+    """#334 95999a32 SubBuildTests.test_the_bench_record_is_valid_against_the_schema, its hold half, against
+    record/assembly 1.2.0: "only a hold has a duration", and a hold with no duration or a cure with no time is
+    refused."""
+    assert violations(ASSEMBLY_OPERATION, CURE) == []
+    assert violations(ASSEMBLY_OPERATION, {**bond("mag-a"), "duration": sourced(1, "h")}) != []
+    assert violations(ASSEMBLY_OPERATION, {**bond("mag-a"), "cure": CURE["cure"]}) != []
+    assert violations(ASSEMBLY_OPERATION, {k: v for k, v in CURE.items() if k != "duration"}) != []
+    assert violations(ASSEMBLY_OPERATION, {**CURE, "cure": {"temperature": sourced(23, "deg_C")}}) != []
+
+
+SUPPLIER = [{"kind": "supplier", "reference": "email"}]
+USER = [{"kind": "user", "reference": "the user", "origin": "TST"}]
+OPEN_FACT = {"status": "unknown", "reason": "not looked up"}
+
+
+@pytest.mark.parametrize(
+    ("cure", "unsourced"),
+    [
+        pytest.param({"time": sourced(24, "h", SUPPLIER)}, ["time"], id="supplier time"),
+        pytest.param(
+            {"time": sourced(24, "h"), "temperature": OPEN_FACT}, ["temperature"], id="open temperature"
+        ),
+        pytest.param(
+            {"time": sourced(24, "h"), "temperature": sourced(23, "deg_C", SUPPLIER)},
+            ["temperature"],
+            id="supplier temperature",
+        ),
+        pytest.param(
+            {"time": sourced(24, "h"), "temperature": sourced(23, "deg_C", USER)},
+            ["temperature"],
+            id="user temperature",
+        ),
+        pytest.param(
+            {"time": sourced(24, "h", USER), "temperature": sourced(23, "deg_C", SUPPLIER)},
+            ["time", "temperature"],
+            id="both",
+        ),
+        pytest.param({"time": sourced(24, "h"), "temperature": sourced(23, "deg_C")}, [], id="datasheet"),
+        pytest.param({"time": sourced(24, "h")}, [], id="datasheet time alone"),
+        pytest.param(
+            {"time": sourced(24, "h", [*SUPPLIER, DATASHEET])}, [], id="datasheet among other sources"
+        ),
+    ],
+)
+def test_a_cure_figure_without_a_datasheet_source_is_unsourced(
+    cure: dict[str, Any], unsourced: list[str]
+) -> None:
+    """#334 95999a32 SubBuildTests.test_a_cure_figure_without_a_datasheet_source_fails (its supplier time and open
+    temperature) and US4 scenario 4 (FR-025): a cure time or temperature counts only as a known fact with a datasheet
+    source, else one `assembly.cure_unsourced` per figure, on the hold, and the hold's order outcome fails."""
+    report = order(cure_steps({**CURE, "cure": cure}))
+    assert codes(report) == [ops.CURE_UNSOURCED] * len(unsourced)
+    assert codes(report, "cure-hanger") == codes(report)
+    assert len({item["id"] for item in report.findings}) == len(unsourced)
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == ("fail" if unsourced else "pass")
+    assert [item["severity"] for item in report.findings] == ["major"] * len(unsourced)
+
+
+def test_an_unsourced_cure_time_is_not_compared_with_the_hold() -> None:
+    """#334 95999a32 SubBuildTests.test_an_unsourced_cure_time_is_not_compared_with_the_hold: a one-hour hold of an
+    unsourced 24 h cure time gives `assembly.cure_unsourced` and nothing else; `assembly.hold_short` is bhn-6eef's."""
+    unsourced = {**CURE, "duration": sourced(1, "h"), "cure": {"time": sourced(24, "h", USER)}}
+    assert codes(order(cure_steps(unsourced))) == [ops.CURE_UNSOURCED]
+
+
+def test_validate_gives_cure_unsourced_at_its_hold_quoting_no_record_value() -> None:
+    """FR-025 on the validate path: an error at the hold's pointer with fixed text, the hold its subject."""
+    steps = cure_steps(
+        {**CURE, "cure": {"time": sourced(24, "h"), "temperature": sourced(23, "deg_C", SUPPLIER)}}
+    )
+    record = {**unit_record(), "operations": steps}
+    placed, facts = placed_and_facts(record)
+    [found] = ops.validator_findings(record, placed, facts)
+    assert (found.code, found.severity, found.path) == (
+        ops.CURE_UNSOURCED,
+        Severity.error,
+        documents.ASSEMBLY.path,
+    )
+    assert (found.pointer, found.subject) == ("/operations/3", "cure-hanger")
+    assert "temperature" in found.message
+    for value in ("cure-hanger", "23", "deg_C", "email", HANGER, "bench cure jig"):
+        assert value not in found.message
+        assert value not in (found.action or "")
+
+
+@pytest.mark.parametrize(
+    ("duration", "positive"),
+    [
+        pytest.param(sourced(0, "h"), False, id="zero"),
+        pytest.param(sourced(-1, "h"), False, id="negative"),
+        pytest.param(sourced(-48, "min"), False, id="negative minutes"),
+        pytest.param(
+            {**sourced(1, "h"), "value": {"lower": 0, "upper": 2, "units": "h"}}, False, id="from zero"
+        ),
+        pytest.param(
+            {**sourced(1, "h"), "value": {"lower": -1, "upper": 2, "units": "h"}}, False, id="from <0"
+        ),
+        pytest.param(OPEN_FACT, False, id="open fact"),
+        pytest.param({"status": "not_applicable", "reason": "no hold"}, False, id="not applicable"),
+        pytest.param(sourced(1, "h"), True, id="one hour"),
+        pytest.param(sourced(90, "min"), True, id="minutes"),
+        pytest.param(sourced(1, "s"), True, id="one second"),
+        pytest.param(
+            {**sourced(1, "h"), "value": {"lower": 1, "upper": 2, "units": "h"}}, True, id="an interval"
+        ),
+    ],
+)
+def test_a_hold_that_is_not_a_positive_time_stays_unknown(duration: dict[str, Any], positive: bool) -> None:
+    """#334 95999a32 SubBuildTests.test_a_hold_without_a_cure_needs_a_positive_duration (zero and negative), widened
+    to a time from zero and an open fact (FR-025): such a hold's order outcome is unknown, never pass and never a
+    guessed time, and no finding stands in for it."""
+    plain = {key: value for key, value in CURE.items() if key != "cure"}
+    report = order(cure_steps({**plain, "duration": duration}))
+    row = report.outcome("assembly.order@op:cure-hanger")
+    assert report.findings == ()
+    assert row["outcome"] == ("pass" if positive else "unknown")
+    if not positive:
+        assert "not a known positive time" in row["uncertainty"]
+    assert {other["outcome"] for other in report.outcomes if other is not row} == {"pass"}
+
+
+def test_a_cured_hold_with_a_non_positive_duration_is_unknown_too() -> None:
+    """#334's `_hold_doubt` is the same with or without a cure: a datasheet cure time doesn't make a zero duration
+    known."""
+    report = order(cure_steps({**CURE, "duration": sourced(0, "h")}))
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "unknown"
+    assert report.findings == ()
+
+
+def _interval(fact: dict[str, Any], lower: float, upper: float, units: str) -> dict[str, Any]:
+    return {**fact, "value": {"lower": lower, "upper": upper, "units": units}}
+
+
+REVERSED = [
+    pytest.param(
+        "duration", lambda: {**CURE, "duration": _interval(sourced(1, "s"), 10, 5, "s")}, id="duration"
+    ),
+    pytest.param(
+        "cure/time",
+        lambda: {**CURE, "cure": {"time": _interval(sourced(1, "h"), 24, 12, "h")}},
+        id="cure time",
+    ),
+    pytest.param(
+        "cure/temperature",
+        lambda: {
+            **CURE,
+            "cure": {**CURE["cure"], "temperature": _interval(sourced(1, "deg_C"), 30, 20, "deg_C")},
+        },
+        id="cure temperature",
+    ),
+]
+
+
+@pytest.mark.parametrize(("field", "make"), REVERSED)
+def test_a_hold_figure_with_a_reversed_interval_is_refused_not_read_as_known(field: str, make: Any) -> None:
+    """FR-025, quantity.tsp (lower <= upper): a reversed interval is never known, so it is refused with
+    `intent.schema` naming the field and quoting no value, not read as a positive time."""
+    with pytest.raises(ops.OperationsError) as refused:
+        ops.normalize({"operations": [make()]})
+    assert refused.value.code == "intent.schema"
+    assert f"operations/0/{field}" in str(refused.value)
+    assert "reversed" in str(refused.value)
+    assert "10" not in str(refused.value)
+
+
+@pytest.mark.parametrize(("lower", "upper"), [(5, 10), (5, 5)])
+def test_an_ordered_or_degenerate_interval_is_still_read(lower: float, upper: float) -> None:
+    hold = {**CURE, "duration": _interval(sourced(1, "s"), lower, upper, "s")}
+    report = order(cure_steps(hold))
+    assert report.findings == ()
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "pass"
+
+
+def _unreadable(fact: dict[str, Any], **value: Any) -> dict[str, Any]:
+    return {**fact, "value": value}
+
+
+UNREADABLE = [
+    pytest.param(sourced(24, "mm"), id="a length"),
+    pytest.param(sourced(24, "deg_C"), id="a temperature"),
+    pytest.param(sourced(1, "furlong"), id="an unlisted unit"),
+    pytest.param(sourced(float("inf"), "h"), id="not finite"),
+    pytest.param(sourced(float("nan"), "h"), id="not a number"),
+    pytest.param({**sourced(1, "h"), "value": 1}, id="a bare number"),
+    pytest.param(_unreadable(sourced(1, "h"), units="h"), id="no number"),
+    pytest.param(_unreadable(sourced(1, "h"), lower=1, units="h"), id="lower bound only"),
+    pytest.param(_unreadable(sourced(1, "h"), upper=24, units="h"), id="upper bound only"),
+    pytest.param({**sourced(1, "h"), "status": "maybe"}, id="a status of no kind"),
+]
+
+
+@pytest.mark.parametrize("fact", UNREADABLE)
+def test_a_hold_duration_that_is_no_time_is_refused_not_left_unknown(fact: dict[str, Any]) -> None:
+    """#334 95999a32 SubBuildTests.test_a_one_sided_interval_is_an_invalid_quantity_not_a_crash and
+    test_the_record_reader_refuses_a_cure_or_duration_of_the_wrong_dimension, against research R9: a known duration
+    that is no finite time in a listed unit (a one-bound interval, which record/common's `quantity` refuses, a
+    length, an unlisted unit) isn't left `unknown`, which validate would let through: the steps are refused with
+    `intent.schema` and no value in the message."""
+    hold = {**CURE, "duration": fact}
+    with pytest.raises(ops.OperationsError) as refused:
+        ops.normalize({"operations": [hold]})
+    assert refused.value.code == "intent.schema"
+    assert "operations/0/duration" in str(refused.value)
+    record = {**unit_record(), "operations": cure_steps(hold)}
+    placed, facts = placed_and_facts(unit_record())
+    [found] = ops.validator_findings(record, placed, facts)
+    assert (found.code, found.severity) == ("intent.schema", Severity.error)
+    assert "24" not in found.message
+
+
+@pytest.mark.parametrize(
+    ("figure", "fact"),
+    [
+        pytest.param("time", sourced(24, "mm"), id="a cure time in mm"),
+        pytest.param("temperature", sourced(23, "h"), id="a cure temperature in h"),
+        pytest.param("time", _unreadable(sourced(1, "h"), lower=1, units="h"), id="cure time, lower only"),
+        pytest.param(
+            "temperature",
+            _unreadable(sourced(1, "deg_C"), upper=30, units="deg_C"),
+            id="cure temperature, upper only",
+        ),
+    ],
+)
+def test_a_cure_figure_that_is_no_quantity_of_its_dimension_is_refused(
+    figure: str, fact: dict[str, Any]
+) -> None:
+    """#334 95999a32 SubBuildTests.test_the_record_reader_refuses_a_cure_or_duration_of_the_wrong_dimension (its
+    cure time in mm and cure temperature in h) and the one-sided interval case, on the cure figures (FR-025, R9).
+    Whether a cure time is long enough is `assembly.hold_short`'s (bhn-6eef)."""
+    hold = {**CURE, "cure": {**CURE["cure"], figure: fact}}
+    with pytest.raises(ops.OperationsError) as refused:
+        ops.normalize({"operations": [hold]})
+    assert f"operations/0/cure/{figure}" in str(refused.value)
+
+
+def test_a_one_bound_interval_is_refused_by_the_schema() -> None:
+    """#334 95999a32 SubBuildTests.test_a_one_sided_interval_is_an_invalid_quantity_not_a_crash, against research R9:
+    record/common's `quantity` refuses an interval with one bound, on the duration and each cure figure."""
+    assert violations(ASSEMBLY_OPERATION, CURE) == []
+    for bound in ({"lower": 1}, {"upper": 24}):
+        assert (
+            violations(
+                ASSEMBLY_OPERATION, {**CURE, "duration": _unreadable(sourced(1, "h"), units="h", **bound)}
+            )
+            != []
+        ), bound
+        for name in ("time", "temperature"):
+            cure = {**CURE["cure"], name: _unreadable(sourced(1, "h"), units="h", **bound)}
+            assert violations(ASSEMBLY_OPERATION, {**CURE, "cure": cure}) != [], (name, bound)
 
 
 def test_a_schema_rule_naming_a_field_the_model_lacks_fails_closed() -> None:
