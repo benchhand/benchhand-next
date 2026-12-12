@@ -2538,7 +2538,7 @@ UNIT_STEPS = (
 BENCH_ARM = {"id": "bench_arm", "kind": "bench", "part": "LMP-0002", "sub_build": "arm_sub"}
 
 
-def arm_place(ident: str, part: str, into: str) -> dict[str, Any]:
+def arm_place(ident: str, part: str, into: str, retained_by: str) -> dict[str, Any]:
     return {
         "id": ident,
         "kind": "place",
@@ -2547,14 +2547,15 @@ def arm_place(ident: str, part: str, into: str) -> dict[str, Any]:
         "direction": [0, 0, -1],
         "acceptance": {"kind": "engaged", "features": ["seat"]},
         "sub_build": "arm_sub",
+        "retained_by": [retained_by],
     }
 
 
 # The arm unit's places of its upper link and head, which no lamp-arm step installs: without them both float beside
-# the unit's base (FR-023).
+# the unit's base (FR-023). The elbow pin and the head pin, pressed later in the unit, retain them (FR-018).
 ARM_PLACES = (
-    arm_place("place_upper_link", "LMP-0003", "LMP-0002"),
-    arm_place("place_head", "LMP-0004", "LMP-0003"),
+    arm_place("place_upper_link", "LMP-0003", "LMP-0002", "press_elbow_pin"),
+    arm_place("place_head", "LMP-0004", "LMP-0003", "press_head_pin"),
 )
 
 
@@ -2674,6 +2675,123 @@ def test_us4_validate_on_a_bench_built_unit(
     if change is not None:
         edit(lamp_arm, "assembly.yaml", change)
     assert {(item.code, item.pointer, item.subject) for item in validate(lamp_arm)} == expected
+
+
+# --------------------------------------------------------------------------- US2: a placed part names what holds it
+
+
+def step_edit(ident: str, **fields: Any) -> Callable[[Path], None]:
+    """A change to the US4 record that sets `fields` on step `ident`; a None field drops it."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        [step] = [step for step in assembly["operations"] if step["id"] == ident]
+        for key, value in fields.items():
+            if value is None:
+                step.pop(key, None)
+            else:
+                step[key] = value
+
+    return lambda root: edit(root, "assembly.yaml", change)
+
+
+def retained_by_an_inspection(root: Path) -> None:
+    """The base plate is inspected last, and the unit's place names that inspection as its retainer."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        look = {
+            "id": "inspect_base",
+            "kind": "inspect",
+            "part": "LMP-0001",
+            "acceptance": {"kind": "inspected", "features": ["top_face"]},
+        }
+        assembly["operations"].append(look)
+
+    edit(root, "assembly.yaml", change)
+    step_edit("place_arm", retained_by=["inspect_base"])(root)
+
+
+def context_placed(root: Path) -> None:
+    """A context occurrence in the arm unit, placed onto the lower link with no `retained_by`."""
+    place_with_role(root, "LMP-0013", "context")
+    place = arm_place("place_context", "@context-one", "LMP-0002", "")
+    place.pop("retained_by")
+    edit(root, "assembly.yaml", lambda assembly: assembly["operations"].insert(3, place))
+
+
+def interface_without_the_upper_link(root: Path) -> None:
+    """The upper link's place cites a new interface between the base plate and the lower link."""
+    edit(
+        root,
+        "interfaces.yaml",
+        lambda document: document["interfaces"].append(interface("IF-901", "LMP-0001", "LMP-0002")),
+    )
+    step_edit("place_upper_link", interface="IF-901")(root)
+
+
+UPPER_LINK, ARM = ("/operations/1", "place_upper_link"), ("/operations/10", "place_arm")
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        pytest.param(
+            step_edit("place_upper_link", retained_by=None),
+            {("assembly.place_unretained", *UPPER_LINK)},
+            id="1: a product part with no retained_by",
+        ),
+        pytest.param(
+            step_edit("place_arm", retained_by=None),
+            {("assembly.place_unretained", *ARM)},
+            id="1: a unit with no retained_by",
+        ),
+        pytest.param(None, set(), id="2: retained by a later joining step: clean"),
+        pytest.param(
+            step_edit("place_arm", retained_by=["heat_set_base_bushing"]),
+            {("assembly.retained_by_not_joining", *ARM)},
+            id="3: an earlier step",
+        ),
+        pytest.param(
+            step_edit("place_upper_link", retained_by=["press_base_pin"]),
+            {("assembly.retained_by_not_joining", *UPPER_LINK)},
+            id="3: a step of another build",
+        ),
+        pytest.param(
+            retained_by_an_inspection,
+            {("assembly.retained_by_not_joining", *ARM)},
+            id="3: an inspect step",
+        ),
+        pytest.param(
+            step_edit("place_arm", retained_by=["press_nothing"]),
+            {("assembly.retained_by_unknown", *ARM)},
+            id="3: a name that matches no step",
+        ),
+        pytest.param(context_placed, set(), id="4: a context part with no retained_by"),
+        pytest.param(
+            interface_without_the_upper_link,
+            {("assembly.place_interface_end", *UPPER_LINK)},
+            id="FR-016: a cited interface without the placed part",
+        ),
+        pytest.param(
+            step_edit("place_upper_link", interface="IF-002"),
+            set(),
+            id="FR-016: the lamp arm's descriptive interface leaves the place unknown, no error",
+        ),
+    ],
+)
+def test_us2_validate_on_placed_parts(
+    lamp_arm: Path, change: Callable[[Path], None] | None, expected: set[Any]
+) -> None:
+    """US2 scenarios 1 to 4 and FR-016 through validate on a copy of the lamp-arm record built as US4's: each finding
+    is an error at assembly.yaml and the place step's pointer, the step its subject, with fixed text naming no step."""
+    us4_record(lamp_arm)
+    if change is not None:
+        change(lamp_arm)
+    found = validate(lamp_arm)
+    assert {(item.code, item.pointer, item.subject) for item in found} == expected
+    for item in found:
+        assert (item.severity, item.path) == (Severity.error, documents.ASSEMBLY.path)
+        for value in ("place_", "press_", "heat_set_", "inspect_base", "IF-"):
+            assert value not in item.message + (item.action or "")
 
 
 def head_floats(assembly: dict[str, Any]) -> None:
