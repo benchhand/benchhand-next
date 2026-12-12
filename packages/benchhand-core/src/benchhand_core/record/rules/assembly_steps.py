@@ -27,7 +27,7 @@ or joining step whose `part` is a sub-build id installs that unit: its first ins
 and its closures into the receiving build (FR-023), and a sub-build id as the part of any other kind is
 `assembly.sub_build_part_kind` (FR-024). Existing equipment (`make_buy: existing`, FR-007, FR-008) is in place from the
 start of every build and is no build's base or member; only a `place` after a `disassemble`, or a `disassemble`, may
-move it, and no `adjust` or `inspect` acts on it. Every build shares one view of the existing occurrences and keeps
+move it, and no `adjust`, `inspect` or `hold` acts on it. Every build shares one view of the existing occurrences and keeps
 only the ones it removed, so no build or step copies them (`Present`).
 
 Fail closed (spec 006, data-model.md "Rules that the validator states"). Validate gives findings, not outcome rows, so
@@ -37,7 +37,8 @@ base does gives `assembly.bench_misplaced`; a refused inventory (with a sub-buil
 own `assembly.occurrence`, `assembly.model_frame` or `assembly.subassembly_cycle` error, and one past the size
 budget its `assembly.too_large`, given before any step state; a bench step with no role facts is unknown only when
 `check_order` is called without them, and validate gives them for every inventory it doesn't refuse, with a role
-for each occurrence. Every validate message here is fixed text: an id goes in the finding's `subject` only.
+for each occurrence. One `unknown` meets no error: a hold whose duration is open, zero or negative stays unknown
+without a finding (FR-025), so the record still validates and its order outcome says why. Every validate message here is fixed text: an id goes in the finding's `subject` only.
 
 One check here is spec 006's, not the pin's: `direction_frame_findings` (FR-028, research R14). A step's
 `direction` is in the receiving part's model frame; it warns when the receiver's composed placement rotates it
@@ -56,10 +57,11 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeGuard
 
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.part_schema import MakeBuy
+from benchhand_contracts.quantity import unit_entry
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer, warning
@@ -69,15 +71,15 @@ from benchhand_core.record.rules.nesting import PARENT_UNKNOWN
 from benchhand_core.record.rules.pose import Quaternion, net_pose, rotate
 from benchhand_core.record.rules.roles import resolve_occurrences
 from benchhand_core.record.rules.step_fields import RULES as STEP_RULES
+from benchhand_core.record.units import Unknown, reversed_interval
 
 ASSEMBLY = documents.ASSEMBLY.path
 
 Vec = tuple[float, float, float]
 JsonDict = dict[str, Any]
 
-# The kinds and their required fields: the prototype's 10, then record/assembly 1.2.0's `place` and `bench` (spec 006
-# FR-015); SchemaParity in tests/record/test_assembly_order.py holds them to the published record/assembly schema.
-# STUB(bhn-b120): `hold`, the 13th kind, is taught with the hold rules.
+# The kinds and their required fields: the prototype's 10, then record/assembly 1.2.0's `place`, `bench` and `hold` (spec
+# 006 FR-015); SchemaParity in tests/record/test_assembly_order.py holds them to the published record/assembly schema.
 KINDS = (
     "press_fit",
     "heat_set",
@@ -91,6 +93,7 @@ KINDS = (
     "disassemble",
     "place",
     "bench",
+    "hold",
 )
 # The installing and joining kinds (FR-015) and the acceptance kinds' feature counts are the pin's semantics, kept
 # local: record/assembly 1.2.0 (contracts/record/assembly.tsp) names no such set and states no per-kind feature count.
@@ -140,6 +143,13 @@ ORDER_CRITERION_VALUE = (
 )
 ORDER_TOOL = "cad-record assembly_operations.py"
 PRODUCT_ORDER = "assembly.order@product"
+# A cure time or temperature counts only from the adhesive's datasheet (FR-025; #334 CURE_SOURCES).
+CURE_SOURCES = frozenset(("datasheet",))
+CURE_UNSOURCED = "assembly.cure_unsourced"
+CURE_FIELDS = types.MappingProxyType(
+    {"time": "time", "temperature": "temperature"}
+)  # figure -> its dimension
+OPEN_STATUS = ("unknown", "not_applicable")  # record/common's open facts
 
 
 class OperationsError(ValueError):
@@ -204,6 +214,11 @@ class AssemblyOperation:
         None  # declared insertion path: start, then via, mm offsets (receiver frame)
     )
     sub_build: str | None = None  # the key of the sub-build the step belongs to; None for the main build
+    # A hold's own fields (FR-025); None on any other kind. `duration` and the cure figures stay the record's facts.
+    duration: Mapping[str, Any] | None = None
+    fixture: str | None = None
+    orientation: Vec | None = None
+    cure: Mapping[str, Any] | None = None  # {time, temperature?}, each a quantity fact
 
     @property
     def installs(self) -> bool:
@@ -318,7 +333,7 @@ def _optional_text(raw: Mapping[str, Any], key: str, where: str) -> str | None:
     return None if raw.get(key) is None else _text(raw[key], f"{where}/{key}")
 
 
-def _finite(value: Any) -> bool:
+def _finite(value: Any) -> TypeGuard[int | float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -459,6 +474,97 @@ def _kind_fields(raw: Mapping[str, Any], kind: str, where: str) -> str | None:
     return _sub_build(raw, where)
 
 
+def _quantity_fact(value: Any, dimension: str, where: str) -> Mapping[str, Any]:
+    """A quantity fact of `dimension`: an open fact, or a known one whose value is a finite quantity of that dimension
+    in a listed unit. Anything else is refused, so a figure the check can't classify never leaves a step passing or
+    quietly unknown; the message names no value. A zero or negative time is a classifiable quantity: it reads, and the
+    hold's `positive_time` leaves it unknown."""
+    if not isinstance(value, Mapping):
+        raise OperationsError(f"{where} must be a fact")
+    status = value.get("status")
+    if status == "known" and (refused := _reversed(value.get("value"), where)) is not None:
+        raise OperationsError(refused.message, refused.code)
+    if status not in OPEN_STATUS and (status != "known" or _least(value.get("value"), dimension) is None):
+        raise OperationsError(
+            f"{where} must be an open fact or a known {dimension} quantity in a listed unit"
+        )
+    return types.MappingProxyType(dict(value))
+
+
+def _cure(value: Any, where: str) -> Mapping[str, Any]:
+    """A hold's cure block: a time and, optionally, a temperature, each a quantity fact (#334 `_bench`; FR-025).
+    Whether a figure counts is `cure_sourced`'s, not the reader's."""
+    if not isinstance(value, Mapping) or "time" not in value or not set(value) <= set(CURE_FIELDS):
+        raise OperationsError(f"{where} needs a time and, optionally, a temperature")
+    return types.MappingProxyType(
+        {key: _quantity_fact(value[key], CURE_FIELDS[key], f"{where}/{key}") for key in value}
+    )
+
+
+def _hold_fields(raw: Mapping[str, Any], kind: str, where: str) -> dict[str, Any]:
+    """A hold's duration, fixture, orientation and cure (FR-025), read as the schema's required and optional fields; no
+    other kind carries them (`_kind_fields`)."""
+    if kind != "hold":
+        return {}
+    cure = raw.get("cure")
+    return {
+        "duration": _quantity_fact(raw.get("duration"), "time", f"{where}/duration"),
+        "fixture": _text(raw.get("fixture"), f"{where}/fixture"),
+        "orientation": _vector(raw.get("orientation"), f"{where}/orientation"),
+        "cure": None if cure is None else _cure(cure, f"{where}/cure"),
+    }
+
+
+def cure_sourced(fact: Any) -> bool:
+    """Whether a cure time or temperature counts: a known fact with a datasheet source (FR-025; #334 `cure_sourced`).
+    Anything else, an open fact or a malformed one, doesn't."""
+    if not isinstance(fact, Mapping) or fact.get("status") != "known":
+        return False
+    sources = fact.get("sources")
+    if not isinstance(sources, list):
+        return False
+    return any(isinstance(source, Mapping) and source.get("kind") in CURE_SOURCES for source in sources)
+
+
+def _reversed(value: Any, where: str) -> Unknown | None:
+    """The shared reader's refusal (`units.reversed_interval`, `intent.schema`) when a quantity is an interval whose
+    lower bound is above its upper, which is never a known figure. A non-numeric bound is not reversed: `_least`
+    refuses it."""
+    if not isinstance(value, Mapping):
+        return None
+    lower, upper = value.get("lower"), value.get("upper")
+    if not (_finite(lower) and _finite(upper)):
+        return None
+    return reversed_interval(where, lower, upper)
+
+
+def _least(value: Any, dimension: str) -> float | None:
+    """The smallest figure a quantity states (its value, or its lower bound), or None when it isn't a finite,
+    ordered quantity of `dimension` in a listed unit: another dimension, an unlisted unit, a missing or non-finite
+    number, a reversed interval, or an interval with one bound (which the schema refuses). The figure is in the unit
+    stated, not converted: every listed time unit has a positive factor, so its sign is the converted figure's."""
+    if not isinstance(value, Mapping) or not isinstance(value.get("units"), str):
+        return None
+    entry = unit_entry(value["units"])
+    if entry is None or entry.dimension != dimension:
+        return None
+    bounds = [value[key] for key in ("value", "lower", "upper") if value.get(key) is not None]
+    if not bounds or not all(_finite(bound) for bound in bounds) or ("lower" in value) != ("upper" in value):
+        return None
+    if _reversed(value, "the interval") is not None:
+        return None
+    return min(bounds)
+
+
+def positive_time(fact: Any) -> bool:
+    """Whether a fact is a known, positive time (FR-025). Zero, a negative and an open fact are not: a hold with such
+    a duration stays `unknown`, and no default stands in for it."""
+    if not isinstance(fact, Mapping) or fact.get("status") != "known":
+        return False
+    least = _least(fact.get("value"), "time")
+    return least is not None and least > 0.0
+
+
 def _operation(entry: Any, index: int, where: str) -> AssemblyOperation:
     """One step (assembly_operations.py:288). `raw` is a shallow copy of `entry` behind a read-only proxy, as
     at the pin (:334), so any Mapping is read as it is. The fields are read in the prototype's order, so a step
@@ -490,6 +596,7 @@ def _operation(entry: Any, index: int, where: str) -> AssemblyOperation:
         raw=types.MappingProxyType(raw),
         path=_path(raw, kind, direction, where),
         sub_build=sub_build,
+        **_hold_fields(raw, kind, where),
     )
 
 
@@ -1213,9 +1320,10 @@ EXISTING_OPERATED = "existing.equipment_operated"
 # The kinds whose part may not be existing equipment (FR-008, data-model.md `existing.installed`).
 EXISTING_REFUSED = JOINING | {"close", "bench"}
 # The kinds that act on their part in place, which existing equipment isn't the build's to do (FR-008,
-# `existing.equipment_operated`). bhn-b120 adds `hold` here, with this code, when it teaches that kind.
-EXISTING_OPERATED_KINDS = frozenset(("adjust", "inspect"))
+# `existing.equipment_operated`): an adjust, an inspect and a hold (lead ruling 2026-12-04; bhn-b120 teaches `hold`).
+EXISTING_OPERATED_KINDS = frozenset(("adjust", "inspect", "hold"))
 STEP_REFERENCE = "assembly.step_reference"
+UNKNOWN_HOLD = "the hold's duration is not a known positive time, so the hold may not keep the part in place"
 UNDECIDED_BENCH = (
     "the record's subassemblies and resolved roles weren't given, so whether the bench step's base is a product "
     "occurrence of a record subassembly is unknown"
@@ -1559,7 +1667,7 @@ def _unit_problems(step: StepState, context: _Context) -> list[Problem]:
 
 
 def _names_existing(step: StepState, context: _Context) -> bool:
-    """Whether a joining, close, bench, adjust or inspect step's part is existing equipment."""
+    """Whether a joining, close, bench, adjust, inspect or hold step's part is existing equipment."""
     kind = step.operation.kind
     refused = kind in EXISTING_REFUSED or kind in EXISTING_OPERATED_KINDS
     return refused and step.part in context.state.existing
@@ -1571,14 +1679,14 @@ def _installs_existing(step: StepState, context: _Context) -> bool:
 
 
 def _existing_operated(step: StepState, context: _Context) -> list[Problem]:
-    """FR-008: an adjust or an inspect whose part is existing equipment, which isn't the build's to act on."""
+    """FR-008: an adjust, an inspect or a hold whose part is existing equipment, which isn't the build's to act on."""
     if step.operation.kind not in EXISTING_OPERATED_KINDS or step.part not in context.state.existing:
         return []
     return [
         Problem(
             EXISTING_OPERATED,
             "the step names existing equipment as its part, which the build can't act on",
-            "existing equipment isn't the product's, so the build doesn't adjust or inspect it",
+            "existing equipment isn't the product's, so the build doesn't adjust, inspect or hold it",
             "name a product part as the step's part",
         )
     ]
@@ -1640,6 +1748,26 @@ def _existing_problems(step: StepState, context: _Context) -> list[Problem]:
     ]
 
 
+def _hold_problems(step: StepState, _context: _Context) -> list[Problem]:
+    """FR-025: each cure figure a hold carries that isn't a known fact with a datasheet source is
+    `assembly.cure_unsourced`, once per figure; the text names no figure's value. The hold's own duration is no
+    finding: one that isn't a positive time leaves the step `unknown` (`_doubt`). `assembly.hold_short` is bhn-6eef's."""
+    cure = step.operation.cure
+    if cure is None:
+        return []
+    return [
+        Problem(
+            CURE_UNSOURCED,
+            f"the hold's cure {name} is not a known fact with a datasheet source",
+            "the hold may end before the adhesive or potting has cured: the bond can shift or fail in service",
+            f"record the cure {name} from the adhesive's datasheet, with the datasheet as its source",
+            severity="major",
+        )
+        for name in CURE_FIELDS
+        if name in cure and not cure_sourced(cure[name])
+    ]
+
+
 def _problems(step: StepState, context: _Context) -> list[Problem]:
     """Every order rule on one step against its own build's state: a bench step's rules, else the pin's, then
     #334's unit rules; then a unit id's kind, a sub-build left uninstalled, existing equipment, and whether it shares
@@ -1655,6 +1783,7 @@ def _problems(step: StepState, context: _Context) -> list[Problem]:
         *_part_kind(step, context),
         *_not_installed(step, context),
         *_existing_problems(step, context),
+        *_hold_problems(step, context),
         *_shared(step, context),
     ]
 
@@ -1701,7 +1830,10 @@ def _unknown_row(obligation: str, uncertainty: str) -> JsonDict:
 
 
 def _doubt(step: StepState, context: _Context) -> str | None:
-    """Why a step with no finding still can't pass: a bench step whose role and subassembly facts are missing."""
+    """Why a step with no finding still can't pass: a bench step whose role and subassembly facts are missing, or a
+    hold whose duration isn't a known positive time (FR-025; #334 `_hold_doubt`). The text names no record value."""
+    if step.operation.kind == "hold":
+        return None if positive_time(step.operation.duration) else UNKNOWN_HOLD
     if step.operation.kind != "bench":
         return None
     facts = context.facts
@@ -1891,6 +2023,7 @@ VALUE_FREE = frozenset(
         EXISTING_MEMBER,
         EXISTING_INSTALLED,
         EXISTING_OPERATED,
+        CURE_UNSOURCED,
     )
 )
 UNLISTED_TEXT = ("the step breaks an assembly order rule", "correct the step against the declared sequence")
