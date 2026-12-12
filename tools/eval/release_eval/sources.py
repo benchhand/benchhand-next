@@ -38,8 +38,8 @@ _SCENARIO = re.compile(r"^(\d+)\. (\*\*Given\*\*.*)")
 _REQUIREMENT = re.compile(r"^- (\*\*((?:FR|SC)-\d{3})\*\*.*)")
 _BULLET = re.compile(r"^\s*- (.*)")
 _EDGE_CASES = "Edge Cases"
-_SUPERSEDED = "Superseded by"
-_HISTORY = "History:"
+_HISTORY_NOTE = re.compile(r"History:.*?(?=\n\s*- |\n\s*\n|\Z)", re.DOTALL)
+"""A History note runs to the next list item, the next blank line or the end of its block."""
 
 
 class InventoryError(Exception):
@@ -137,13 +137,11 @@ def normalise(text: str) -> str:
     return " ".join(text.split())
 
 
-def cut_history(text: str) -> str:
-    """The text of a superseded item without its History part, which is where its old wording lives."""
-    superseded = text.find(_SUPERSEDED)
-    if superseded < 0:
-        return text
-    history = text.find(_HISTORY, superseded)
-    return text if history < 0 else text[:history].rstrip()
+def cut_history(raw: str) -> str:
+    """The text without its History notes, which is where an item's old wording lives; whitespace collapsed.
+
+    The note goes with or without a `Superseded by` marker before it, so the later current lines stay."""
+    return normalise(_HISTORY_NOTE.sub("", raw))
 
 
 def blocks(text: str) -> Iterator[Block]:
@@ -186,12 +184,12 @@ class _SpecReader:
             return self._heading(block, match)
         if match := _REQUIREMENT.match(first):
             label = Label(match[2], match[2][:2].lower(), match[2])
-            return self._made(label, block, cut_history(normalise(block.text)[2:]))
+            return self._made(label, block, cut_history(block.text)[2:])
         if self.story and (match := _SCENARIO.match(first)):
             label = Label(
                 f"US{self.story}-AS{match[1]}", "acceptance-scenario", f"US{self.story} scenario {match[1]}"
             )
-            return self._made(label, block, cut_history(normalise(match[2] + block.text[len(first) :])))
+            return self._made(label, block, cut_history(match[2] + block.text[len(first) :]))
         if self.in_edge_cases and first.startswith("- "):
             return self._edge_case(block)
         return None
@@ -209,7 +207,7 @@ class _SpecReader:
 
     def _edge_case(self, block: Block) -> SourceItem:
         self.edge_cases += 1
-        text = cut_history(normalise(block.text)[2:])
+        text = cut_history(block.text)[2:]
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         label = Label(f"EDGE-{self.edge_cases}-{digest[:6]}", "edge-case", f"edge case {self.edge_cases}")
         return self._made(label, block, text)

@@ -60,7 +60,10 @@ A paragraph.
 
 - **FR-001**: The system MUST do the first thing.
 - **FR-002**: The system MUST do the second thing. Superseded by FR-001 (bead x). History: "the old words".
-  - A sub-bullet that belongs to FR-002.
+
+- **FR-003**: The system MUST keep three limits:
+  - a first limit: a fixed 64 (bead y). History: this was a fixed 32, which was unreachable;
+  - a second limit: a fixed 10 seconds.
 
 - **SC-001**: The first measurable outcome.
 """
@@ -119,7 +122,7 @@ def test_sources_each_spec_kind_gives_one_item_with_its_id_line_and_digest(tmp_p
         assert source["text"] == text, item_id
         assert source["text_sha256"] == sha(text), item_id
     assert sorted(found) == sorted(
-        [*expected, "S001-EDGE-1-" + sha("The first edge case.")[:6], "S001-FR-002"]
+        [*expected, "S001-EDGE-1-" + sha("The first edge case.")[:6], "S001-FR-002", "S001-FR-003"]
     )
     assert not any(item["report_only"] for item in found.values())
 
@@ -134,6 +137,20 @@ def test_sources_a_superseded_item_digest_ignores_its_history_part(tmp_path: Pat
     edited = SPEC.replace("do the second thing.", "do the second thing, now.")
     write_spec(tmp_path, edited)
     assert spec_by_id(tmp_path)["S001-FR-002"]["source"]["text_sha256"] != before["text_sha256"]
+
+
+def test_sources_a_history_note_without_a_superseded_marker_is_not_in_the_digest(tmp_path: Path) -> None:
+    write_spec(tmp_path)
+    before = spec_by_id(tmp_path)["S001-FR-003"]["source"]
+    kept = "**FR-003**: The system MUST keep three limits: - a first limit: a fixed 64 (bead y). "
+    assert before["text"] == kept + "- a second limit: a fixed 10 seconds."
+    assert before["text_sha256"] == sha(before["text"])
+    reworded = SPEC.replace("this was a fixed 32, which was unreachable", "this was something else")
+    write_spec(tmp_path, reworded)
+    assert spec_by_id(tmp_path)["S001-FR-003"]["source"]["text_sha256"] == before["text_sha256"]
+    edited = SPEC.replace("a fixed 10 seconds", "a fixed 20 seconds")
+    write_spec(tmp_path, edited)
+    assert spec_by_id(tmp_path)["S001-FR-003"]["source"]["text_sha256"] != before["text_sha256"]
 
 
 def test_sources_reordering_two_edge_cases_changes_their_ids(tmp_path: Path) -> None:
@@ -170,14 +187,19 @@ def test_sources_register_design_plan_and_skill_items_come_from_their_files(tmp_
     registered = {i["id"]: i["source"] for i in register_items(tmp_path)}
     assert registered["R-IR-001"]["line"] == 5
     assert registered["R-IR-001"]["text"] == "The first issue."
+    assert registered["R-IR-001"]["text_sha256"] == sha("The first issue.")
     assert sorted(registered) == ["R-IR-001", "R-IR-002"]
     bullets = {i["id"]: i["source"] for i in design_plan_items(tmp_path)}
     assert sorted(bullets) == ["D-VER-01", "D-VER-02", "D-VER-03"]
     assert bullets["D-VER-02"]["line"] == 8
     assert bullets["D-VER-02"]["text"] == "Nested. wrapped on."
+    assert bullets["D-VER-02"]["text_sha256"] == sha("Nested. wrapped on.")
     skills = {i["id"]: i for i in skill_items(tmp_path)}
     assert sorted(skills) == ["P-cad-fits-test_fits", "P-cad-review-dfm", "P-cad-review-mech"]
-    assert skills["P-cad-fits-test_fits"]["source"]["file"] == "reference/skills/cad-fits/tests/test_fits.py"
+    module = skills["P-cad-fits-test_fits"]["source"]
+    assert module["file"] == "reference/skills/cad-fits/tests/test_fits.py"
+    assert module["line"] == 1
+    assert module["text_sha256"] == sha("reference/skills/cad-fits/tests/test_fits.py")
     assert [skills[f"P-{name}"]["report_only"] for name in GAP_SKILLS] == [True, True]
 
 
