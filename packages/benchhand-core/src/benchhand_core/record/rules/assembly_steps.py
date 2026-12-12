@@ -37,7 +37,8 @@ base does gives `assembly.bench_misplaced`; a refused inventory (with a sub-buil
 own `assembly.occurrence`, `assembly.model_frame` or `assembly.subassembly_cycle` error, and one past the size
 budget its `assembly.too_large`, given before any step state; a bench step with no role facts is unknown only when
 `check_order` is called without them, and validate gives them for every inventory it doesn't refuse, with a role
-for each occurrence. Every validate message here is fixed text: an id goes in the finding's `subject` only.
+for each occurrence. One `unknown` meets no error: a hold whose duration is open, zero or negative stays unknown
+without a finding (FR-025), so the record still validates and its order outcome says why. Every validate message here is fixed text: an id goes in the finding's `subject` only.
 
 One check here is spec 006's, not the pin's: `direction_frame_findings` (FR-028, research R14). A step's
 `direction` is in the receiving part's model frame; it warns when the receiver's composed placement rotates it
