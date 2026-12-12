@@ -587,6 +587,47 @@ def test_version_parts_is_registered_with_the_data_model_descriptor_and_its_payl
     assert not {"x-tool", "x-tool-payload"} & set(published)
 
 
+def test_version_seal_is_registered_with_the_data_model_descriptor_its_key_and_its_payload() -> None:
+    """Spec 003 data-model.md, version.seal descriptor: write, seal class, sync-or-job, key field
+    idempotency_key, phase 3, no flag, every hint false; the payload is VersionSealPayload (plan-review C6)."""
+    registry = json.loads((CONTRACTS.parent / "tools" / "registry.json").read_text())
+    [entry] = [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.seal"]
+    descriptor = entry["descriptor"]
+    published = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
+
+    assert {key: value for key, value in descriptor.items() if key != "description"} == {
+        "name": "version.seal",
+        "title": "Seal a version",
+        "access": "write",
+        "stage_gate_class": "seal",
+        "execution_mode": "sync-or-job",
+        "idempotency_key": "idempotency_key",
+        "phase": 3,
+        "annotations": {"read_only": False, "destructive": False, "idempotent": False, "open_world": False},
+    }
+    assert descriptor["description"].startswith("Seals the latest completed staged build")
+    assert (entry["input"]["id"], entry["payload"]["id"]) == (SEAL, SEAL_PAYLOAD)
+    assert entry["input"]["version"] == entry["payload"]["version"] == published["x-version"]
+    assert not {"x-tool", "x-tool-payload"} & set(published)
+
+
+def test_the_seal_key_field_is_spec_004_s_idempotency_key_by_reference_alone() -> None:
+    """Spec 004 FR-026: the key field takes the jobs contract's IdempotencyKey by $ref, with no copied rule."""
+    published = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
+    key = published["properties"]["idempotency_key"]
+    assert {name: value for name, value in key.items() if name != "description"} == {
+        "$ref": "../jobs/job.schema.json#/$defs/IdempotencyKey"
+    }
+    assert "idempotency_key" not in published.get("required", [])
+
+
+@pytest.mark.parametrize(
+    ("key", "accepted"), [("seal:2026-03-02:01", True), (".seal", False), ("k" * 129, False)]
+)
+def test_a_seal_key_is_checked_by_the_idempotency_key_rules(key: str, accepted: bool) -> None:
+    assert (list(violations(SEAL, {"idempotency_key": key})) == []) is accepted
+
+
 def test_a_seal_never_writes_a_prototype_version_folder() -> None:
     payload = _payload_example("seal", "VersionSealPayload")
     payload["path"] = "hw/versions/v4"
