@@ -153,6 +153,34 @@ def test_sources_a_history_note_without_a_superseded_marker_is_not_in_the_digest
     assert spec_by_id(tmp_path)["S001-FR-003"]["source"]["text_sha256"] != before["text_sha256"]
 
 
+QUOTED_HISTORY = """\
+# Feature Specification: A fixture
+
+## Requirements
+
+- **FR-001**: The candidate is eligible when it is final. Superseded by FR-002 (bead z). History: "The
+  candidate is eligible." Each of these MUST give a refusal:
+  - a conditional candidate;
+  - a candidate the report doesn't list.
+"""
+
+
+def test_sources_a_quoted_history_note_ends_at_its_closing_quote(tmp_path: Path) -> None:
+    write_spec(tmp_path, QUOTED_HISTORY)
+    before = spec_by_id(tmp_path)["S001-FR-001"]["source"]
+    current = (
+        "**FR-001**: The candidate is eligible when it is final. Superseded by FR-002 (bead z). "
+        "Each of these MUST give a refusal: - a conditional candidate; - a candidate the report doesn't list."
+    )
+    assert before["text"] == current
+    assert before["text_sha256"] == sha(current)
+    write_spec(tmp_path, QUOTED_HISTORY.replace('"The\n  candidate is eligible."', '"Old words."'))
+    assert spec_by_id(tmp_path)["S001-FR-001"]["source"]["text_sha256"] == before["text_sha256"]
+    for edit in ("Each of these MUST give", "a conditional candidate"):
+        write_spec(tmp_path, QUOTED_HISTORY.replace(edit, edit + " now"))
+        assert spec_by_id(tmp_path)["S001-FR-001"]["source"]["text_sha256"] != before["text_sha256"]
+
+
 def test_sources_reordering_two_edge_cases_changes_their_ids(tmp_path: Path) -> None:
     write_spec(tmp_path)
     first = {i for i in spec_by_id(tmp_path) if "EDGE" in i}

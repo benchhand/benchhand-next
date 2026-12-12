@@ -38,8 +38,9 @@ _SCENARIO = re.compile(r"^(\d+)\. (\*\*Given\*\*.*)")
 _REQUIREMENT = re.compile(r"^- (\*\*((?:FR|SC)-\d{3})\*\*.*)")
 _BULLET = re.compile(r"^\s*- (.*)")
 _EDGE_CASES = "Edge Cases"
-_HISTORY_NOTE = re.compile(r"History:.*?(?=\n\s*- |\n\s*\n|\Z)", re.DOTALL)
-"""A History note runs to the next list item, the next blank line or the end of its block."""
+_HISTORY_NOTE = re.compile(r'History: "[^"]*"\.?|History:.*?(?=\n\s*- |\n\s*\n|\Z)', re.DOTALL)
+"""A quoted History note ends at its closing quote and an optional full stop. An unquoted one runs to the next list item, the next blank line
+or the end of its block."""
 
 
 class InventoryError(Exception):
