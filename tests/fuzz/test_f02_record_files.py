@@ -14,7 +14,6 @@ F3's."""
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +21,10 @@ import pytest
 from benchhand_core.record import documents
 from benchhand_core.record.documents import DocumentSpec
 from benchhand_core.record.model import MANUFACTURING_DOCUMENTS
+from benchhand_core.record.store import VERIFICATION_COLUMNS
 from release_eval.boundary import READ_TOOL, ProjectCopies, RecordCell
-from release_eval.budget import BudgetCounter, target_budget
-from release_eval.fuzz import DebugWorker, FuzzCell, replay_roots
+from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
+from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, replay_roots
 from release_eval.mutate import (
     contract_examples,
     document_text,
@@ -139,63 +139,66 @@ def test_the_trials_example_reads_but_its_unverified_identities_are_errors(
 # The fuzz cells
 
 
-@dataclass(frozen=True)
-class RecordRun:
-    """What every F2 cell of this session shares: the debug-entry worker, the seeded project, O6's dropped fields,
-    the budget counter, the run's seed and the round's folder."""
+def keyed_columns(spec: DocumentSpec) -> tuple[str, ...] | None:
+    """The columns a CSV kind is read by, by header name: verification.csv's, as the record reads it."""
+    return VERIFICATION_COLUMNS if spec == documents.VERIFICATION else None
 
-    worker: DebugWorker
-    seed_project: Path
-    volatile: dict[str, frozenset[str]]
-    counter: BudgetCounter
-    seed: int
-    round_dir: Path
 
-    def run(self, kind: str, copies: ProjectCopies) -> None:
-        """Replay, then generate the kind's cell, and fail on any recorded failure once it has spent its budget."""
-        spec = RECORD_KINDS[kind]
-        case_id = f"F2/{kind}"
+@pytest.fixture(scope="session")
+def f02_run(
+    request: pytest.FixtureRequest,
+    debug_worker: DebugWorker,
+    seed_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> FuzzRun:
+    """Every F2 cell of the session under the target's one 60-minute cap, the replay already run: the committed
+    corpus, then the open findings'."""
+    volatile = request.getfixturevalue("o6_volatile_fields").get(READ_TOOL, frozenset())
+    counter: BudgetCounter = request.getfixturevalue("fuzz_budget")
+    run_seed: int = request.getfixturevalue("fuzz_seed")
+    deadline = Deadline.after(CAP_SECONDS["F2"])
+    budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F2", "document")
+
+    def make(case: str) -> FuzzCell:
+        spec = RECORD_KINDS[case.removeprefix("F2/")]
+        copies = ProjectCopies.plant(tmp_path_factory.mktemp("f02-cell"), seed_project)
         check = RecordCell(
-            case_id,
+            case,
             spec.path,
             spec.contract,
             is_csv(spec),
-            self.worker,
+            debug_worker,
             copies,
             declared_limit(READ_TOOL, None),
-            self.volatile.get(READ_TOOL, frozenset()),
+            volatile,
+            keyed_columns(spec),
+            deadline,
         )
-        budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F2", "document")
-        cell = FuzzCell(
+        return FuzzCell(
             target="F2",
-            cell=case_id,
-            budget=self.counter.cell(case_id, budget),
+            cell=case,
+            budget=counter.cell(case, budget),
             check=check.check,
             applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F2", index),
-            seed=self.seed,
+            seed=run_seed,
+            deadline=deadline,
         )
-        cell.replay(replay_roots(os.environ))
-        cell.generate(mutated_documents(base_documents(spec, self.seed_project)))
-        written = cell.finish(self.round_dir)
-        assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
-        assert not cell.failures, (
-            f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
-        )
-        assert cell.budget.spent, cell.budget.report()
 
-
-@pytest.fixture
-def record_run(request: pytest.FixtureRequest, debug_worker: DebugWorker, seed_project: Path) -> RecordRun:
-    return RecordRun(
-        debug_worker,
-        seed_project,
-        request.getfixturevalue("o6_volatile_fields"),
-        request.getfixturevalue("fuzz_budget"),
-        request.getfixturevalue("fuzz_seed"),
-        request.getfixturevalue("round_dir"),
-    )
+    run = FuzzRun("F2", frozenset(f"F2/{kind}" for kind in KINDS), make)
+    run.replay(replay_roots(os.environ))
+    return run
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_f02_record_cell(kind: str, copies: ProjectCopies, record_run: RecordRun) -> None:
-    record_run.run(kind, copies)
+def test_f02_record_cell(kind: str, f02_run: FuzzRun, seed_project: Path, round_dir: Path) -> None:
+    cell = f02_run.cell(f"F2/{kind}")
+
+    cell.generate(mutated_documents(base_documents(RECORD_KINDS[kind], seed_project)))
+    written = cell.finish(round_dir)
+
+    assert cell.budget.replay_incomplete == 0, (
+        f"{cell.budget.replay_incomplete} replays left an oracle unobserved"
+    )
+    assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
+    assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
+    assert cell.budget.spent, cell.budget.report()

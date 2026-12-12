@@ -39,7 +39,7 @@ from hypothesis.statistics import collector
 from hypothesis_jsonschema import from_schema
 from jsonschema import Draft202012Validator
 
-from release_eval.budget import CellBudget, ExampleSource
+from release_eval.budget import CellBudget, Deadline, ExampleSource
 from release_eval.crash_class import CrashClasses, Failure, rerun, traceback_frames
 from release_eval.oracles import OracleId, OracleResult, Outcome
 from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
@@ -239,6 +239,8 @@ class FuzzCell:
     failures: list[tuple[Failure, str]] = field(default_factory=list)
     """Each failure with its detail, in the order found."""
     generated: int = 0
+    deadline: Deadline | None = None
+    """The cell's wall-clock cap, checked before each generated example; past it the rest stay unspent."""
 
     def run(self, value: Any, source: ExampleSource) -> Judged:
         index = self.generated if source is ExampleSource.generated else 1
@@ -252,24 +254,18 @@ class FuzzCell:
             self.failures.append((failure, judged.detail))
         return judged
 
-    def replay(self, roots: Iterable[Path]) -> None:
-        """Run each reproducer of this cell under each of ``roots``, in order, outside the budget. A file that
-        isn't a reproducer document fails the run, so a broken corpus never passes as empty."""
-        for root in roots:
-            for path in sorted((root / self.target).glob("*.json")):
-                document = json.loads(path.read_text(encoding="utf-8"))
-                for reproducer in document["reproducers"]:
-                    if reproducer["case_id"] == self.cell:
-                        self.run(reproducer["input"], ExampleSource.corpus_replay)
-
     def generate(self, strategy: st.SearchStrategy[Any]) -> None:
         """Generate the cell's budget from ``strategy`` at the loaded profile, with the run's seed. Each example
-        is judged and recorded; none raises, so the cell spends its whole budget."""
+        is judged and recorded; none raises, so the cell spends its whole budget, unless its cap passes first."""
 
         @settings(max_examples=self.budget.budget, phases=[Phase.generate], database=None)
         @seed(self.seed)
         @given(strategy)
         def examples(value: Any) -> None:
+            if self.deadline is not None and self.deadline.passed:
+                self.budget.capped = True
+                self.sources.append(ExampleSource.skipped)
+                return
             self.run(value, ExampleSource.generated)
 
         stops: list[str | None] = []
@@ -323,11 +319,68 @@ def write_finding_draft(round_dir: Path, reproducer: Path, cell: str, detail: st
     return path
 
 
+@dataclass(frozen=True)
+class Reproducer:
+    """One reproducer of a reproducer file: its case id and its input."""
+
+    file: Path
+    case_id: str
+    input: Any
+
+
+def load_reproducers(root: Path, target: str) -> list[Reproducer]:
+    """Every reproducer of ``target`` under ``root``, file by file in name order. A file that isn't a reproducer
+    document raises, so a broken corpus never passes as empty."""
+    found = []
+    for path in sorted((root / target).glob("*.json")):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        found.extend(Reproducer(path, item["case_id"], item["input"]) for item in document["reproducers"])
+    return found
+
+
+@dataclass
+class FuzzRun:
+    """One target's cells in a session, each made on first use by ``make``. ``replay`` runs before any cell
+    generates."""
+
+    target: str
+    case_ids: frozenset[str]
+    make: Callable[[str], FuzzCell]
+    cells: dict[str, FuzzCell] = field(default_factory=dict)
+
+    def cell(self, case_id: str) -> FuzzCell:
+        if case_id not in self.case_ids:
+            raise KeyError(f"{self.target} has no cell {case_id}")
+        if case_id not in self.cells:
+            self.cells[case_id] = self.make(case_id)
+        return self.cells[case_id]
+
+    def replay(self, roots: Iterable[Path]) -> list[Reproducer]:
+        """Replay every reproducer of the target under each of ``roots`` in turn, the committed corpus for every
+        cell before the open findings' reproducers, outside the budget. A reproducer whose case id no cell of the
+        run has raises before that root replays, so none is left unconsumed."""
+        replayed = []
+        for root in roots:
+            reproducers = load_reproducers(root, self.target)
+            unmatched = sorted({item.case_id for item in reproducers} - self.case_ids)
+            if unmatched:
+                raise LookupError(f"{root}: reproducers for {unmatched}, which no cell of {self.target} runs")
+            for item in reproducers:
+                self.cell(item.case_id).run(item.input, ExampleSource.corpus_replay)
+                replayed.append(item)
+        return replayed
+
+
 def replay_roots(environ: Mapping[str, str], corpus: Path = CORPUS) -> list[Path]:
-    """The committed corpus, then the open findings' reproducers when the round names them."""
+    """The committed corpus, then the open findings' reproducers when the round names them. A named folder that
+    isn't there raises, so a round never skips its open findings' replay."""
     roots = [corpus]
     open_reproducers = environ.get(OPEN_REPRODUCERS_VARIABLE)
     if open_reproducers:
+        if not Path(open_reproducers).is_dir():
+            raise FileNotFoundError(
+                f"{OPEN_REPRODUCERS_VARIABLE} names {open_reproducers}, which isn't a folder"
+            )
         roots.append(Path(open_reproducers))
     return roots
 
@@ -409,6 +462,9 @@ class ArgumentStrategies:
     valid: st.SearchStrategy[Any] | None
     invalid: st.SearchStrategy[Any] | None
     gap: str | None
+    refuses: Callable[[Any], bool | None]
+    """Whether the schema refuses an argument set, None when it can't tell, such as past an unresolvable
+    reference: the cell records such a draw incomplete."""
 
 
 _WRONG_TYPED = (None, [], {}, "", 0, 1.5, True)
@@ -444,12 +500,33 @@ def _resolved(strategy: st.SearchStrategy[Any]) -> None:
     draw()
 
 
+def schema_refuses(schema: Mapping[str, Any]) -> Callable[[Any], bool | None]:
+    """Whether ``schema`` refuses a value, None when validating it raises."""
+    validator = Draft202012Validator(dict(schema))
+
+    def refuses(value: Any) -> bool | None:
+        try:
+            return not validator.is_valid(value)
+        except Exception:  # noqa: BLE001 - an unresolvable reference or another schema fault leaves it unknown
+            return None
+
+    return refuses
+
+
+def schema_examples(schema: Mapping[str, Any]) -> st.SearchStrategy[Any] | None:
+    """A schema's own examples as a strategy, None when it gives none."""
+    examples = schema.get("examples") or []
+    return st.sampled_from(examples) if examples else None
+
+
 def argument_strategies(
     schema: Mapping[str, Any], fallback: Callable[[Mapping[str, Any]], st.SearchStrategy[Any] | None]
 ) -> ArgumentStrategies:
     """The valid strategy ``hypothesis-jsonschema`` builds from ``schema``, else ``fallback``'s, built from the
-    same schema, with the gap named; and the invalid strategy over it, which keeps only what the schema refuses."""
+    same schema, with the gap named; and the invalid strategy over it, which keeps what the schema refuses or
+    can't classify."""
     gap = None
+    refuses = schema_refuses(schema)
     try:
         valid: st.SearchStrategy[Any] | None = from_schema(dict(schema))
         _resolved(valid)
@@ -457,12 +534,11 @@ def argument_strategies(
         gap = f"{type(error).__name__}: {error}"
         valid = fallback(schema)
     if valid is None:
-        return ArgumentStrategies(None, None, gap)
-    validator = Draft202012Validator(dict(schema))
+        return ArgumentStrategies(None, None, gap, refuses)
     invalid = valid.flatmap(lambda value: st.sampled_from(invalid_variants(schema, value))).filter(
-        lambda variant: not validator.is_valid(variant)
+        lambda variant: refuses(variant) is not False
     )
-    return ArgumentStrategies(valid, invalid, gap)
+    return ArgumentStrategies(valid, invalid, gap, refuses)
 
 
 def gap_report(

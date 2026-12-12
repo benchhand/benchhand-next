@@ -9,18 +9,20 @@ generating. The check here stands in for a tool call so the runner itself is wha
 
 from __future__ import annotations
 
-import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from hypothesis import strategies as st
-from release_eval.budget import BudgetCounter, ExampleSource
+from release_eval.budget import BudgetCounter, Deadline, ExampleSource
 from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import (
     OPEN_REPRODUCERS_VARIABLE,
     CaseSite,
     FuzzCell,
+    FuzzRun,
     Judged,
     first_failure,
     replay_roots,
@@ -73,6 +75,13 @@ def test_a_failing_cell_leaves_the_other_cells_running(tmp_path: Path) -> None:
         "F1/a.tool/valid": (25, 25),
         "F1/b.tool/valid": (25, 0),
     }
+    assert (counter.complete(), counter.clean()) == (True, False)
+
+
+def test_a_run_with_no_cells_is_not_clean() -> None:
+    counter = BudgetCounter()
+
+    assert (counter.complete(), counter.clean()) == (True, False)
 
 
 def test_a_cell_that_exhausts_its_input_space_is_complete_with_its_distinct_inputs() -> None:
@@ -89,6 +98,10 @@ def test_a_cell_that_exhausts_its_input_space_is_complete_with_its_distinct_inpu
             "failed": 0,
             "unspent": 0,
             "exhausted": {"distinct_inputs": 3},
+            "capped": False,
+            "replayed": 0,
+            "replay_incomplete": 0,
+            "replay_failed": 0,
         }
     }
     assert counter.clean()
@@ -107,6 +120,10 @@ def test_a_cell_that_runs_out_of_room_before_its_count_is_unspent() -> None:
         "failed": 0,
         "unspent": 15,
         "exhausted": None,
+        "capped": False,
+        "replayed": 0,
+        "replay_incomplete": 0,
+        "replay_failed": 0,
     }
     assert not cell.budget.spent
     assert not counter.clean()
@@ -122,9 +139,9 @@ def test_a_short_count_without_an_exhausted_space_is_unspent() -> None:
     assert not counter.clean()
 
 
-def _classes_of(value: Any) -> CrashClasses:
+def _classes_of(value: Any, cell: str = CELL) -> CrashClasses:
     classes = CrashClasses()
-    classes.add(Failure("O1", CELL, "F1", "P1", value, seed=7, exception_type=f"Error{value}"))
+    classes.add(Failure("O1", cell, "F1", "P1", value, seed=7, exception_type=f"Error{value}"))
     return classes
 
 
@@ -134,34 +151,101 @@ def corpus_bytes(root: Path) -> dict[str, bytes]:
     }
 
 
-def test_the_replay_runs_the_committed_corpus_then_the_open_reproducers_before_generating(
-    tmp_path: Path,
-) -> None:
-    committed, open_findings = tmp_path / "corpus", tmp_path / "open"
-    _classes_of("committed").write(committed)
-    _classes_of("open").write(open_findings)
-    before = corpus_bytes(committed), corpus_bytes(open_findings)
-    seen: list[Any] = []
+A_CELL, B_CELL = "F1/a.tool/valid", "F1/b.tool/valid"
+
+
+def two_cell_run(counter: BudgetCounter, seen: list[Any]) -> FuzzRun:
+    """Cells A and B: an input ``unobserved`` leaves an oracle unobserved, and every other input passes."""
 
     def check(value: Any, index: int) -> Judged:
         seen.append(value)
-        return judged(index, failed=isinstance(value, str))
+        return judged(index, incomplete=value == "unobserved")
 
-    cell = cell_of(BudgetCounter(), CELL, 25, check)
-    cell.replay(replay_roots({OPEN_REPRODUCERS_VARIABLE: str(open_findings)}, corpus=committed))
-    cell.generate(st.integers())
-    written = cell.finish(tmp_path / "round")
+    return FuzzRun("F1", frozenset({A_CELL, B_CELL}), lambda case: cell_of(counter, case, 25, check))
 
-    assert seen[:2] == ["committed", "open"]
-    assert cell.sources[:3] == [
+
+def test_the_replay_runs_the_committed_corpus_for_every_cell_then_the_open_reproducers_before_generating(
+    tmp_path: Path,
+) -> None:
+    committed, open_findings = tmp_path / "corpus", tmp_path / "open"
+    _classes_of("a-committed", A_CELL).write(committed)
+    _classes_of("unobserved", B_CELL).write(committed)
+    _classes_of("a-open", A_CELL).write(open_findings)
+    before = corpus_bytes(committed), corpus_bytes(open_findings)
+    counter, seen = BudgetCounter(), []
+    run = two_cell_run(counter, seen)
+
+    replayed = run.replay(replay_roots({OPEN_REPRODUCERS_VARIABLE: str(open_findings)}, corpus=committed))
+    for case in (A_CELL, B_CELL):
+        run.cell(case).generate(st.integers())
+
+    assert sorted(seen[:2]) == ["a-committed", "unobserved"]
+    assert seen[2] == "a-open"
+    assert [item.input for item in replayed][2:] == ["a-open"]
+    assert run.cell(A_CELL).sources[:3] == [
         ExampleSource.corpus_replay,
         ExampleSource.corpus_replay,
         ExampleSource.generated,
     ]
-    assert cell.budget.counted == 25
+    report = counter.report()
+    assert {
+        case: (report[case]["counted"], report[case]["replayed"], report[case]["replay_incomplete"])
+        for case in report
+    } == {
+        A_CELL: (25, 2, 0),
+        B_CELL: (25, 1, 1),
+    }
+    assert (counter.complete(), counter.clean()) == (True, False)
     assert (corpus_bytes(committed), corpus_bytes(open_findings)) == before
-    assert [path.relative_to(tmp_path).parts[:2] for path in written] == [
-        ("round", "corpus"),
-        ("round", "findings"),
-    ]
-    assert json.loads(written[0].read_text())["reproducers"][0]["input"] == ""
+
+
+def test_a_reproducer_no_cell_runs_fails_the_replay_before_any_runs(tmp_path: Path) -> None:
+    committed = tmp_path / "corpus"
+    _classes_of("a-committed", A_CELL).write(committed)
+    _classes_of("gone", "F1/gone.tool/valid").write(committed)
+    seen: list[Any] = []
+    run = two_cell_run(BudgetCounter(), seen)
+
+    with pytest.raises(LookupError, match=r"F1/gone.tool/valid"):
+        run.replay([committed])
+    assert seen == []
+
+
+def test_an_open_reproducer_folder_that_isn_t_there_fails_the_replay(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="isn't a folder"):
+        replay_roots({OPEN_REPRODUCERS_VARIABLE: str(tmp_path / "missing")}, corpus=tmp_path)
+
+
+def test_a_cell_past_its_cap_reports_its_budget_unspent() -> None:
+    counter = BudgetCounter()
+    seen: list[Any] = []
+    cell = FuzzCell(
+        "F1",
+        CELL,
+        counter.cell(CELL, 25),
+        lambda value, index: seen.append(value) or judged(index),
+        applicable,
+        0,
+    )
+    cell.deadline = Deadline(time.monotonic() - 1.0)
+
+    cell.generate(st.sampled_from(["a", "b", "c"]))
+
+    assert seen == []
+    report = counter.report()[CELL]
+    assert (report["counted"], report["unspent"], report["capped"], report["exhausted"]) == (
+        0,
+        25,
+        True,
+        None,
+    )
+    assert not cell.budget.spent
+    assert not counter.complete()
+
+
+def test_a_call_is_bounded_by_what_is_left_of_its_cap() -> None:
+    deadline = Deadline.after(5.0)
+
+    assert 4.0 < deadline.bound(60.0) <= 5.0
+    assert deadline.bound(1.0) == 1.0
+    assert Deadline(time.monotonic() - 1.0).bound(60.0) == 0.0

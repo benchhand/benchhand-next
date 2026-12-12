@@ -29,7 +29,7 @@ import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, load_profile, register_profiles
-from release_eval.fuzz import MEMORY_CAP_BYTES, ROUND_DIR_VARIABLE, DebugWorker
+from release_eval.fuzz import MEMORY_CAP_BYTES, ROUND_DIR_VARIABLE, DebugWorker, schema_examples
 from release_eval.guard import installed_run_failure
 from release_eval.oracles import volatile_fields
 from release_eval.runner import ChildLimits, Lane, Placement
@@ -81,10 +81,9 @@ def round_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def fallback_strategy(schema: Mapping[str, Any]) -> st.SearchStrategy[Any] | None:
-    """A tool schema's own examples, for a schema ``hypothesis-jsonschema`` can't resolve; None when it gives
-    none (research R1)."""
-    examples = schema.get("examples") or []
-    return st.sampled_from(examples) if examples else None
+    """The strategy of a tool schema ``hypothesis-jsonschema`` can't resolve: the schema's own examples (research
+    R1)."""
+    return schema_examples(schema)
 
 
 def _convert(source_hw: Path, root: Path) -> None:
@@ -101,7 +100,7 @@ def seed_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The legal seeded fixture project of every F1 tool and F2 record kind: the lamp-arm record under
     ``design/``, committed in its own git repository."""
     if not LAMP_ARM_HW.is_dir() or not RECORD_SUPPORT.is_file() or shutil.which("git") is None:
-        pytest.skip("the seeded project needs the checkout's reference lamp-arm record and git")
+        pytest.fail("the seeded project needs the checkout's reference lamp-arm record and git")
     root = tmp_path_factory.mktemp("seed") / "lamp-arm"
     root.mkdir()
     _convert(LAMP_ARM_HW, root)

@@ -23,6 +23,8 @@ from typing import Any
 import yaml
 from benchhand_contracts import schema_at
 from benchhand_contracts.validation import violations
+from benchhand_core.record.contracts import schema as record_schema
+from benchhand_core.record.formats import FormatError, parse_csv, parse_csv_by_header
 from hypothesis import strategies as st
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
@@ -63,6 +65,30 @@ def contract_problems(contract: str, document: Any, csv_rows: bool) -> list[str]
     """What the published contract says is wrong with ``document``, row by row for a CSV file."""
     rows = document if csv_rows and isinstance(document, list) else [document]
     return [str(found) for row in rows for found in violations(contract_id(contract), row)]
+
+
+def _keyed_rows(text: str, schema: dict[str, Any], columns: tuple[str, ...]) -> tuple[list[str], list[Any]]:
+    table = parse_csv_by_header(text, schema, columns)
+    faults = [f"missing column {name}" for name in table.missing]
+    faults += [f"unknown column {name}" for name in table.unknown]
+    faults += [f"duplicated column {name}" for name in table.duplicated]
+    faults += [f"line {row.line}: {row.width} cells" for row in table.rows if row.width != len(table.header)]
+    return faults, [dict(row.cells) for row in table.rows]
+
+
+def csv_problems(contract: str, text: str, keyed_columns: tuple[str, ...] | None) -> list[str]:
+    """What is wrong with the CSV file ``text`` as the record's own decoder reads it: by header name when
+    ``keyed_columns`` names the columns, as verification.csv is read, else in the row contract's column order;
+    then each decoded row against the row contract. Text the decoder refuses is one problem."""
+    schema = record_schema(contract)
+    try:
+        if keyed_columns is None:
+            faults, rows = [], parse_csv(text, schema)
+        else:
+            faults, rows = _keyed_rows(text, schema, keyed_columns)
+    except FormatError as error:
+        return [f"unreadable: {error}"]
+    return faults + contract_problems(contract, rows, csv_rows=True)
 
 
 def without_first_needed_member(contract: str, document: Any) -> Any:

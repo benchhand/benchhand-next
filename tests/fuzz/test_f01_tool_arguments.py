@@ -10,10 +10,14 @@ goes through the in-process debug entry and 10% over a long-lived stdio session.
 first example, on the seeded lamp-arm project.
 
 What a tool gives depends on how far it is built, read from the shipped registry and the chain's ``debug`` view:
-an admin tool is refused at dispatch on ``debug``; a tool the view leaves out (its flag is off, or only its
-descriptor ships) has no cell yet; a tool whose body is still a stub ends in ``tool.not_built``, so its valid
-seed waits for its bead. Until spec 014 lands, the debug entry is the chain ``build_chain`` builds, with surface
-``debug`` (lead ruling on bhn-ma9cz), and the stdio share is skipped."""
+an admin tool is refused at dispatch on ``debug``; a tool behind a release flag that is off by default isn't
+offered, and neither is a tool of the stub list whose descriptor alone ships; a stub-list tool's body ends in
+``tool.not_built``. Those are the only skips besides the stdio share, which waits for spec 014; any other missing
+tool, seed or strategy fails. Until spec 014 lands, the debug entry is the chain ``build_chain`` builds, with
+surface ``debug`` (lead ruling on bhn-ma9cz).
+
+Every cell of the session is one ``FuzzRun``: the committed corpus replays for every cell, then the open findings'
+reproducers, before any cell generates. Each tool's cells share its 30-minute cap (FR-028)."""
 
 from __future__ import annotations
 
@@ -29,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand.flags import FLAGS
 from benchhand_core.middleware import findings as codes
 from conftest import fallback_strategy
 from jsonschema import Draft202012Validator
@@ -39,8 +44,9 @@ from release_eval.boundary import (
     ProjectCopies,
     intended_or_named_refusal,
     refused_with,
+    schema_refusal,
 )
-from release_eval.budget import BudgetCounter, ExampleSource, target_budget
+from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, ExampleSource, target_budget
 from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import (
     CORPUS,
@@ -50,6 +56,7 @@ from release_eval.fuzz import (
     ArgumentStrategies,
     DebugWorker,
     FuzzCell,
+    FuzzRun,
     StdioCaller,
     argument_strategies,
     gap_report,
@@ -68,6 +75,7 @@ ENTRIES = {
     for entry in json.loads((TOOLS_FOLDER / "registry.json").read_text(encoding="utf-8"))["tools"]
 }
 TOOLS = sorted(ENTRIES)
+KINDS = ("valid", "invalid")
 SCHEMAS = {
     name: json.loads((TOOLS_FOLDER / entry["input_schema"]).read_text()) for name, entry in ENTRIES.items()
 }
@@ -92,9 +100,16 @@ STUB_BEADS = {
     "version.seal": "bhn-mol-9jv.4",
 }
 """The bead that builds each tool body still stubbed in ``benchhand_core.tools.wiring``, for the skip reason."""
-FAILS_CLOSED = {"recheck.stamp": "bhn-mol-opew.5"}
-"""A built body that refuses every call until its bead lands: recheck.stamp's pinned assessment."""
+OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
+"""The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
+BUILT_SEED_RESULTS = {
+    "recheck.verify": ("ok", ["recheck.stamp_missing"]),
+    "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
+}
+"""The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp
+and no staged decision. The third built tool, ``flow.migrate``, is behind the release flag ``flow-migration``."""
 SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
+SURFACES = ("debug", "stdio") if SPEC_014 else ("debug",)
 
 
 def seed_arguments(tool: str) -> Any:
@@ -111,6 +126,13 @@ def is_admin(tool: str) -> bool:
     return ENTRIES[tool]["descriptor"]["access"] == "admin"
 
 
+def case_id(tool: str, kind: str, surface: str = "debug") -> str:
+    return f"F1/{tool}/{kind}" + ("/stdio" if surface == "stdio" else "")
+
+
+CASE_IDS = frozenset(case_id(tool, kind, surface) for tool in TOOLS for kind in KINDS for surface in SURFACES)
+
+
 @pytest.fixture(scope="session")
 def debug_view(debug_worker: DebugWorker, seed_project: Path) -> list[str]:
     offered = debug_worker.offered(seed_project, 60.0)
@@ -119,11 +141,16 @@ def debug_view(debug_worker: DebugWorker, seed_project: Path) -> list[str]:
 
 
 def require_offered(tool: str, debug_view: list[str]) -> None:
+    """Pass when ``debug`` offers the tool or refuses it as admin; skip a tool behind an off release flag or a
+    stub-list tool whose descriptor alone ships; fail any other missing tool."""
     if is_admin(tool) or tool in debug_view:
         return
     flag = ENTRIES[tool]["descriptor"].get("flag")
-    why = f"its flag {flag} is off" if flag else f"only its descriptor ships, until {STUB_BEADS.get(tool)}"
-    pytest.skip(f"{tool} isn't offered on surface debug: {why}")
+    if flag in OFF_FLAGS:
+        pytest.skip(f"{tool} is behind the release flag {flag}, off by default")
+    if tool in STUB_BEADS:
+        pytest.skip(f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}")
+    pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
 
 
 @pytest.fixture
@@ -150,19 +177,6 @@ def gap_report_file(round_dir: Path) -> Path:
     return write_gap_report(round_dir, gap_report(SCHEMAS, STRATEGIES))
 
 
-def test_the_gap_report_lists_each_unresolvable_schema(round_dir: Path) -> None:
-    remote = {"$ref": "https://benchhand.invalid/remote.schema.json", "examples": [{}]}
-    strategies = {**STRATEGIES, "fuzz.remote": argument_strategies(remote, fallback_strategy)}
-    schemas = {**SCHEMAS, "fuzz.remote": remote}
-
-    report = gap_report(schemas, strategies)
-
-    assert list(report) == [*sorted(gap_report(SCHEMAS, STRATEGIES)), "fuzz.remote"]
-    assert report["fuzz.remote"]["fallback"] is True
-    assert "does not fetch remote references" in report["fuzz.remote"]["reason"]
-    assert strategies["fuzz.remote"].valid is not None
-
-
 def test_the_run_writes_its_gap_report_to_the_round(round_dir: Path, gap_report_file: Path) -> None:
     assert gap_report_file == round_dir / "f01-gaps.json"
     assert json.loads(gap_report_file.read_text()) == {}
@@ -183,10 +197,11 @@ def test_each_tool_s_valid_seed_reaches_its_intended_result(
         assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.DISPATCH_ADMIN_REFUSED])
         return
     if finding_codes(envelope) == [NOT_BUILT]:
-        pytest.skip(f"{tool}'s body is a stub until {STUB_BEADS.get(tool)}")
-    if tool in FAILS_CLOSED:
-        pytest.skip(f"{tool} refuses every call until {FAILS_CLOSED[tool]}: {finding_codes(envelope)}")
-    assert envelope["status"] not in ("refused", "error"), envelope
+        if tool not in STUB_BEADS:
+            pytest.fail(f"{tool} answered {NOT_BUILT}, but it isn't on the stub list")
+        pytest.skip(f"{tool}'s body is a stub until {STUB_BEADS[tool]}")
+    assert tool in BUILT_SEED_RESULTS, f"{tool} is built but has no intended seed result"
+    assert (envelope["status"], finding_codes(envelope)) == BUILT_SEED_RESULTS[tool]
 
 
 @pytest.mark.parametrize("tool", TOOLS)
@@ -207,7 +222,19 @@ def test_recheck_verify_s_seed_gives_its_verdict_on_the_seeded_project(
 ) -> None:
     envelope = envelope_of(debug_worker, copies, "recheck.verify", seed_arguments("recheck.verify"))
 
-    assert (envelope["status"], envelope["payload"]["mode"]) == ("ok", "staged")
+    payload = envelope["payload"]
+    assert (envelope["status"], payload["mode"], payload["status"]) == ("ok", "staged", "fail")
+    assert [finding["code"] for finding in payload["findings"]] == ["recheck.stamp_missing"]
+
+
+@pytest.mark.parametrize("arguments", ["null", "[]", '""', "0", "true", "[{}]"])
+def test_arguments_that_are_no_json_object_get_argument_not_json(
+    arguments: str, debug_worker: DebugWorker, copies: ProjectCopies
+) -> None:
+    _, envelope = debug_worker.call_envelope(copies.work, "recheck.verify", arguments, 60.0)
+
+    assert envelope is not None
+    assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.VALIDATION_ARGUMENT_NOT_JSON])
 
 
 # The fuzz cells
@@ -217,111 +244,140 @@ def intended(tool: str, kind: str) -> Intended:
     if is_admin(tool):
         return refused_with(codes.DISPATCH_ADMIN_REFUSED)
     if kind == "invalid":
-        return refused_with(codes.VALIDATION_ARGUMENT_INVALID, codes.VALIDATION_ARGUMENT_NOT_JSON)
+        return schema_refusal(codes.VALIDATION_ARGUMENT_INVALID, codes.VALIDATION_ARGUMENT_NOT_JSON)
     return intended_or_named_refusal
 
 
 def strategy_of(built: ArgumentStrategies, kind: str) -> Any:
     strategy = built.valid if kind == "valid" else built.invalid
     if strategy is None:
-        pytest.skip(f"no strategy: {built.gap}")
+        pytest.fail(f"no {kind} strategy: {built.gap}")
     return strategy
-
-
-@dataclass(frozen=True)
-class CellRun:
-    """What every F1 cell of this session shares: the debug view, O6's dropped fields, the budget counter, the
-    run's seed and the round's folder."""
-
-    debug_view: list[str]
-    volatile: dict[str, frozenset[str]]
-    counter: BudgetCounter
-    seed: int
-    round_dir: Path
-
-    def cell(self, tool: str, kind: str, caller: Caller, copies: ProjectCopies, share: int) -> FuzzCell:
-        """The tool's cell of ``share`` examples through ``caller``."""
-        require_offered(tool, self.debug_view)
-        case_id = f"F1/{tool}/{kind}" + ("/stdio" if isinstance(caller, StdioCaller) else "")
-        volatile = self.volatile.get(tool, frozenset())
-        check = CallCell(
-            case_id, tool, caller, copies, declared_limit(tool, None), intended(tool, kind), volatile
-        )
-        return FuzzCell(
-            target="F1",
-            cell=case_id,
-            budget=self.counter.cell(case_id, share),
-            check=check.check,
-            applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F1", index),
-            seed=self.seed,
-        )
-
-    def spend(self, cell: FuzzCell, strategy: Any, roots: list[Path]) -> list[Path]:
-        """Replay the cell's reproducers under ``roots``, generate its budget, then shrink and write what failed
-        to the round's folder."""
-        cell.replay(roots)
-        cell.generate(strategy)
-        return cell.finish(self.round_dir)
-
-    def run(self, tool: str, kind: str, caller: Caller, copies: ProjectCopies, share: int) -> None:
-        """Replay, then generate ``share`` examples of the tool's cell through ``caller``, and fail on any
-        recorded failure once the cell has spent them."""
-        cell = self.cell(tool, kind, caller, copies, share)
-        written = self.spend(cell, strategy_of(STRATEGIES[tool], kind), replay_roots(os.environ))
-        assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
-        assert not cell.failures, (
-            f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
-        )
-        assert cell.budget.spent, cell.budget.report()
-
-
-@pytest.fixture
-def cell_run(
-    debug_view: list[str],
-    o6_volatile_fields: dict[str, frozenset[str]],
-    fuzz_budget: BudgetCounter,
-    fuzz_seed: int,
-    round_dir: Path,
-) -> CellRun:
-    return CellRun(debug_view, o6_volatile_fields, fuzz_budget, fuzz_seed, round_dir)
 
 
 def cell_budget(kind: str) -> int:
     return target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F1", kind)
 
 
-@pytest.mark.parametrize("kind", ["valid", "invalid"])
-@pytest.mark.parametrize("tool", TOOLS)
-def test_f01_in_process_cell(
-    tool: str, kind: str, debug_worker: DebugWorker, copies: ProjectCopies, cell_run: CellRun
-) -> None:
-    budget = cell_budget(kind)
-
-    cell_run.run(tool, kind, debug_worker, copies, budget - budget // STDIO_SHARE)
+def share_of(case: str) -> int:
+    """A cell's share of its kind's budget: 10% over stdio, the rest in process (R2)."""
+    budget = cell_budget(case.split("/")[2])
+    stdio = max(budget // STDIO_SHARE, 1)
+    return stdio if case.endswith("/stdio") else budget - budget // STDIO_SHARE
 
 
-@pytest.fixture
-def stdio_caller(lane: Lane, scratch_root: Path) -> Iterator[StdioCaller]:
+@dataclass(frozen=True)
+class CellContext:
+    """What every F1 cell of this session shares: O6's dropped fields, the budget counter, the run's seed and the
+    round's folder."""
+
+    volatile: dict[str, frozenset[str]]
+    counter: BudgetCounter
+    seed: int
+    round_dir: Path
+
+    def cell(self, case: str, caller: Caller, copies: ProjectCopies, deadline: Deadline | None) -> FuzzCell:
+        """The cell ``case`` through ``caller`` on ``copies``, under the tool's cap ``deadline``."""
+        tool, kind = case.split("/")[1:3]
+        check = CallCell(
+            case,
+            tool,
+            caller,
+            copies,
+            declared_limit(tool, None),
+            intended(tool, kind),
+            self.volatile.get(tool, frozenset()),
+            STRATEGIES[tool].refuses,
+            deadline,
+        )
+        return FuzzCell(
+            target="F1",
+            cell=case,
+            budget=self.counter.cell(case, share_of(case)),
+            check=check.check,
+            applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F1", index),
+            seed=self.seed,
+            deadline=deadline,
+        )
+
+
+@pytest.fixture(scope="session")
+def cell_context(
+    o6_volatile_fields: dict[str, frozenset[str]], fuzz_budget: BudgetCounter, fuzz_seed: int, round_dir: Path
+) -> CellContext:
+    return CellContext(o6_volatile_fields, fuzz_budget, fuzz_seed, round_dir)
+
+
+def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
     benchhand = shutil.which("benchhand")
     assert benchhand is not None, "the candidate's benchhand isn't on PATH"
-    caller = StdioCaller(
+    return StdioCaller(
         lane, Path(benchhand), Placement(scratch_root, scratch_root), ChildLimits(MEMORY_CAP_BYTES)
     )
-    yield caller
-    caller.close()
+
+
+@pytest.fixture(scope="session")
+def f01_run(
+    request: pytest.FixtureRequest,
+    cell_context: CellContext,
+    debug_worker: DebugWorker,
+    seed_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[FuzzRun]:
+    """Every F1 cell of the session, the replay already run: the committed corpus, then the open findings'."""
+    stdio = (
+        stdio_caller(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
+        if SPEC_014
+        else None
+    )
+    deadlines: dict[str, Deadline] = {}
+
+    def make(case: str) -> FuzzCell:
+        tool = case.split("/")[1]
+        deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
+        caller = stdio if stdio is not None and case.endswith("/stdio") else debug_worker
+        copies = ProjectCopies.plant(tmp_path_factory.mktemp("f01-cell"), seed_project)
+        return cell_context.cell(case, caller, copies, deadline)
+
+    run = FuzzRun("F1", CASE_IDS, make)
+    run.replay(replay_roots(os.environ))
+    yield run
+    if stdio is not None:
+        stdio.close()
+
+
+def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: Path) -> None:
+    """Generate the replayed cell ``case``, write what failed to the round, and fail on any failure, incomplete
+    replay or example, or budget left unspent."""
+    require_offered(tool, debug_view)
+    cell = run.cell(case)
+    cell.generate(strategy_of(STRATEGIES[tool], case.split("/")[2]))
+    written = cell.finish(round_dir)
+    assert cell.budget.replay_incomplete == 0, (
+        f"{cell.budget.replay_incomplete} replays left an oracle unobserved"
+    )
+    assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
+    assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
+    assert cell.budget.spent, cell.budget.report()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("tool", TOOLS)
+def test_f01_in_process_cell(
+    tool: str, kind: str, debug_view: list[str], f01_run: FuzzRun, cell_context: CellContext
+) -> None:
+    spend(f01_run, tool, case_id(tool, kind), debug_view, cell_context.round_dir)
 
 
 @pytest.mark.skipif(
     not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
 )
-@pytest.mark.parametrize("kind", ["valid", "invalid"])
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("tool", TOOLS)
 def test_f01_stdio_cell(
-    tool: str, kind: str, stdio_caller: StdioCaller, copies: ProjectCopies, cell_run: CellRun
+    tool: str, kind: str, debug_view: list[str], f01_run: FuzzRun, cell_context: CellContext
 ) -> None:
-    share = max(cell_budget(kind) // STDIO_SHARE, 1)
-
-    cell_run.run(tool, kind, stdio_caller, copies, share)
+    spend(f01_run, tool, case_id(tool, kind, "stdio"), debug_view, cell_context.round_dir)
 
 
 # A planted crash: shrunk into the round's scratch, replayed by the next run, the committed corpus untouched
@@ -333,6 +389,7 @@ PLANTED_TRACEBACK = (
     b'  File "/candidate/benchhand_core/recheck/verify.py", line 12, in verify\n'
     b"KeyError: 'committed'\n"
 )
+PLANTED_CELL = case_id("recheck.verify", "valid")
 
 
 @dataclass
@@ -360,18 +417,27 @@ def committed_corpus_files() -> dict[str, bytes]:
     }
 
 
-def planted_run(cell_run: CellRun, round_dir: Path) -> CellRun:
-    return dataclasses.replace(cell_run, counter=BudgetCounter(), seed=0, round_dir=round_dir)
+def planted_run(
+    cell_context: CellContext, caller: PlantedCrash, copies: ProjectCopies, roots: list[Path], round_dir: Path
+) -> tuple[FuzzCell, list[Path]]:
+    """One run of the planted cell, seed 0, with its own budget counter: replay under ``roots``, generate, then
+    shrink and write what failed under ``round_dir``."""
+    context = dataclasses.replace(cell_context, counter=BudgetCounter(), seed=0, round_dir=round_dir)
+    run = FuzzRun("F1", frozenset({PLANTED_CELL}), lambda case: context.cell(case, caller, copies, None))
+    run.replay(roots)
+    cell = run.cell(PLANTED_CELL)
+    cell.generate(strategy_of(STRATEGIES["recheck.verify"], "valid"))
+    return cell, cell.finish(round_dir)
 
 
 def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratch(
-    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_run: CellRun
+    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
 ) -> None:
     before = committed_corpus_files()
-    run = planted_run(cell_run, tmp_path / "round")
-    cell = run.cell("recheck.verify", "valid", PlantedCrash(debug_worker), copies, 23)
 
-    written = run.spend(cell, STRATEGIES["recheck.verify"].valid, [tmp_path / "committed"])
+    _, written = planted_run(
+        cell_context, PlantedCrash(debug_worker), copies, [tmp_path / "committed"], tmp_path / "round"
+    )
 
     digest = written[0].stem
     assert [path.relative_to(tmp_path / "round").as_posix() for path in written] == [
@@ -400,28 +466,25 @@ def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratc
 
 
 def test_the_next_run_replays_the_committed_corpus_then_the_round_s_reproducer_before_generating(
-    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_run: CellRun
+    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
 ) -> None:
-    first = planted_run(cell_run, tmp_path / "first")
-    first.spend(
-        first.cell("recheck.verify", "valid", PlantedCrash(debug_worker), copies, 23),
-        STRATEGIES["recheck.verify"].valid,
-        [tmp_path / "committed"],
+    planted_run(
+        cell_context, PlantedCrash(debug_worker), copies, [tmp_path / "committed"], tmp_path / "first"
     )
     committed = tmp_path / "committed"
     classes = CrashClasses()
-    classes.add(Failure("O4", "F1/recheck.verify/valid", "F1", "P1", {"committed": False}, seed=0))
+    classes.add(Failure("O4", PLANTED_CELL, "F1", "P1", {"committed": False}, seed=0))
     classes.write(committed)
     open_findings = tmp_path / "first" / "corpus"
     before = committed_corpus_files(), {path: path.read_bytes() for path in sorted(tmp_path.rglob("*.json"))}
     caller = PlantedCrash(debug_worker)
-    second = planted_run(cell_run, tmp_path / "second")
-    cell = second.cell("recheck.verify", "valid", caller, copies, 23)
 
-    second.spend(
-        cell,
-        STRATEGIES["recheck.verify"].valid,
+    cell, _ = planted_run(
+        cell_context,
+        caller,
+        copies,
         replay_roots({OPEN_REPRODUCERS_VARIABLE: str(open_findings)}, corpus=committed),
+        tmp_path / "second",
     )
 
     assert caller.calls[:2] == [{"committed": False}, {"committed": True}]
@@ -430,5 +493,6 @@ def test_the_next_run_replays_the_committed_corpus_then_the_round_s_reproducer_b
         ExampleSource.corpus_replay,
         ExampleSource.generated,
     ]
+    assert (cell.budget.replayed, cell.budget.replay_failed) == (2, 1)
     assert [failure.input for failure, _ in cell.failures][0] == {"committed": True}
     assert (committed_corpus_files(), {path: path.read_bytes() for path in sorted(before[1])}) == before

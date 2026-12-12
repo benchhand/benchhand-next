@@ -26,8 +26,9 @@ from typing import Any, Protocol
 
 from benchhand_contracts.validation import violations
 
+from release_eval.budget import Deadline
 from release_eval.fuzz import CaseSite, Judged, first_failure
-from release_eval.mutate import contract_problems, document_text
+from release_eval.mutate import contract_problems, csv_problems, document_text
 from release_eval.oracles import (
     O6_SAMPLE_EVERY,
     STATE_FOLDER,
@@ -104,58 +105,99 @@ def _record_changed(before: Mapping[str, str], after: Mapping[str, str]) -> list
     )
 
 
+def _codes(envelope: Any) -> list[str]:
+    """The finding codes of an envelope, leaving out whatever on the wire isn't a finding with a text code."""
+    findings = envelope.get("findings") if isinstance(envelope, Mapping) else None
+    if not isinstance(findings, list):
+        return []
+    codes = [finding.get("code") for finding in findings if isinstance(finding, Mapping)]
+    return [code for code in codes if isinstance(code, str)]
+
+
 def _first_code(envelope: Mapping[str, Any] | None) -> str | None:
-    findings = (envelope or {}).get("findings") or []
-    first = findings[0] if isinstance(findings, list) and findings else None
-    code = first.get("code") if isinstance(first, dict) else None
-    return code if isinstance(code, str) else None
+    codes = _codes(envelope)
+    return codes[0] if codes else None
+
+
+def _status(envelope: Any) -> Any:
+    return envelope.get("status") if isinstance(envelope, Mapping) else None
 
 
 # F1
 
 
-Intended = Callable[[Mapping[str, Any] | None], str | None]
-"""What is wrong with a call's envelope against its cell's intended result, None when nothing is."""
+Intended = Callable[[Any, Mapping[str, Any] | None], str | None]
+"""What is wrong with a call's envelope for its argument set against its cell's intended result, None when
+nothing is."""
 
 
-def intended_or_named_refusal(envelope: Mapping[str, Any] | None) -> str | None:
+def intended_or_named_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
     """A schema-valid argument set: the tool's intended result, or a refusal that names its finding."""
-    if envelope is None or envelope.get("status") not in _REFUSALS:
+    if envelope is None or _status(envelope) not in _REFUSALS:
         return None
     if _first_code(envelope) is None:
-        return f"a {envelope.get('status')} result names no finding"
+        return f"a {_status(envelope)} result names no finding"
     return None
+
+
+def _refusal_problem(envelope: Mapping[str, Any] | None, codes: Collection[str]) -> str | None:
+    if envelope is None:
+        return None
+    found = _codes(envelope)
+    if _status(envelope) == "error" and any(code in codes for code in found):
+        return None
+    return f"status {_status(envelope)} with {found}, not the refusal {', '.join(codes)}"
 
 
 def refused_with(*codes: str) -> Intended:
     """An argument set the cell's documented refusal answers: status ``error`` with a finding of ``codes``."""
+    return lambda _value, envelope: _refusal_problem(envelope, codes)
 
-    def problem(envelope: Mapping[str, Any] | None) -> str | None:
-        if envelope is None:
-            return None
-        found = [
-            finding.get("code") for finding in envelope.get("findings") or [] if isinstance(finding, dict)
-        ]
-        if envelope.get("status") == "error" and any(code in codes for code in found):
-            return None
-        return f"status {envelope.get('status')} with {found}, not the refusal {', '.join(codes)}"
+
+def schema_refusal(object_code: str, not_object_code: str) -> Intended:
+    """An argument set its schema refuses: an object gets ``object_code``, anything else ``not_object_code``, and
+    neither stands in for the other."""
+
+    def problem(value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+        return _refusal_problem(envelope, (object_code if isinstance(value, dict) else not_object_code,))
 
     return problem
 
 
-def _intended_result(envelope: Mapping[str, Any] | None, intended: Intended) -> OracleResult:
-    """O4 over the cell's expectation: an argument set the cell expects refused that isn't is a wrong pass."""
+def _intended_result(
+    value: Any, envelope: Mapping[str, Any] | None, intended: Intended, classified: bool | None
+) -> OracleResult:
+    """O4 over the cell's expectation: an argument set the cell expects refused that isn't is a wrong pass. A
+    set the published schema can't classify leaves O4 unobserved."""
+    if classified is None:
+        return OracleResult(OracleId.O4, Outcome.incomplete, "the published schema can't classify this input")
     if envelope is None:
         return OracleResult(OracleId.O4, Outcome.incomplete, "no envelope")
-    problem = intended(envelope)
+    problem = intended(value, envelope)
     if problem is not None:
         return OracleResult(OracleId.O4, Outcome.failed, problem)
     return OracleResult(OracleId.O4, Outcome.passed)
 
 
+def _call_results(
+    runs: list[ContainedRun], envelopes: list[dict[str, Any] | None], tool: str, limit: CallLimit
+) -> dict[OracleId, OracleResult]:
+    """O1 to O3 over every run of one example, the O6 twin's too."""
+    return {
+        OracleId.O1: worst(*(no_crash(run, DOCUMENTED_EXIT_CODES) for run in runs)),
+        OracleId.O2: worst(*(bounded(run, limit) for run in runs)),
+        OracleId.O3: worst(*(contract(envelope, tool) for envelope in envelopes)),
+    }
+
+
+def _never_refuses(_value: Any) -> bool | None:
+    return False
+
+
 @dataclass(frozen=True)
 class CallCell:
-    """One F1 cell: a tool, the surface it is called on, its copies and what each call must give."""
+    """One F1 cell: a tool, the surface it is called on, its copies and what each call must give. Each call is
+    bounded by its limit or by what is left of the cell's cap."""
 
     case_id: str
     tool: str
@@ -164,6 +206,12 @@ class CallCell:
     limit: CallLimit
     intended: Intended
     volatile: Collection[str]
+    refuses: Callable[[Any], bool | None] = _never_refuses
+    """Whether the published schema refuses an input, None when it can't tell: O4 is then unobserved."""
+    deadline: Deadline | None = None
+
+    def _seconds(self) -> float:
+        return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
 
     def check(self, value: Any, index: int) -> Judged:
         text = json.dumps(value)
@@ -171,22 +219,18 @@ class CallCell:
         if sampled:
             self.copies.twin_from_work()
         before = tree_snapshot(self.copies.work)
-        run, envelope = self.caller.call_envelope(self.copies.work, self.tool, text, self.limit.seconds)
+        run, envelope = self.caller.call_envelope(self.copies.work, self.tool, text, self._seconds())
         after = tree_snapshot(self.copies.work)
-        results = {
-            OracleId.O1: no_crash(run, DOCUMENTED_EXIT_CODES),
-            OracleId.O2: bounded(run, self.limit),
-            OracleId.O3: contract(envelope, self.tool),
-            OracleId.O4: _intended_result(envelope, self.intended),
-            OracleId.O5: refusal_leaves_no_trace(envelope, TreeChange(before, after)),
-        }
-        runs = [run]
+        runs, envelopes = [run], [envelope]
         if sampled:
-            second_run, second = self.caller.call_envelope(
-                self.copies.twin, self.tool, text, self.limit.seconds
-            )
+            second_run, second = self.caller.call_envelope(self.copies.twin, self.tool, text, self._seconds())
             runs.append(second_run)
-            results[OracleId.O6] = deterministic(envelope, second, self.volatile)
+            envelopes.append(second)
+        results = _call_results(runs, envelopes, self.tool, self.limit)
+        results[OracleId.O4] = _intended_result(value, envelope, self.intended, self.refuses(value))
+        results[OracleId.O5] = refusal_leaves_no_trace(envelope, TreeChange(before, after))
+        if sampled:
+            results[OracleId.O6] = deterministic(envelope, envelopes[1], self.volatile)
         results[OracleId.O7] = self.copies.sentinel.judge(runs)
         if _record_changed(before, after):
             self.copies.reset()
@@ -206,12 +250,28 @@ def findings_contract(findings: Any) -> OracleResult:
     return OracleResult(OracleId.O3, Outcome.passed)
 
 
+def _error_at(finding: Any, path: str) -> bool:
+    return isinstance(finding, Mapping) and finding.get("severity") == "error" and finding.get("path") == path
+
+
 def record_fails_closed(findings: Any, problems: list[str], path: str) -> OracleResult:
-    """O4 over record validation: a document its contract refuses gives at least one error finding."""
+    """O4 over record validation: a document its contract refuses gives an error finding on that document."""
     if not isinstance(findings, list):
         return OracleResult(OracleId.O4, Outcome.incomplete, "no findings list")
-    if problems and not any(isinstance(f, dict) and f.get("severity") == "error" for f in findings):
-        detail = f"{path} breaks its contract ({problems[0]}) and validated with no error finding"
+    if problems and not any(_error_at(finding, path) for finding in findings):
+        detail = f"{path} breaks its contract ({problems[0]}) and validated with no error finding on it"
+        return OracleResult(OracleId.O4, Outcome.failed, detail, severity="P0")
+    return OracleResult(OracleId.O4, Outcome.passed)
+
+
+def read_fails_closed(envelope: Any, problems: list[str], path: str) -> OracleResult:
+    """O4 over the read tool: over a document its contract refuses, it never gives a passing verdict."""
+    if not isinstance(envelope, Mapping):
+        return OracleResult(OracleId.O4, Outcome.incomplete, "no envelope")
+    payload = envelope.get("payload")
+    verdict = payload.get("status") if isinstance(payload, Mapping) else None
+    if problems and _status(envelope) == "ok" and verdict == "pass":
+        detail = f"{path} breaks its contract ({problems[0]}) and {READ_TOOL} passed the record"
         return OracleResult(OracleId.O4, Outcome.failed, detail, severity="P0")
     return OracleResult(OracleId.O4, Outcome.passed)
 
@@ -236,7 +296,9 @@ class RecordReader(Protocol):
 
 @dataclass(frozen=True)
 class RecordCell:
-    """One F2 cell: a record file kind, at its path in the seeded project, and how its documents are read."""
+    """One F2 cell: a record file kind, at its path in the seeded project, and how its documents are read. A
+    CSV kind read by header name names its columns in ``keyed_columns``. Each read is bounded by its limit or by
+    what is left of the target's cap."""
 
     case_id: str
     path: str
@@ -246,42 +308,61 @@ class RecordCell:
     copies: ProjectCopies
     limit: CallLimit
     volatile: Collection[str]
+    keyed_columns: tuple[str, ...] | None = None
+    deadline: Deadline | None = None
+
+    def _seconds(self) -> float:
+        return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
 
     def _read(self, project: Path) -> tuple[list[ContainedRun], Any, dict[str, Any] | None]:
-        validated, findings = self.reader.validate_findings(project, self.limit.seconds)
-        read, envelope = self.reader.call_envelope(project, READ_TOOL, "{}", self.limit.seconds)
+        validated, findings = self.reader.validate_findings(project, self._seconds())
+        read, envelope = self.reader.call_envelope(project, READ_TOOL, "{}", self._seconds())
         return [validated, read], findings, envelope
+
+    def _problems(self, document: Any, text: str) -> list[str]:
+        """What the contract says is wrong with the written document: a CSV file as the record's own decoder
+        reads its text, row by row; a YAML document as it is."""
+        if self.csv_rows:
+            return csv_problems(self.contract, text, self.keyed_columns)
+        return contract_problems(self.contract, document, csv_rows=False)
 
     def check(self, document: Any, index: int) -> Judged:
         target = self.copies.work / self.path
         original = target.read_bytes() if target.is_file() else None
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(document_text(document, self.csv_rows), encoding="utf-8")
+        text = document_text(document, self.csv_rows)
+        target.write_text(text, encoding="utf-8")
         sampled = index % O6_SAMPLE_EVERY == 0
         if sampled:
             self.copies.twin_from_work()
         before = tree_snapshot(self.copies.work)
         runs, findings, envelope = self._read(self.copies.work)
         after = tree_snapshot(self.copies.work)
-        # A CSV cell's values are text, which its row contracts type, so only a YAML document is judged by them.
-        problems = [] if self.csv_rows else contract_problems(self.contract, document, csv_rows=False)
+        twin = self._read(self.copies.twin) if sampled else ([], None, None)
+        problems = self._problems(document, text)
         results = {
-            OracleId.O1: worst(*(no_crash(run, DOCUMENTED_EXIT_CODES) for run in runs)),
-            OracleId.O2: worst(*(bounded(run, self.limit) for run in runs)),
-            OracleId.O3: worst(findings_contract(findings), contract(envelope, READ_TOOL)),
-            OracleId.O4: record_fails_closed(findings, problems, self.path),
+            OracleId.O1: worst(*(no_crash(run, DOCUMENTED_EXIT_CODES) for run in runs + twin[0])),
+            OracleId.O2: worst(*(bounded(run, self.limit) for run in runs + twin[0])),
+            OracleId.O3: worst(
+                *self._contracts(findings, envelope), *(self._contracts(*twin[1:]) if sampled else ())
+            ),
+            OracleId.O4: worst(
+                record_fails_closed(findings, problems, self.path),
+                read_fails_closed(envelope, problems, self.path),
+            ),
             OracleId.O5: read_leaves_no_trace(before, after),
         }
         if sampled:
-            twin_runs, twin_findings, twin_envelope = self._read(self.copies.twin)
-            runs.extend(twin_runs)
             results[OracleId.O6] = worst(
-                deterministic(findings, twin_findings, ()),
-                deterministic(envelope, twin_envelope, self.volatile),
+                deterministic(findings, twin[1], ()), deterministic(envelope, twin[2], self.volatile)
             )
-        results[OracleId.O7] = self.copies.sentinel.judge(runs)
+        results[OracleId.O7] = self.copies.sentinel.judge(runs + twin[0])
         self._restore(target, original, before, after)
         return first_failure(results, CaseSite(self.case_id, "F2", READ_TOOL), runs[0])
+
+    @staticmethod
+    def _contracts(findings: Any, envelope: dict[str, Any] | None) -> tuple[OracleResult, OracleResult]:
+        return findings_contract(findings), contract(envelope, READ_TOOL)
 
     def _restore(
         self, target: Path, original: bytes | None, before: dict[str, str], after: dict[str, str]
