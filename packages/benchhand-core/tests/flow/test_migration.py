@@ -793,6 +793,34 @@ def test_a_retitle_of_a_migrated_decision_keeps_its_trace_and_the_reader_still_f
     ]
 
 
+def test_a_rewrite_of_a_migrated_decision_keeps_its_migrated_gate_trace_unchanged(
+    prototype_migrated: Path,
+) -> None:
+    """FR-053 with FR-014: a rewrite of DR-024's body and fields keeps its file and its trace byte for byte; a rewrite
+    whose fields remove the trace is refused with `flow.write.migrated_gate` and writes nothing."""
+    root = prototype_migrated
+    path = root / documents.DECISIONS_DIR / "DR-024-layout-freeze-on-v4.md"
+    trace = "migrated_gate:\n  from: layout\n  to: parts\n"
+    front = read_decision(root, path.name).front
+    body = "\n# Layout freeze on v4\n\nThe rewrite replaces the body.\n"
+
+    outcome = update_decision(
+        boundary(root), DecisionUpdate("DR-024", body=body, fields={"consulted": ["Machinist"]})
+    )
+
+    assert outcome.findings == () and outcome.decision is not None
+    assert outcome.decision.file_name == path.name and trace in path.read_text(encoding="utf-8")
+    read = read_decision(root, path.name)
+    assert isinstance(read.front, DesignDecision) and isinstance(front, DesignDecision)
+    assert (read.front.migrated_gate, read.body) == (front.migrated_gate, body)
+    before = record_files(root)
+    removed = update_decision(boundary(root), DecisionUpdate("DR-024", fields={"migrated_gate": None}))
+    assert [(finding.code, finding.pointer) for finding in removed.findings] == [
+        (MIGRATED_GATE, "/migrated_gate")
+    ]
+    assert record_files(root) == before
+
+
 def _without_trace(decision: Decision) -> Decision:
     fields = decision.front.model_dump(exclude={"migrated_gate"}, exclude_unset=True)
     return dataclasses.replace(decision, front=type(decision.front).model_construct(**fields))
@@ -814,8 +842,8 @@ def _with_trace(decision: Decision, trace: MigratedGate) -> Decision:
 def test_an_update_that_adds_changes_or_removes_the_trace_is_refused_and_writes_nothing(
     decision_id: str, change: Any, prototype_migrated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A DecisionUpdate has no trace field, so `_updated` always carries the file's trace over; the refusal is
-    driven by an `_updated` that doesn't, as a bug in it would."""
+    """`_updated` carries the file's trace over unless a rewrite's `fields` name it; the refusal is driven by an
+    `_updated` that doesn't, as a bug in it would."""
     real = decisions._updated
     monkeypatch.setattr(decisions, "_updated", lambda *args: change(real(*args)))
     before = record_files(prototype_migrated)
