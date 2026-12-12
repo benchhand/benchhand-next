@@ -25,6 +25,11 @@ The decision it gives is one of:
 - the release step. A request with `to: release` at stage `release` is the edgeless release gate: it takes no edge
   selection and records no transition.
 
+`provisional_for_request` is the provisional step of a staged gate (AP-4; FR-020 to FR-023, FR-070): the engine's
+own decision, with channel `auto`, on a `version` whose required fast checks (`version.provisional_checks`) each
+passed and are current. A repeat returns the recorded decision and gives nothing to write. Its target resolves as
+FR-062 says: a step recorded on the version first, then a staged gate's edge that leaves the current stage.
+
 An approval of a gate's human step also carries three fields the engine fills from the context, never from the
 request (FR-004, FR-051):
 
@@ -61,14 +66,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
+from benchhand_contracts.models.flow.activation_schema import Kind, VersionFacts
 from benchhand_contracts.models.flow.flow_schema import GateTransition, TransitionRequest
-from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import Approval, Channel, GateDecision, Status
 from benchhand_contracts.models.record.policy_schema import Mode
 
 from benchhand_core.flow.decision_writer import RELEASE, GateDecisionError
 from benchhand_core.flow.decisions import slug_of
 from benchhand_core.flow.definition import Flow
+from benchhand_core.flow.findings import TRANSITION_TARGET_AMBIGUOUS
 from benchhand_core.flow.policy import EffectivePolicy
 from benchhand_core.record import documents
 from benchhand_core.record.finding import error
@@ -100,6 +107,28 @@ _NO_GATE_ACTION = "Repeat the call with a `to` whose edge passes through a gate.
 _SOURCE_PROFILE = "the flow profile marks the step agent-owned"
 _SOURCE_MODE = "the policy mode of the gate is auto"
 
+CHECKS_TOOL = "checks.run"
+"""The tool a refused provisional step names, once for each fast check to run (FR-021)."""
+
+_PROVISIONAL_APPROVAL = "the provisional step is the engine's own, so it takes no approval"
+_PROVISIONAL_APPROVAL_ACTION = (
+    "Repeat the call without `approval`; the user approves at the gate's human step."
+)
+_PROVISIONAL_VERSION = "the provisional step decides on one built version, and the request names none"
+_PROVISIONAL_VERSION_ACTION = "Repeat the call with the `version` whose fast checks passed."
+_CHECKS_UNKNOWN = "the fast checks the provisional step requires on this version are not derived"
+_CHECKS_UNKNOWN_ACTION = (
+    "Nothing was written; the step stays refused until the version's required checks are derived."
+)
+_CHECK_TO_RUN = "a fast check the provisional step requires has no passing, current result on the version"
+_CHECK_ACTION = "Run each named fast check on the version with checks.run, then repeat the call."
+_VOIDED_ACTION = "Build a new version and record its provisional step: the VOID withdraws this version's."
+_PROVISIONAL_AMBIGUOUS = (
+    "more than one provisional step could take this request, one of them recorded, so it needs `to`"
+)
+_PROVISIONAL_AMBIGUOUS_ACTION = "Repeat the call with `to` naming the stage of one of the candidate edges."
+_SOURCE_PROVISIONAL = "the engine's provisional step: every fast check it requires passed and is current"
+
 
 @dataclass(frozen=True)
 class IntervalAcceptance:
@@ -124,7 +153,9 @@ class RequestContext:
     it didn't load), the current stage, the record's gate decisions, the evidence assessment's digest, and the
     decision's date as `YYYY-MM-DD`. `evidence` holds the project paths of the result files the gate decided on,
     the full-check packet among them, which an approval carries unchanged. `intervals` is None when the caller has
-    no interval facts, which cites no acceptance (fail closed).
+    no interval facts, which cites no acceptance (fail closed). `version` holds the facts of the request's sealed
+    version that the provisional step reads (`activation.sealed_version`); None, as for a version not built, leaves
+    its required fast checks unknown (fail closed).
 
     STUB(bhn-bdbzh): the transition service fills `intervals` from the decision records' `accepts_unproved_intervals`
     fact once a decision field says it, as `activation._decision_facts` does for the activation."""
@@ -137,6 +168,7 @@ class RequestContext:
     date: str
     evidence: Sequence[str] = ()
     intervals: IntervalFacts | None = None
+    version: VersionFacts | None = None
 
 
 @dataclass(frozen=True)
@@ -466,4 +498,165 @@ def decision_for_request(context: RequestContext, request: TransitionRequest) ->
     return _approved(context, request, _approval_step(context, request))
 
 
-__all__ = ["TRANSITION_TOOL", "RequestContext", "decision_for_request", "engine_void"]
+# --- the provisional step (FR-020 to FR-023, FR-062, FR-070) ------------------------------------------------
+
+
+def _approval_given() -> GateDecisionError:
+    return _refuse(
+        "approval.provisional_approval_given",
+        _PROVISIONAL_APPROVAL,
+        "/approval",
+        _PROVISIONAL_APPROVAL_ACTION,
+    )
+
+
+def _version_missing() -> GateDecisionError:
+    return _refuse(
+        "approval.provisional_version_missing", _PROVISIONAL_VERSION, "/version", _PROVISIONAL_VERSION_ACTION
+    )
+
+
+def _checks_unknown() -> GateDecisionError:
+    return _refuse("approval.provisional_checks_unknown", _CHECKS_UNKNOWN, "/version", _CHECKS_UNKNOWN_ACTION)
+
+
+def _check_to_run(version: str, to_run: Sequence[str]) -> GateDecisionError:
+    """The refusal of a required fast check with no result, a failed one or a stale one, with a `checks.run` call
+    naming each."""
+    calls = [
+        EnvelopeNextAction(
+            tool=CHECKS_TOOL,
+            arguments={"version": version, "check": check},
+            reason=f"The fast check {check} has no passing, current result on {version}; run it.",
+            needs_user=False,
+        )
+        for check in to_run
+    ]
+    return _refuse("approval.provisional_check", _CHECK_TO_RUN, "/version", _CHECK_ACTION, calls)
+
+
+def _voided(void: GateDecision, provisional: GateDecision) -> GateDecisionError:
+    message = f"{void.id} withdrew the provisional decision {provisional.id} of this gate and version"
+    return _refuse("approval.provisional_voided", message, "/version", _VOIDED_ACTION)
+
+
+def _edge_calls(request: TransitionRequest, steps: Sequence[_Step]) -> list[EnvelopeNextAction]:
+    """One provisional call for each candidate step, naming its edge. The engine records the step: no user."""
+    return [
+        _call(
+            _arguments(request) | {"to": step.transition.to.value},
+            f"The provisional step of gate {step.gate} on {step.transition.from_.value} to "
+            f"{step.transition.to.value} is a candidate; name it with `to`.",
+            needs_user=False,
+        )
+        for step in steps
+    ]
+
+
+def _recorded_ambiguous(request: TransitionRequest, steps: Sequence[_Step]) -> GateDecisionError:
+    calls = _edge_calls(request, steps)
+    return _refuse(
+        TRANSITION_TARGET_AMBIGUOUS, _PROVISIONAL_AMBIGUOUS, "/to", _PROVISIONAL_AMBIGUOUS_ACTION, calls
+    )
+
+
+def _edges_ambiguous(request: TransitionRequest, steps: Sequence[_Step]) -> GateDecisionError:
+    calls = _edge_calls(request, steps)
+    return _refuse("decision.target_ambiguous", _TARGET_AMBIGUOUS, "/to", _TARGET_AMBIGUOUS_ACTION, calls)
+
+
+def _staged(flow: Flow, gate: str | None) -> bool:
+    """Whether `gate` is a staged gate, the one kind with a provisional step."""
+    return any(found.id == gate and Kind(found.kind) is Kind.provisional_full_human for found in flow.gates)
+
+
+def _provisional_step(context: RequestContext, request: TransitionRequest) -> _Step:
+    """The step a provisional request resolves to (FR-062): a step recorded on the version first, then a staged
+    gate's edge that leaves the current stage. Without `to`, a recorded step and any other candidate make the
+    request ambiguous."""
+    recorded = _recorded(context, request.version, set())
+    edges = [step for step in _edges(context, recorded) if _staged(context.flow, step.gate)]
+    if request.to is None and recorded and len(recorded) + len(edges) > 1:
+        raise _recorded_ambiguous(request, [*recorded, *edges])
+    for pool in (recorded, edges):
+        found = [step for step in pool if request.to is None or step.transition.to == request.to]
+        if len(found) == 1:
+            return _declared(context, found[0])
+        if found:
+            raise _edges_ambiguous(request, found)
+    raise _undeclared(_UNDECLARED, _UNDECLARED_ACTION)
+
+
+def _refuse_voided(context: RequestContext, provisional: GateDecision) -> None:
+    """Refuse a repeat of `provisional` that a later VOID on the same gate and version withdrew, naming the VOID."""
+    for later in sorted(context.decisions, key=_number):
+        if (
+            later.status is Status.void
+            and (later.gate, later.version) == (provisional.gate, provisional.version)
+            and _number(later) > _number(provisional)
+        ):
+            raise _voided(later, provisional)
+
+
+def _passed_checks(context: RequestContext, version: str) -> list[str]:
+    """The fast checks the provisional step requires on `version`, each passed and current, or a refusal: the set
+    not derived gives `approval.provisional_checks_unknown`, and a check with no result, a failed one or a stale
+    one gives `approval.provisional_check` (FR-021, FR-070)."""
+    facts = context.version
+    if facts is None or facts.label != version or facts.provisional_checks is None:
+        raise _checks_unknown()
+    required = facts.provisional_checks.items
+    passing = {check.id for check in facts.fast_checks if check.status is Outcome.pass_ and check.current}
+    to_run = [check for check in required if check not in passing]
+    if to_run:
+        raise _check_to_run(version, to_run)
+    return list(required)
+
+
+def _provisional(
+    context: RequestContext, request: TransitionRequest, step: _Step, checks: list[str]
+) -> Decision:
+    gate = step.gate or ""
+    passed = ", ".join(checks) if checks else "none required"
+    return _front(
+        context,
+        title=_titled(gate, "provisional", request.version),
+        status="provisional",
+        gate=gate,
+        stage=step.transition.from_.value,
+        version=request.version,
+        transition=step.transition,
+        evidence=list(context.evidence) or None,
+        approval=Approval(channel=Channel.auto, by=_SOURCE_PROVISIONAL),
+        body=f"Recorded through channel auto: {_SOURCE_PROVISIONAL}. Fast checks: {passed}.",
+    )
+
+
+def provisional_for_request(context: RequestContext, request: TransitionRequest) -> Decision | GateDecision:
+    """The provisional step of a staged gate (FR-020 to FR-023): a new provisional decision, with channel `auto`,
+    the evidence and the checks it relied on, for the write boundary to commit; or, on a repeat for the same gate
+    and version, the recorded provisional decision, with nothing to write. A request without `version` or with an
+    `approval` is refused, as are a repeat a VOID withdrew and a version whose required fast checks are unknown,
+    missing, failed or stale, a repeat too. Spec 001's transition service routes a staged gate's provisional
+    request here."""
+    if request.approval is not None:
+        raise _approval_given()
+    if request.version is None:
+        raise _version_missing()
+    step = _provisional_step(context, request)
+    if step.provisional is not None:
+        _refuse_voided(context, step.provisional)
+    checks = _passed_checks(context, request.version)
+    if step.provisional is not None:
+        return step.provisional
+    return _provisional(context, request, step, checks)
+
+
+__all__ = [
+    "CHECKS_TOOL",
+    "TRANSITION_TOOL",
+    "RequestContext",
+    "decision_for_request",
+    "engine_void",
+    "provisional_for_request",
+]

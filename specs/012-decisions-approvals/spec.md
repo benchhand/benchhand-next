@@ -832,7 +832,8 @@ equal, and run the migrate reference test.
   `decision.policy_scope` (FR-052), `decision.migrated_gate` (FR-053) and `flow.write.kind_changed` (an update
   that turns a decision into another kind). The existing `decision.approval_missing`,
   `decision.reference`, `decision.not_approving`, `flow.write.migrated_gate`, `flow.write.conflict` and
-  `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_checks_unknown`,
+  `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_version_missing` and
+  `approval.provisional_approval_given` (FR-020), `approval.provisional_checks_unknown`,
   `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and
   `approval.item_unreadable` (FR-069), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042),
   `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068), `approval.selector_failed` (FR-067) and
@@ -842,6 +843,10 @@ equal, and run the migrate reference test.
   of those four cases is spec 001's, in bead `bhn-mol-g7o.16` under spec 001's B11, which creates the tool. Each
   writer, validate or engine code has its test in its own row. Source: checklist API CHK006, reviews r1 and r2 of
   PR #330.
+  Superseded by bead `bhn-xuc` (AP-4, lead ruling 2026-12-12): FR-020's two refusals, a provisional step without
+  `version` and one with an `approval`, get the codes `approval.provisional_version_missing` and
+  `approval.provisional_approval_given`. History: the engine-step list began "`approval.provisional_checks_unknown`,
+  `approval.provisional_check` and `approval.provisional_voided` (FR-070)" and named no code for FR-020.
 - **FR-073**: The gate view MUST reach the caller through named contract surfaces. B1 adds `GateView` to `flow/flow`,
   `{gate, transition?, version, items, migrated_decisions, evidence_blockers, incomplete_scope, evidence_sha256?,
   listing_sha256}` (FR-065), and spec 001's `TransitionPayload` gains an optional `gate_view`, a `GateView`. That

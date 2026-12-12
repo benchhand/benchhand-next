@@ -112,6 +112,10 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
         "step.gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
         "edge": "the `from` and `to` Stage members of the recorded transition",
     },
+    "flow/decision_request.py:_voided": {
+        "void.id": "a decision id, which the decision contract's pattern `^DR-[0-9]{3}$` bounds",
+        "provisional.id": "a decision id, which the decision contract's pattern `^DR-[0-9]{3}$` bounds",
+    },
     "flow/decision_writer.py:_edge_undeclared": {
         "gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
         "start": "the `from` Stage member of the decision's transition",
@@ -203,6 +207,24 @@ SITE_CODES: dict[str, dict[str, str]] = {
     },
     "flow/decision_request.py:_ambiguous": {
         "'decision.target_ambiguous'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_edges_ambiguous": {
+        "'decision.target_ambiguous'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_approval_given": {
+        "'approval.provisional_approval_given'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_version_missing": {
+        "'approval.provisional_version_missing'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_checks_unknown": {
+        "'approval.provisional_checks_unknown'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_check_to_run": {
+        "'approval.provisional_check'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_voided": {
+        "'approval.provisional_voided'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
     "flow/decisions.py:_fixed_findings": {
         "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"

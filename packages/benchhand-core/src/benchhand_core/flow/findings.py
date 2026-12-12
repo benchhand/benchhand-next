@@ -85,6 +85,9 @@ KIND_CHANGED = "flow.write.kind_changed"
 UNKNOWN_DECISION = "flow.decision.unknown"
 READ_BACK = "flow.decision.read_back"
 
+# flow/decision_request.py
+TRANSITION_TARGET_AMBIGUOUS = "flow.transition.target_ambiguous"
+
 # flow/files.py
 OUTSIDE_ROOT = "flow.file.outside_root"
 NOT_REGULAR = "flow.file.not_regular"
@@ -168,6 +171,7 @@ SUMMARIES: Mapping[str, str] = {
     MIGRATED_GATE: "only record migrate writes a migrated_gate trace",
     UNKNOWN_DECISION: "no decision file holds the id the call names",
     READ_BACK: "a decision update was committed, but the file read back after it differs from what it wrote",
+    TRANSITION_TARGET_AMBIGUOUS: "a provisional request without `to` matches a recorded step and another candidate",
     KIND_CHANGED: "a decision update changes the decision's kind",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",

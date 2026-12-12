@@ -21715,8 +21715,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 824,
         "ref": "FR-072",
-        "text_sha256": "bd3a51b8e68273c64e93c3709b723881cd7bf212257a8ed184d8a25d478f1676",
-        "text": "**FR-072**: The new refusals and findings MUST use these codes, and the list holds only the codes the writer, validate and the engine steps produce. Input-shape errors are caught before the writer runs: an invalid request channel (`form` or `auto`) and a blank `by` or `quote` (FR-002) break the request contract, and spec 011's validation step refuses them with `chain.validation.argument_invalid` and the argument's JSON Pointer (spec 011 FR-035). Writer and validate: `decision.target_ambiguous` (FR-062), `decision.transition_undeclared` (FR-016, FR-062), `decision.transition_missing` (the writer's refusal of FR-016 and validate's warning of FR-063), `decision.evidence_digest_missing` (the writer's refusal of a gate decision with no evidence digest, FR-032), `decision.void_unmatched` (FR-010), `decision.void_auto` (FR-047), `decision.intervals_version` (FR-051), `decision.policy_scope` (FR-052), `decision.migrated_gate` (FR-053) and `flow.write.kind_changed` (an update that turns a decision into another kind). The existing `decision.approval_missing`, `decision.reference`, `decision.not_approving`, `flow.write.migrated_gate`, `flow.write.conflict` and `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_checks_unknown`, `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and `approval.item_unreadable` (FR-069), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042), `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068), `approval.selector_failed` (FR-067) and `flow.transition.target_ambiguous` (FR-062, an ambiguous provisional request). Each boundary has its test in the row that owns it. B1's request-contract test refuses the four shape errors against the `TransitionRequest` schema that spec 011's validation applies. The real `flow.transition` chain test of those four cases is spec 001's, in bead `bhn-mol-g7o.16` under spec 001's B11, which creates the tool. Each writer, validate or engine code has its test in its own row. Source: checklist API CHK006, reviews r1 and r2 of PR #330.",
+        "text_sha256": "0cc3309c08db3cba15b42b2b95b21b254a99d6c05ff3a4734ee7600c2c77e65b",
+        "text": "**FR-072**: The new refusals and findings MUST use these codes, and the list holds only the codes the writer, validate and the engine steps produce. Input-shape errors are caught before the writer runs: an invalid request channel (`form` or `auto`) and a blank `by` or `quote` (FR-002) break the request contract, and spec 011's validation step refuses them with `chain.validation.argument_invalid` and the argument's JSON Pointer (spec 011 FR-035). Writer and validate: `decision.target_ambiguous` (FR-062), `decision.transition_undeclared` (FR-016, FR-062), `decision.transition_missing` (the writer's refusal of FR-016 and validate's warning of FR-063), `decision.evidence_digest_missing` (the writer's refusal of a gate decision with no evidence digest, FR-032), `decision.void_unmatched` (FR-010), `decision.void_auto` (FR-047), `decision.intervals_version` (FR-051), `decision.policy_scope` (FR-052), `decision.migrated_gate` (FR-053) and `flow.write.kind_changed` (an update that turns a decision into another kind). The existing `decision.approval_missing`, `decision.reference`, `decision.not_approving`, `flow.write.migrated_gate`, `flow.write.conflict` and `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_version_missing` and `approval.provisional_approval_given` (FR-020), `approval.provisional_checks_unknown`, `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and `approval.item_unreadable` (FR-069), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042), `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068), `approval.selector_failed` (FR-067) and `flow.transition.target_ambiguous` (FR-062, an ambiguous provisional request). Each boundary has its test in the row that owns it. B1's request-contract test refuses the four shape errors against the `TransitionRequest` schema that spec 011's validation applies. The real `flow.transition` chain test of those four cases is spec 001's, in bead `bhn-mol-g7o.16` under spec 001's B11, which creates the tool. Each writer, validate or engine code has its test in its own row. Source: checklist API CHK006, reviews r1 and r2 of PR #330. Superseded by bead `bhn-xuc` (AP-4, lead ruling 2026-12-12): FR-020's two refusals, a provisional step without `version` and one with an `approval`, get the codes `approval.provisional_version_missing` and `approval.provisional_approval_given`.",
         "spec": "012"
       },
       "report_only": false
@@ -21726,7 +21726,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 845,
+        "line": 850,
         "ref": "FR-073",
         "text_sha256": "3c7a68348cee409309b71a48879f98739e862da148ad9098ec42375aa1d01db5",
         "text": "**FR-073**: The gate view MUST reach the caller through named contract surfaces. B1 adds `GateView` to `flow/flow`, `{gate, transition?, version, items, migrated_decisions, evidence_blockers, incomplete_scope, evidence_sha256?, listing_sha256}` (FR-065), and spec 001's `TransitionPayload` gains an optional `gate_view`, a `GateView`. That field is spec 001's, in bead `bhn-mol-g7o.16`, and `common/finding` doesn't change. Spec 001's human-gate next action, the `flow.transition` call with `needs_user` true that already names the transition to replay, MUST carry the view's `listing_sha256` in its `arguments`. The `flow.transition` result that offers it MUST carry the view in `gate_view`. The `approval.view_stale` refusal MUST carry the fresh view in `gate_view` and a replay next action whose `arguments` hold the fresh `listing_sha256`, so a chat caller can show the view again and replay it in one more call. This is a 0.x break of the provisional `flow/flow` request, which `docs/contract/versioning.md` announces with B1's bump. An approval that omits the digest is refused, and the refusal gives the digest. So a caller that sends only the approval, as spec 001's callers do today (spec 001 FR-013, FR-057), needs one replay. That includes the release next action of the stage check, which carries no view (FR-062 step 1). B9's service test MUST show the view, an edit after it, the refusal with the fresh view, the replay with the fresh digest, and the approval passing. The same sequence through the real `flow.transition` tool, with the view in `TransitionPayload.gate_view`, is bead `bhn-mol-g7o.16`'s test. A `GateView` can outgrow the chat surface even with each `diff` capped. Under spec 008's ordinary cut, next actions stay whole and only lists that a contract marks for slicing are cut (spec 008 FR-037, FR-039). On retrieval, an item or unmarked field that can't fit even in an empty part is replaced in that retrieved part with `envelope.part_unshowable`, and the part is lossy (spec 008 FR-049). So `items`, `migrated_decisions`, `evidence_blockers` and `incomplete_scope` MUST be marked for bounded retrieval under spec 008. Each item keeps its inline `diff`. A caller MUST assemble the whole view before it asks the user to approve, and MUST NOT offer the approval replay from a partial view. When a section can't be retrieved whole, the caller shows what it has and offers no approval. The engine can't see what the caller displayed. It returns `approval.view_stale` when the digest is missing or doesn't match the view it rebuilds (FR-065), and its other refusals, such as FR-069's, still apply, so the no-replay rule binds the caller. The chain case of a view that is too large, cut on the first call and then fetched whole before the approval, is bead `bhn-mol-g7o.16`'s test. Source: reviews r1, r2 and r3 of PR #330.",
@@ -21739,7 +21739,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 904,
+        "line": 909,
         "ref": "SC-001",
         "text_sha256": "e016ca4c373d7a1a4b70428902b96f7f8504ff84f2509648fb790214abb0f520",
         "text": "**SC-001**: In the flow end-to-end test, 100% of decision files are written by the writer; 0 are written by hand or by the agent.",
@@ -21752,7 +21752,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 906,
+        "line": 911,
         "ref": "SC-002",
         "text_sha256": "cd3d2e8b71b8f08bc6ea890d01fa65e7995cf6c075051aaadfead33bb9f32828",
         "text": "**SC-002**: 100% of the ported oracle write, numbering and index cases of `test_decision_records.py` pass against the version 3 shape, and every refused write leaves `hw/decisions/` byte-identical.",
@@ -21765,7 +21765,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 908,
+        "line": 913,
         "ref": "SC-003",
         "text_sha256": "0abcfde7ab9583b6a2e625de9d731706c4f584f19251f58e77be1af70bbc0e2c",
         "text": "**SC-003**: 100% of written gate decisions carry `evidence_sha256`, every one except the edgeless release decision (FR-054) carries its transition, and every human-gate approval carries its approval scope.",
@@ -21778,7 +21778,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 910,
+        "line": 915,
         "ref": "SC-004",
         "text_sha256": "1315040c178d82f9d3e2894bde546282f3b1f41ae2509d696d32c70704213fc8",
         "text": "**SC-004**: 0 provisional decisions are written for a version with a failing or stale fast check, and a repeated step writes 0 files.",
@@ -21791,7 +21791,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 912,
+        "line": 917,
         "ref": "SC-005",
         "text_sha256": "7afc1d5489b780a682714cfa49598dec2a01a804d042de9606b0a107bad219ee",
         "text": "**SC-005**: In the REQ-16 flow test, with no `reapproval_scope` adding items, changing 1 of N approved items marks exactly 1 item `changed_since_approval`, and `flow.stage` is unchanged. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): the count holds only when the selector adds nothing.",
@@ -21804,7 +21804,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 916,
+        "line": 921,
         "ref": "SC-006",
         "text_sha256": "301522af18686769837bb109a01d481656230ecc6e09fe5f3228ffe1418a3188",
         "text": "**SC-006**: 0 freezes go through while an item or a migrated gate approval is unconfirmed, and every refusal names each unconfirmed item.",
@@ -21817,7 +21817,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 918,
+        "line": 923,
         "ref": "SC-007",
         "text_sha256": "b33351e5c7e7fcc0b3d65f5d519759f1ece5606112f3b801eb7352e099802812",
         "text": "**SC-007**: After a retitle, 0 links in the record or the index point at the old file name, and after a rewrite the decision keeps its number.",
@@ -21830,7 +21830,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 920,
+        "line": 925,
         "ref": "SC-008",
         "text_sha256": "e32a01201e89a8b9bad54168d51fb93501eb549c5062b4f22dcfb90b1ce0bb66",
         "text": "**SC-008**: The IR-060, IR-081, IR-084, IR-214 and IR-240 tests named in `docs/specs/approvals.md` pass.",
@@ -21843,7 +21843,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 921,
+        "line": 926,
         "ref": "SC-009",
         "text_sha256": "a612d0df89d6e867b1de9cf6fc5a003915b22af02a7ec2d7cae5106bb4c0f441",
         "text": "**SC-009**: Every contract change is recorded by the contract check with the bump this spec names: minor for `record/decision`, and the provisional rule for `flow/flow`.",
@@ -21856,7 +21856,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 923,
+        "line": 928,
         "ref": "SC-010",
         "text_sha256": "5c307b341ec8b9c0fd5056f796a81dcddea823d19bf05ebc1660e0d5f02c4dc1",
         "text": "**SC-010**: A migrated reference record still validates after every contract change in this spec.",
