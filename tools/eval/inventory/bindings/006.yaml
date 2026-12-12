@@ -713,7 +713,7 @@
 - id: S006-FR-024
   kind: cited
   test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_us4_a_fasten_that_retains_a_placed_unit_runs_clean
-  bound_sha256: 8b261294efc32a99d1b91e3803abdc4c8c98ac1ee7fc6de14ac630f5c224b89c
+  bound_sha256: 7a876ef10e6c5215137a29cadb58648d79aceb27595b290399ec50a5ea73c886
 
 - id: S006-FR-025
   kind: cited
