@@ -35,6 +35,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import Protocol
 
 from benchhand_contracts import Finding
@@ -145,6 +146,12 @@ class DecisionUpdate:
     slug: str | None = None
     body: str | None = None
     fields: Mapping[str, object] | None = None
+
+    def __post_init__(self) -> None:
+        # Keep a read-only copy of `fields`: the reserved-key check and the write both read this one snapshot, so
+        # a caller that changes its own mapping later changes neither.
+        if self.fields is not None:
+            object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
 
 
 @dataclass(frozen=True)

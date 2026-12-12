@@ -399,3 +399,16 @@ def test_a_refused_retitle_leaves_every_linked_document_byte_identical(
         path: before[path] for path in (INDEX, CITING, NOTE)
     }
     assert after == before
+
+
+def test_a_rewrite_keeps_its_own_copy_of_fields_so_a_later_change_to_the_callers_mapping_changes_nothing() -> (
+    None
+):
+    """The update snapshots `fields` when it is made: a key the caller adds to its own mapping afterwards, here
+    the reserved `title`, is in neither the reserved-key check nor the write (#379 delta1)."""
+    mine: dict[str, object] = {"note": "kept"}
+    update = DecisionUpdate("DR-002", fields=mine)
+    mine["title"] = "Use aluminium"
+    assert dict(update.fields or {}) == {"note": "kept"}
+    with pytest.raises(TypeError):
+        update.fields["title"] = "Use aluminium"  # type: ignore[index]
