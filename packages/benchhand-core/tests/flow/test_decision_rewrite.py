@@ -12,22 +12,21 @@ number run by their own names. The retitle's recovery cases reuse the flow write
 
 from __future__ import annotations
 
-import json
-import subprocess
-import sys
+import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
-from benchhand_core.flow.findings import CONFLICT
 from benchhand_core.record import store
 from benchhand_core.record.model import Decision, as_json
 
 from .test_decision_update import CITING, DECISIONS, INDEX, NOTE, PINS, boundary, cite_pins, tree
 from .test_decision_writer import design, write
-from .test_flow_write import CRASHED, WAIT
+from .test_flow_write import CRASH_HOOK, crash_child
 
 SHOULDER = "DR-003-press-fit-pivot-pins-with-a-shoulder.md"
 RETITLE = "Press-fit pivot pins, with a shoulder"
@@ -55,15 +54,38 @@ def cited(lamp_arm: Path) -> Path:
     return lamp_arm
 
 
+def never_removed(monkeypatch: pytest.MonkeyPatch, name: str) -> list[str]:
+    """Make every unlink, remove, and rename or replace away from a file called `name` raise, and record each
+    replace onto it; the list of those replaces, by file name."""
+    replaced: list[str] = []
+
+    def guarded(real: Callable[..., Any], moves: bool) -> Callable[..., Any]:
+        def call(path: Any, *rest: Any, **options: Any) -> Any:
+            if os.path.basename(os.fspath(path)) == name:
+                raise AssertionError(f"{name} was removed or moved away")
+            if moves and os.path.basename(os.fspath(rest[0])) == name:
+                replaced.append(name)
+            return real(path, *rest, **options)
+
+        return call
+
+    for attribute in ("unlink", "remove"):
+        monkeypatch.setattr(os, attribute, guarded(getattr(os, attribute), moves=False))
+    for attribute in ("rename", "replace"):
+        monkeypatch.setattr(os, attribute, guarded(getattr(os, attribute), moves=True))
+    monkeypatch.setattr(Path, "unlink", guarded(Path.unlink, moves=False))
+    return replaced
+
+
 # --- the rewrite (FR-014, SC-007) ---------------------------------------------------------------------------
 
 
 def test_a_new_decision_takes_the_number_after_the_highest_and_a_rewrite_keeps_its_number(
-    empty: Path,
+    empty: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """IR-240: DR-002 of four decisions is rewritten, body and front-matter fields, in place. It keeps its id and
-    its file, nothing is deleted, DR-001's `superseded_by` and DR-004's link still resolve to it, and the next new
-    decision is DR-005."""
+    its file, which is never unlinked, removed or moved away, DR-001's `superseded_by` and DR-004's link still
+    resolve to it, and the next new decision is DR-005."""
     for title in ("Use aluminium", "Use steel", "Use brass", "Use bronze"):
         assert write(empty, design(title)).findings == ()
     superseded = update_decision(
@@ -73,12 +95,15 @@ def test_a_new_decision_takes_the_number_after_the_highest_and_a_rewrite_keeps_i
     linking = empty / DECISIONS / "DR-004-use-bronze.md"
     linking.write_text(linking.read_text(encoding="utf-8") + "\nSee [DR-002](DR-002-use-steel.md).\n")
     names = sorted(path.name for path in (empty / DECISIONS).iterdir())
+    replaced = never_removed(monkeypatch, "DR-002-use-steel.md")
 
     outcome = update_decision(
         boundary(empty), DecisionUpdate("DR-002", body=NEW_BODY, fields={"decision_makers": ["Sjors", "Ana"]})
     )
 
     assert outcome.findings == () and outcome.rewritten == ()
+    assert replaced == ["DR-002-use-steel.md"]  # the one write of the live file is an atomic replace onto it
+    monkeypatch.undo()
     assert sorted(path.name for path in (empty / DECISIONS).iterdir()) == names
     rewritten = store.read_decision(empty, "DR-002-use-steel.md")
     assert (rewritten.id, rewritten.front.title, rewritten.body) == ("DR-002", "Use steel", NEW_BODY)
@@ -98,10 +123,26 @@ def test_a_retitled_decision_renames_its_file_and_rewrites_every_link_and_a_rewr
     retitled = update_decision(boundary(cited), DecisionUpdate("DR-003", title=RETITLE))
     assert retitled.findings == () and set(retitled.rewritten) == {INDEX, CITING, NOTE}
     after = tree(cited)
-    outside_code = after[CITING].decode().replace(f"`[x]({PINS})`", "").replace(f"```\n[x]({PINS})\n```", "")
-    assert PINS not in outside_code
+    assert f"{DECISIONS}/{PINS}" not in after and f"{DECISIONS}/{SHOULDER}" in after
+    assert not (cited / DECISIONS / PINS).exists() and (cited / DECISIONS / SHOULDER).is_file()
+    assert (
+        after[CITING]
+        .decode()
+        .endswith(
+            "\nSee [the pins](DR-003-press-fit-pivot-pins-with-a-shoulder.md#context) and"
+            " `[x](DR-003-press-fit-pivot-pins.md)`.\n\n```\n[x](DR-003-press-fit-pivot-pins.md)\n```\n"
+        )
+    )
+    assert (
+        after[NOTE]
+        .decode()
+        .endswith("# pins: [DR-003](../../decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md)\n")
+    )
+    assert (
+        "| [DR-003](DR-003-press-fit-pivot-pins-with-a-shoulder.md) | Press-fit pivot pins, with a shoulder"
+        " | superseded | 2026-10-26 |"
+    ) in after[INDEX].decode().splitlines()
     assert all(PINS not in after[path].decode() for path in after if path != CITING)
-    assert f"[DR-003]({SHOULDER})" in after[INDEX].decode()
     assert (
         update_decision(
             boundary(cited), DecisionUpdate("DR-002", status="superseded", superseded_by=("DR-004",))
@@ -139,10 +180,29 @@ def test_a_rewrite_field_that_has_its_own_update_field_is_refused_and_writes_not
     outcome = update_decision(boundary(cited), DecisionUpdate("DR-003", body=NEW_BODY, fields={key: value}))
 
     assert outcome.decision is None and outcome.rewritten == ()
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [
-        ("record.schema", f"{DECISIONS}/{PINS}")
+    assert [(finding.code, finding.path, finding.pointer) for finding in outcome.findings] == [
+        ("record.schema", "design/decisions", f"/{key}")
     ]
     assert tree(cited) == before
+
+
+def test_a_rewrite_and_retitle_with_an_own_field_is_refused_before_the_taken_new_name_is_seen(
+    cited: Path,
+) -> None:
+    """A rewrite's `fields` that name `status` are refused with `record.schema` before anything on disk is
+    judged, even when the retitle's new file name is taken by a folder, which alone gives `flow.write.conflict`."""
+    (cited / DECISIONS / "DR-003-taken.md").mkdir()
+    before = tree(cited)
+
+    outcome = update_decision(
+        boundary(cited), DecisionUpdate("DR-003", title="Taken", body=NEW_BODY, fields={"status": "accepted"})
+    )
+
+    assert outcome.decision is None and outcome.rewritten == ()
+    assert [(finding.code, finding.path, finding.pointer) for finding in outcome.findings] == [
+        ("record.schema", "design/decisions", "/status")
+    ]
+    assert tree(cited) == before and (cited / DECISIONS / "DR-003-taken.md").is_dir()
 
 
 def test_a_rewrite_field_set_to_none_removes_the_key_and_keeps_the_rest(empty: Path) -> None:
@@ -204,38 +264,21 @@ def test_the_file_number_names_the_record_not_the_title(lamp_arm: Path) -> None:
 
 # --- an interrupted retitle and its recovery (FR-071) -----------------------------------------------------------
 
-_CRASHER = r"""
-import json, os, sys
-from pathlib import Path
-
+_CRASHER = (
+    CRASH_HOOK
+    + r"""
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
 
-root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
-name = plan["crash"]
-
-def crashing(real, at):
-    def crashed(*args, **kwargs):
-        found = real(*args, **kwargs)
-        shown = os.path.basename(str(args[at]))
-        if shown.startswith(name) if name.endswith("-") else shown == name:
-            os._exit(17)
-        return found
-    return crashed
-
-os.rename, os.replace, os.link = crashing(os.rename, 1), crashing(os.replace, 1), crashing(os.link, 1)
-os.unlink = crashing(os.unlink, 0)
+os.unlink = crashing(os.unlink, at=0)
 update_decision(WriteBoundary(root, RecordStoreDecisionWriter()), DecisionUpdate("DR-003", title=plan["title"]))
 """
-"""A retitle of DR-003, killed by `os._exit` right after its first `os.rename`, `os.replace` or `os.link` onto the
-name `plan["crash"]`, or its first `os.unlink` of it (a name ending in `-` is a prefix)."""
+)
+"""A retitle of DR-003, killed at `plan["crash"]` (`CRASH_HOOK`), or right after its first `os.unlink` of it."""
 
 
 def crashed_retitle(root: Path, name: str) -> None:
-    plan = {"crash": name, "title": RETITLE}
-    command = [sys.executable, "-c", _CRASHER, str(root), json.dumps(plan)]
-    done = subprocess.run(command, capture_output=True, text=True, timeout=WAIT, check=False)
-    assert done.returncode == CRASHED, done.stderr[-2000:]
+    crash_child(root, _CRASHER, {"crash": name, "title": RETITLE})
 
 
 NONE_OF_IT, ALL_OF_IT = "none", "all"
@@ -330,9 +373,13 @@ def test_a_linked_note_edited_after_the_retitle_read_it_gives_a_conflict_and_the
     outcome = update_decision(WriteBoundary(cited, Saving()), DecisionUpdate("DR-003", title=RETITLE))
 
     assert outcome.decision is None
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [(CONFLICT, NOTE)]
-    assert note.read_text(encoding="utf-8").endswith("# edited by hand\n")
-    assert tree(cited) == before | {NOTE: note.read_bytes()}
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("flow.write.conflict", "design/parts/LMP-0001/part.yaml")
+    ]
+    edited = before[NOTE] + b"# edited by hand\n"
+    assert note.read_bytes() == edited
+    assert tree(cited) == before | {NOTE: edited}
+    assert (cited / DECISIONS / PINS).is_file() and not (cited / DECISIONS / SHOULDER).exists()
 
 
 def test_a_refused_retitle_leaves_every_linked_document_byte_identical(
