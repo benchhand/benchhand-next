@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import re
 import sys
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
@@ -474,3 +475,16 @@ def gap_report(
         for tool, built in sorted(strategies.items())
         if tool in schemas and built.gap is not None
     }
+
+
+GAP_REPORT = "f01-gaps.json"
+
+
+def write_gap_report(round_dir: Path, report: Mapping[str, Any]) -> Path:
+    """Write F1's per-tool gap report to ``<round>/f01-gaps.json``, whole or not at all, so two workers of one
+    round never leave it half written."""
+    path = round_dir / GAP_REPORT
+    partial_path = path.with_name(f"{GAP_REPORT}.{os.getpid()}.partial")
+    partial_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    partial_path.replace(path)
+    return path

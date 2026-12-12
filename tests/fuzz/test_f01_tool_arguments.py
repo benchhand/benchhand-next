@@ -55,6 +55,7 @@ from release_eval.fuzz import (
     gap_report,
     invalid_variants,
     replay_roots,
+    write_gap_report,
 )
 from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
 from release_eval.runner import ChildLimits, ContainedRun, Lane, Placement
@@ -143,6 +144,12 @@ def finding_codes(envelope: dict[str, Any]) -> list[str]:
 # The per-tool gap report (R1)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def gap_report_file(round_dir: Path) -> Path:
+    """F1 writes its per-tool gap report to the round once, before its cells run."""
+    return write_gap_report(round_dir, gap_report(SCHEMAS, STRATEGIES))
+
+
 def test_the_gap_report_lists_each_unresolvable_schema(round_dir: Path) -> None:
     remote = {"$ref": "https://benchhand.invalid/remote.schema.json", "examples": [{}]}
     strategies = {**STRATEGIES, "fuzz.remote": argument_strategies(remote, fallback_strategy)}
@@ -156,11 +163,9 @@ def test_the_gap_report_lists_each_unresolvable_schema(round_dir: Path) -> None:
     assert strategies["fuzz.remote"].valid is not None
 
 
-def test_the_run_writes_its_gap_report_to_the_round(round_dir: Path) -> None:
-    path = round_dir / "f01-gaps.json"
-    path.write_text(json.dumps(gap_report(SCHEMAS, STRATEGIES), indent=2, sort_keys=True) + "\n")
-
-    assert json.loads(path.read_text()) == {}
+def test_the_run_writes_its_gap_report_to_the_round(round_dir: Path, gap_report_file: Path) -> None:
+    assert gap_report_file == round_dir / "f01-gaps.json"
+    assert json.loads(gap_report_file.read_text()) == {}
 
 
 # Seeds: each tool's valid seed and invalid variant (FR-029)
