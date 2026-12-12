@@ -97,7 +97,10 @@ class CellBudget:
     counted: int = 0
     incomplete: int = 0
     failed: int = 0
-
+    exhausted: bool = False
+    """The generator gave every distinct input it can before the budget ran out, so the cell is complete with
+    ``counted`` inputs rather than short of its budget (lead ruling on bhn-ma9cz). A cap hit or any other early
+    stop leaves it False."""
     def record(
         self,
         source: ExampleSource,
@@ -120,6 +123,22 @@ class CellBudget:
         """What a cap left of the budget, reported when the target stops short (FR-028)."""
         return max(self.budget - self.counted, 0)
 
+    @property
+    def spent(self) -> bool:
+        """The cell ran its whole budget, or every distinct input when its input space ran out first."""
+        return self.unspent == 0 or self.exhausted
+
+    def report(self) -> dict[str, Any]:
+        """The cell's line in the run's budget report: an exhausted cell names its count of distinct inputs and
+        reports nothing unspent."""
+        return {
+            "budget": self.budget,
+            "counted": self.counted,
+            "incomplete": self.incomplete,
+            "failed": self.failed,
+            "unspent": 0 if self.exhausted else self.unspent,
+            "exhausted": {"distinct_inputs": self.counted} if self.exhausted else None,
+        }
 
 @dataclass
 class BudgetCounter:
@@ -131,5 +150,10 @@ class BudgetCounter:
         return self.cells.setdefault(name, CellBudget(name, budget))
 
     def clean(self) -> bool:
-        """Every cell spent its budget with no incomplete example (FR-043, item 5, for this run)."""
-        return all(cell.unspent == 0 and cell.incomplete == 0 for cell in self.cells.values())
+        """Every cell spent its budget, or exhausted its input space, with no incomplete example (FR-043, item 5,
+        for this run)."""
+        return all(cell.spent and cell.incomplete == 0 for cell in self.cells.values())
+
+    def report(self) -> dict[str, dict[str, Any]]:
+        """Each cell's line of the budget report, by cell name."""
+        return {name: cell.report() for name, cell in sorted(self.cells.items())}

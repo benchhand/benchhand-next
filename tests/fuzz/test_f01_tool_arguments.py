@@ -17,12 +17,13 @@ seed waits for its bead. Until spec 014 lands, the debug entry is the chain ``bu
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import os
 import shutil
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -39,9 +40,12 @@ from release_eval.boundary import (
     intended_or_named_refusal,
     refused_with,
 )
-from release_eval.budget import BudgetCounter, target_budget
+from release_eval.budget import BudgetCounter, ExampleSource, target_budget
+from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import (
+    CORPUS,
     MEMORY_CAP_BYTES,
+    OPEN_REPRODUCERS_VARIABLE,
     STDIO_SHARE,
     ArgumentStrategies,
     DebugWorker,
@@ -53,7 +57,7 @@ from release_eval.fuzz import (
     replay_roots,
 )
 from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
-from release_eval.runner import ChildLimits, Lane, Placement
+from release_eval.runner import ChildLimits, ContainedRun, Lane, Placement
 
 pytestmark = pytest.mark.fuzz
 
@@ -230,17 +234,15 @@ class CellRun:
     seed: int
     round_dir: Path
 
-    def run(self, tool: str, kind: str, caller: Caller, copies: ProjectCopies, share: int) -> None:
-        """Replay, then generate ``share`` examples of the tool's cell through ``caller``, and fail on any
-        recorded failure once the cell has spent them."""
+    def cell(self, tool: str, kind: str, caller: Caller, copies: ProjectCopies, share: int) -> FuzzCell:
+        """The tool's cell of ``share`` examples through ``caller``."""
         require_offered(tool, self.debug_view)
         case_id = f"F1/{tool}/{kind}" + ("/stdio" if isinstance(caller, StdioCaller) else "")
-        strategy = strategy_of(STRATEGIES[tool], kind)
         volatile = self.volatile.get(tool, frozenset())
         check = CallCell(
             case_id, tool, caller, copies, declared_limit(tool, None), intended(tool, kind), volatile
         )
-        cell = FuzzCell(
+        return FuzzCell(
             target="F1",
             cell=case_id,
             budget=self.counter.cell(case_id, share),
@@ -248,14 +250,24 @@ class CellRun:
             applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F1", index),
             seed=self.seed,
         )
-        cell.replay(replay_roots(os.environ))
+
+    def spend(self, cell: FuzzCell, strategy: Any, roots: list[Path]) -> list[Path]:
+        """Replay the cell's reproducers under ``roots``, generate its budget, then shrink and write what failed
+        to the round's folder."""
+        cell.replay(roots)
         cell.generate(strategy)
-        written = cell.finish(self.round_dir)
+        return cell.finish(self.round_dir)
+
+    def run(self, tool: str, kind: str, caller: Caller, copies: ProjectCopies, share: int) -> None:
+        """Replay, then generate ``share`` examples of the tool's cell through ``caller``, and fail on any
+        recorded failure once the cell has spent them."""
+        cell = self.cell(tool, kind, caller, copies, share)
+        written = self.spend(cell, strategy_of(STRATEGIES[tool], kind), replay_roots(os.environ))
         assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
         assert not cell.failures, (
             f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
         )
-        assert cell.budget.unspent == 0
+        assert cell.budget.spent, cell.budget.report()
 
 
 @pytest.fixture
@@ -305,3 +317,113 @@ def test_f01_stdio_cell(
     share = max(cell_budget(kind) // STDIO_SHARE, 1)
 
     cell_run.run(tool, kind, stdio_caller, copies, share)
+
+
+# A planted crash: shrunk into the round's scratch, replayed by the next run, the committed corpus untouched
+# (FR-030, SEC-008)
+
+
+PLANTED_TRACEBACK = (
+    b"Traceback (most recent call last):\n"
+    b'  File "/candidate/benchhand_core/recheck/verify.py", line 12, in verify\n'
+    b"KeyError: 'committed'\n"
+)
+
+
+@dataclass
+class PlantedCrash:
+    """The debug-entry worker with one crash planted: a ``recheck.verify`` call with ``committed`` true ends with a
+    traceback and exit 1, as a crashing tool body would. It keeps each argument set it was given, in order."""
+
+    worker: DebugWorker
+    calls: list[Any] = field(default_factory=list)
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        run, envelope = self.worker.call_envelope(project, tool, arguments, deadline_seconds)
+        value = json.loads(arguments)
+        self.calls.append(value)
+        if isinstance(value, dict) and value.get("committed") is True:
+            return dataclasses.replace(run, stderr=PLANTED_TRACEBACK, returncode=1), envelope
+        return run, envelope
+
+
+def committed_corpus_files() -> dict[str, bytes]:
+    return {
+        path.relative_to(CORPUS).as_posix(): path.read_bytes() for path in CORPUS.rglob("*") if path.is_file()
+    }
+
+
+def planted_run(cell_run: CellRun, round_dir: Path) -> CellRun:
+    return dataclasses.replace(cell_run, counter=BudgetCounter(), seed=0, round_dir=round_dir)
+
+
+def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratch(
+    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_run: CellRun
+) -> None:
+    before = committed_corpus_files()
+    run = planted_run(cell_run, tmp_path / "round")
+    cell = run.cell("recheck.verify", "valid", PlantedCrash(debug_worker), copies, 23)
+
+    written = run.spend(cell, STRATEGIES["recheck.verify"].valid, [tmp_path / "committed"])
+
+    digest = written[0].stem
+    assert [path.relative_to(tmp_path / "round").as_posix() for path in written] == [
+        f"corpus/F1/{digest}.json",
+        f"findings/{digest}.json",
+    ]
+    reproducer, draft = (json.loads(path.read_text()) for path in written)
+    assert reproducer["signature"] == {
+        "oracle": "O1",
+        "cause": "KeyError",
+        "site": "benchhand_core/recheck/verify.py:verify",
+    }
+    assert reproducer["reproducers"] == [
+        {
+            "case_id": "F1/recheck.verify/valid",
+            "input": {"committed": True},
+            "seed": 0,
+            "reruns": {"count": 1, "reproduced": True},
+        }
+    ]
+    assert (draft["reproducer_file"], draft["reproducers"]) == (
+        f"corpus/F1/{digest}.json",
+        reproducer["reproducers"],
+    )
+    assert committed_corpus_files() == before
+
+
+def test_the_next_run_replays_the_committed_corpus_then_the_round_s_reproducer_before_generating(
+    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_run: CellRun
+) -> None:
+    first = planted_run(cell_run, tmp_path / "first")
+    first.spend(
+        first.cell("recheck.verify", "valid", PlantedCrash(debug_worker), copies, 23),
+        STRATEGIES["recheck.verify"].valid,
+        [tmp_path / "committed"],
+    )
+    committed = tmp_path / "committed"
+    classes = CrashClasses()
+    classes.add(Failure("O4", "F1/recheck.verify/valid", "F1", "P1", {"committed": False}, seed=0))
+    classes.write(committed)
+    open_findings = tmp_path / "first" / "corpus"
+    before = committed_corpus_files(), {path: path.read_bytes() for path in sorted(tmp_path.rglob("*.json"))}
+    caller = PlantedCrash(debug_worker)
+    second = planted_run(cell_run, tmp_path / "second")
+    cell = second.cell("recheck.verify", "valid", caller, copies, 23)
+
+    second.spend(
+        cell,
+        STRATEGIES["recheck.verify"].valid,
+        replay_roots({OPEN_REPRODUCERS_VARIABLE: str(open_findings)}, corpus=committed),
+    )
+
+    assert caller.calls[:2] == [{"committed": False}, {"committed": True}]
+    assert cell.sources[:3] == [
+        ExampleSource.corpus_replay,
+        ExampleSource.corpus_replay,
+        ExampleSource.generated,
+    ]
+    assert [failure.input for failure, _ in cell.failures][0] == {"committed": True}
+    assert (committed_corpus_files(), {path: path.read_bytes() for path in sorted(before[1])}) == before

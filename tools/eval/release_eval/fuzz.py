@@ -30,10 +30,11 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from hypothesis import Phase, given, seed, settings
 from hypothesis import strategies as st
+from hypothesis.statistics import collector
 from hypothesis_jsonschema import from_schema
 from jsonschema import Draft202012Validator
 
@@ -56,6 +57,8 @@ SHRINK_STEPS = 200
 """The most candidate inputs one shrink tries."""
 DEFAULT_SEVERITY = "P1"
 """A crash, hang or broken contract on malformed ordinary input (FR-036), unless the oracle sets a severity."""
+EXHAUSTED = "nothing left to do"
+"""Hypothesis's stop reason when it has generated every distinct input its strategy can give."""
 _EXCEPTION_LINE = re.compile(r"^(?P<type>[A-Za-z_][\w.]*)(?::|$)")
 
 
@@ -268,7 +271,11 @@ class FuzzCell:
         def examples(value: Any) -> None:
             self.run(value, ExampleSource.generated)
 
-        examples()
+        stops: list[str | None] = []
+        statistics_collector = cast(Any, collector)  # typed DynamicVariable[None]; it takes a callback
+        with statistics_collector.with_value(lambda stats: stops.append(stats.get("stopped-because"))):
+            examples()
+        self.budget.exhausted = stops[-1:] == [EXHAUSTED]
 
     def finish(self, round_dir: Path) -> list[Path]:
         """Shrink each crash class's first input and write its reproducer and finding draft under the round's
