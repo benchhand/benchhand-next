@@ -209,9 +209,10 @@ def test_a_noisy_child_stops_its_step_at_the_scratch_total_and_leaves_its_case_i
 
 
 def test_a_child_that_writes_past_the_scratch_total_and_exits_at_once_stops_the_lane(
-    placement: Placement,
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    writer = "open('big.bin', 'wb').write(b'z' * (3 << 20))\n"
+    monkeypatch.setattr(runner, "SCRATCH_SAMPLE_SECONDS", 3600.0)
+    writer = "import time\ntime.sleep(2)\nopen('big.bin', 'wb').write(b'z' * (3 << 20))\n"
     limits = ChildLimits(CAP, scratch_total_bytes=2 << 20)
 
     lane = Lane()
