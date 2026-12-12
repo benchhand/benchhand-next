@@ -70,7 +70,13 @@ def _gate_decisions(root: Path) -> list[GateDecision]:
     return [d.front for d in read_record(root).decisions.values() if isinstance(d.front, GateDecision)]
 
 
-def _context(root: Path, flow: Flow, stage: Stage, version: VersionFacts | None = PASSING) -> RequestContext:
+def _context(
+    root: Path,
+    flow: Flow,
+    stage: Stage,
+    version: VersionFacts | None = PASSING,
+    evidence: tuple[str, ...] = (EVIDENCE,),
+) -> RequestContext:
     _write_policy(root, DEFAULT_POLICY)
     return RequestContext(
         flow,
@@ -79,7 +85,7 @@ def _context(root: Path, flow: Flow, stage: Stage, version: VersionFacts | None 
         _gate_decisions(root),
         DIGEST,
         DAY,
-        evidence=(EVIDENCE,),
+        evidence=evidence,
         version=version,
     )
 
@@ -184,6 +190,33 @@ def test_an_empty_required_set_gives_the_decision(lamp_arm: Path, hybrid: Flow) 
     assert decision.front.status.value == "provisional"
     assert decision.front.approval is not None and decision.front.approval.channel is Channel.auto
     assert decision.body.endswith("Fast checks: none required.\n")
+
+
+def test_passing_required_checks_with_no_result_file_to_cite_are_refused_and_write_nothing(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    """FR-022: a new provisional decision cites the evidence it relied on, so with none named it is refused."""
+    context = _context(lamp_arm, hybrid, Stage.layout, evidence=())
+
+    refusal = _refused(lamp_arm, context, _request(to="parts", version=VERSION))
+
+    assert _summary(refusal) == ("approval.provisional_checks_unknown", "/evidence")
+    assert refusal.finding.message == (
+        "the required fast checks passed, but the call names no result file they rest on to cite"
+    )
+    assert refusal.next_actions == ()
+    assert sorted((lamp_arm / documents.DECISIONS_DIR).glob("DR-011-*")) == []
+
+
+def test_an_empty_required_set_with_no_result_file_gives_the_decision_without_evidence(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    context = _context(lamp_arm, hybrid, Stage.layout, _facts({}, []), evidence=())
+
+    front = _new(context, _request(to="parts", version=VERSION)).front
+
+    assert isinstance(front, GateDecision)
+    assert (front.status.value, front.evidence) == ("provisional", None)
 
 
 # --- FR-021, FR-070: the fast checks ---------------------------------------------------------------------------

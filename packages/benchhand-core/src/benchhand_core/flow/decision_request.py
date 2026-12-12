@@ -121,6 +121,10 @@ _CHECKS_UNKNOWN_ACTION = (
     "Nothing was written; the step stays refused until the version's required checks are derived."
 )
 _CHECK_TO_RUN = "a fast check the provisional step requires has no passing, current result on the version"
+_EVIDENCE_UNKNOWN = "the required fast checks passed, but the call names no result file they rest on to cite"
+_EVIDENCE_UNKNOWN_ACTION = (
+    "Nothing was written; repeat the call once the version's check result files are known."
+)
 _CHECK_ACTION = "Run each named fast check on the version with checks.run, then repeat the call."
 _VOIDED_ACTION = "Build a new version and record its provisional step: the VOID withdraws this version's."
 _PROVISIONAL_AMBIGUOUS = (
@@ -520,6 +524,14 @@ def _checks_unknown() -> GateDecisionError:
     return _refuse("approval.provisional_checks_unknown", _CHECKS_UNKNOWN, "/version", _CHECKS_UNKNOWN_ACTION)
 
 
+def _evidence_unknown() -> GateDecisionError:
+    """The refusal of a new provisional decision whose required checks passed but that names no result file they
+    rest on, so it would cite no evidence (FR-022). An empty required set needs none (FR-070)."""
+    return _refuse(
+        "approval.provisional_checks_unknown", _EVIDENCE_UNKNOWN, "/evidence", _EVIDENCE_UNKNOWN_ACTION
+    )
+
+
 def _check_to_run(version: str, to_run: Sequence[str]) -> GateDecisionError:
     """The refusal of a required fast check with no result, a failed one or a stale one, with a `checks.run` call
     naming each."""
@@ -617,6 +629,8 @@ def _provisional(
     context: RequestContext, request: TransitionRequest, step: _Step, checks: list[str]
 ) -> Decision:
     gate = step.gate or ""
+    if checks and not context.evidence:
+        raise _evidence_unknown()
     passed = ", ".join(checks) if checks else "none required"
     return _front(
         context,

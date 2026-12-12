@@ -220,6 +220,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/decision_request.py:_checks_unknown": {
         "'approval.provisional_checks_unknown'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
+    "flow/decision_request.py:_evidence_unknown": {
+        "'approval.provisional_checks_unknown'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
     "flow/decision_request.py:_check_to_run": {
         "'approval.provisional_check'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
