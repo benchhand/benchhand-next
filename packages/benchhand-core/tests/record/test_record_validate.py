@@ -2386,3 +2386,209 @@ def test_the_role_findings_quote_no_identity(lamp_arm: Path) -> None:
     assert len(findings) >= 3
     assert all("LMP-" not in f.message and "extra" not in f.message for f in findings)
     assert all(f.subject is not None for f in findings)
+
+
+# --------------------------------------------------------------------------- US4: a bench-built unit (spec 006)
+
+UNIT_STEPS = (
+    "heat_set_head_bushing",
+    "heat_set_socket_insert",
+    "press_elbow_pin",
+    "ring_elbow",
+    "press_head_pin",
+    "ring_head",
+)
+BENCH_ARM = {"id": "bench_arm", "kind": "bench", "part": "LMP-0002", "sub_build": "arm_sub"}
+
+
+def arm_place(ident: str, part: str, into: str) -> dict[str, Any]:
+    return {
+        "id": ident,
+        "kind": "place",
+        "part": part,
+        "into": into,
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "engaged", "features": ["seat"]},
+        "sub_build": "arm_sub",
+    }
+
+
+# The arm unit's places of its upper link and head, which no lamp-arm step installs: without them both float beside
+# the unit's base (FR-023).
+ARM_PLACES = (
+    arm_place("place_upper_link", "LMP-0003", "LMP-0002"),
+    arm_place("place_head", "LMP-0004", "LMP-0003"),
+)
+
+
+def us4_record(root: Path) -> Path:
+    """US4 scenario 1 on the lamp arm: the arm built on the bench as the arm_sub unit on its lower link, its upper
+    link and head placed first, placed onto
+    the base, then the base pin pressed into the placed unit's lower link and ringed, which retains it. The base pin
+    and its ring move to base_sub, as the main build installs them."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        steps = {step["id"]: step for step in assembly["operations"]}
+        unit = [{**steps[ident], "sub_build": "arm_sub"} for ident in UNIT_STEPS]
+        place = {
+            "id": "place_arm",
+            "kind": "place",
+            "part": "arm_sub",
+            "into": "LMP-0001",
+            "direction": [0, 0, -1],
+            "acceptance": {"kind": "engaged", "features": ["base_pin"]},
+            "retained_by": ["press_base_pin"],
+        }
+        main = [steps["heat_set_base_bushing"], place, steps["press_base_pin"], steps["ring_base"]]
+        assembly["operations"] = [dict(BENCH_ARM), *ARM_PLACES, *unit, *main]
+        base_sub, arm_sub = assembly["subassemblies"]
+        base_sub["parts"].append("LMP-0005")
+        base_sub["occurrences"] = ["@ring-base"]
+        arm_sub["parts"].remove("LMP-0005")
+        arm_sub["occurrences"].remove("@ring-base")
+
+    edit(root, "assembly.yaml", change)
+    return root
+
+
+def second_bench(assembly: dict[str, Any]) -> None:
+    assembly["operations"].insert(2, {**BENCH_ARM, "id": "bench_arm_again"})
+
+
+def never_placed(assembly: dict[str, Any]) -> None:
+    """No step installs the unit: the place and the main steps into it are gone."""
+    gone = {"place_arm", "press_base_pin", "ring_base"}
+    assembly["operations"] = [step for step in assembly["operations"] if step["id"] not in gone]
+
+
+def existing_on_the_bench(assembly: dict[str, Any]) -> None:
+    assembly["operations"][0]["part"] = "@existing-one"
+
+
+def existing_fastened(assembly: dict[str, Any]) -> None:
+    assembly["operations"].append(
+        {
+            "id": "fasten_desk",
+            "kind": "fasten",
+            "part": "@existing-one",
+            "into": "LMP-0001",
+            "direction": [0, 0, -1],
+            "acceptance": {"kind": "torqued", "features": ["screw_head"]},
+        }
+    )
+
+
+def with_existing(root: Path) -> None:
+    """US1's existing desk, mounted to the base plate by one interface."""
+    place_existing(root, EXISTING_PN)
+    edit(
+        root,
+        "interfaces.yaml",
+        lambda document: document["interfaces"].append(interface("IF-900", "@existing-one", "LMP-0001")),
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "existing", "expected"),
+    [
+        pytest.param(None, False, set(), id="1: bench, unit, place, retaining press: clean"),
+        pytest.param(
+            second_bench,
+            False,
+            {("assembly.bench_misplaced", "/operations/2", "bench_arm_again")},
+            id="2: a second bench",
+        ),
+        pytest.param(
+            never_placed,
+            False,
+            {("assembly.sub_build_not_installed", "/operations/8", "ring_head")},
+            id="3: a unit no step installs",
+        ),
+        pytest.param(
+            existing_on_the_bench,
+            True,
+            {
+                ("existing.installed", "/operations/0", "bench_arm"),
+                ("existing.base", "/operations/0", "bench_arm"),
+                ("assembly.bench_misplaced", "/operations/0", "bench_arm"),
+                # The lower link, no longer the base, floats in the unit (FR-023).
+                ("assembly.never_installed", "/subassemblies/1/parts/0", "arm_sub"),
+            },
+            id="5: existing equipment as a bench's part",
+        ),
+        pytest.param(
+            existing_fastened,
+            True,
+            {("existing.installed", "/operations/13", "fasten_desk")},
+            id="5: existing equipment as a joining step's part",
+        ),
+    ],
+)
+def test_us4_validate_on_a_bench_built_unit(
+    lamp_arm: Path, change: Callable[[Any], None] | None, existing: bool, expected: set[Any]
+) -> None:
+    """US4 scenarios 1, 2, 3 and 5 through validate on a copy of the lamp-arm record. Scenario 1's press into the
+    placed unit's lower link finds it in place, because the place moved the unit into the main build. Scenario 5's
+    bench on existing equipment is also `existing.base` (FR-007), and its part isn't a product occurrence
+    (`assembly.bench_misplaced`, FR-021)."""
+    us4_record(lamp_arm)
+    if existing:
+        with_existing(lamp_arm)
+    if change is not None:
+        edit(lamp_arm, "assembly.yaml", change)
+    assert {(item.code, item.pointer, item.subject) for item in validate(lamp_arm)} == expected
+
+
+def head_floats(assembly: dict[str, Any]) -> None:
+    """The unit no longer places its head, which stays a member of arm_sub that no step installs."""
+    assembly["operations"] = [step for step in assembly["operations"] if step["id"] != "place_head"]
+
+
+def test_validate_gives_an_installed_units_floating_member_with_the_sub_build_as_subject(
+    lamp_arm: Path,
+) -> None:
+    """FR-023: US4's unit is installed, but its head is neither its base nor installed by any of its steps, so it
+    floats beside the base. Validate gives `assembly.never_installed` with the sub-build as its subject, at the
+    head's entry in the sub-build's `parts` list, and fixed text that names no record value."""
+    us4_record(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", head_floats)
+    [found] = [item for item in validate(lamp_arm) if item.code == "assembly.never_installed"]
+    assert (found.severity, found.path, found.pointer, found.subject) == (
+        Severity.error,
+        documents.ASSEMBLY.path,
+        "/subassemblies/1/parts/2",
+        "arm_sub",
+    )
+    for value in ("arm_sub", "LMP-", "place_", "bench_arm"):
+        assert value not in found.message
+        assert value not in (found.action or "")
+
+
+def upper_and_head_float_as_occurrences(assembly: dict[str, Any]) -> None:
+    """The unit's upper link and head become explicit occurrences with distinctive ids, and the unit no longer
+    places either, so both are members of arm_sub that no step installs."""
+    assembly["operations"] = [
+        step for step in assembly["operations"] if step["id"] not in {"place_upper_link", "place_head"}
+    ]
+    arm_sub = assembly["subassemblies"][1]
+    for ident, pn in (("zq-upper", "LMP-0003"), ("zq-head", "LMP-0004")):
+        assembly["occurrences"].append({"id": ident, "PN": pn})
+        arm_sub["parts"].remove(pn)
+        arm_sub["occurrences"].append(f"@{ident}")
+
+
+def test_validate_gives_each_floating_member_of_a_sub_build_its_own_never_installed(lamp_arm: Path) -> None:
+    """FR-023: a sub-build with two floating members gives one `assembly.never_installed` per member, in record
+    order, each with the sub-build as its subject and at that member's own entry under `occurrences`, so neither
+    member passes silently. The fixed text names neither member nor any PN."""
+    us4_record(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", upper_and_head_float_as_occurrences)
+    found = [item for item in validate(lamp_arm) if item.code == "assembly.never_installed"]
+    assert [(item.severity, item.path, item.pointer, item.subject) for item in found] == [
+        (Severity.error, documents.ASSEMBLY.path, "/occurrences/3", "arm_sub"),
+        (Severity.error, documents.ASSEMBLY.path, "/occurrences/4", "arm_sub"),
+    ]
+    for item in found:
+        for value in ("zq-upper", "zq-head", "LMP-", "arm_sub"):
+            assert value not in item.message
+            assert value not in (item.action or "")

@@ -353,8 +353,9 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
   of a build or a member of a sub-build. (Source: ADR-0021 §7; prototype #333 and #334.)
 - **FR-008**: An existing occurrence MAY be the `part` of a `place` or a `disassemble` only. A `place` of it
   MUST come after a `disassemble` of it in the same build, or validate gives `assembly.installed_twice`. As
-  the `part` of a joining kind, `close` or `bench`, it gives `existing.installed`. (Source: ADR-0021 §7;
-  the kinds design D4, owner question 1.)
+  the `part` of a joining kind, `close` or `bench`, it gives `existing.installed`. As the `part` of an `adjust` or
+  `inspect` step, an existing occurrence gives `existing.equipment_operated` (lead ruling 2026-12-04, bhn-jv5p).
+  (Source: ADR-0021 §7; the kinds design D4, owner question 1.)
 - **FR-009**: The `existing.interface_missing` guard of prototype #333 MUST be ported with its tests as cases,
   resolving `@occurrence` references through the assembly inventory. (Source: port survey #333.)
 - **FR-010**: Context, tooling and kit occurrences MUST take part in the collision check, the sweeps and the access
