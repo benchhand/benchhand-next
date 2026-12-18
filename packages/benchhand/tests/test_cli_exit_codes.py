@@ -196,6 +196,14 @@ SWEEP = [
     ),
     (["config", "set"], ["chain.no_such_limit", "5"], REFUSED, "error settings.limit_unknown"),
     (["config", "set"], ["chain.max_arguments_bytes", "0"], REFUSED, "error settings.limit_out_of_range"),
+    (["rules", "compile"], [], REFUSED, "error rules.compile.root_invalid"),
+    (["rules", "compile"], ["--no-such-option"], USAGE, "No such option"),
+    (["rules", "compile"], ["a", "b"], USAGE, "unexpected extra argument"),
+    (["rules", "compile"], ["\x00"], USAGE, "embedded null character"),
+    (["setup"], [], REFUSED, "error setup.source_failed"),
+    (["setup"], ["--yes"], REFUSED, "error setup.source_failed"),
+    (["setup"], ["--no-such-option"], USAGE, "No such option"),
+    (["setup"], ["a"], USAGE, "unexpected extra argument"),
 ]
 
 
@@ -292,6 +300,8 @@ def test_the_sweep_covers_every_registered_command() -> None:
     assert ["version"] in leaves
     assert ["record", "migrate"] in leaves
     assert ["config", "list"] in leaves
+    assert ["rules", "compile"] in leaves
+    assert ["setup"] in leaves
     assert {tuple(path) for path, *_ in SWEEP} == {tuple(leaf) for leaf in leaves}
 
 
