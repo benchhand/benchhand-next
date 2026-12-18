@@ -1,0 +1,588 @@
+{
+ "id": "IF-009",
+ "history": [
+  {
+   "version": "v2",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "M4 heat-set insert in the class M collar's clamp-hub boss for the pinch screw (DR-008). Pressed in from the boss's outer face, so the clamp load pulls it toward its seat; the clearance hole beyond lets melt escape."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0021"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "L1 answer: \"use heatset inserts please\""
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Carries the pinch-screw clamp load into the collar hub"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-004"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-009"
+    },
+    {
+     "path": "limits.heat_set[0].depth_min",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[0].engagement_length_mm",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[0].hole_d",
+     "from": null,
+     "to": 5.7
+    },
+    {
+     "path": "limits.heat_set[0].insert",
+     "from": null,
+     "to": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)"
+    },
+    {
+     "path": "limits.heat_set[0].note",
+     "from": null,
+     "to": "Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; calibrate the hole on the H2D with the chosen ASA."
+    },
+    {
+     "path": "limits.heat_set[0].pair[0]",
+     "from": null,
+     "to": "GHA-0021"
+    },
+    {
+     "path": "limits.heat_set[0].pair[1]",
+     "from": null,
+     "to": "@insert-m"
+    },
+    {
+     "path": "limits.heat_set[0].source",
+     "from": null,
+     "to": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0107"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v12",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.heat_set[0].feature",
+     "from": null,
+     "to": "insert_bore"
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "joining"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-009-insert-depth"
+    }
+   ]
+  },
+  {
+   "version": "v16",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "M4 heat-set insert in the class M collar's clamp-hub boss for the pinch screw (DR-008). Pressed in from the boss's outer face, so the clamp load pulls it toward its seat; the clearance hole beyond lets melt escape.",
+     "to": "Class M: two M4 heat-set inserts (DR-008) in the boss block of the V-seat collar, opposite the V and parallel to its bisector, one near each end of the hub (@insert-m1 nearer the mount at x +4.5, @insert-m2 nearer the flange at x -4.5), for the two brass thumbscrews (GHA-0109, DR-043). Each is pressed in from the boss face with the collar on its side, onto its pocket floor 1.5 mm above the shaft cavity; the screw reaction pulls it toward the boss face. Each pocket is the 5.7 mm hole with a 44 deg teardrop crown toward the print top except over its last 1.0 mm at the floor; a 4.5 mm clearance hole carries the screw on into the cavity and lets melt escape."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Carries the pinch-screw clamp load into the collar hub",
+     "to": "Carries the thumbscrew reaction from the V-seat clamp into the collar's boss block"
+    },
+    {
+     "path": "limits.heat_set[0].hole_tol[0]",
+     "from": null,
+     "to": -0.5
+    },
+    {
+     "path": "limits.heat_set[0].hole_tol[1]",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "path": "limits.heat_set[0].note",
+     "from": "Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; calibrate the hole on the H2D with the chosen ASA.",
+     "to": "Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the collar keeps at least 3.0 mm round the 6.3 mm knurl (DR-042). hole_tol is the DR-042 print band, design intent until the H2D hole deviation is calibrated. Retention risk at the +0.5 print: a 6.2 mm hole leaves only 0.1 mm of diametral interference with the 6.3 mm knurl, so the melt bond holding the insert against the screw reaction (about 375 N per screw, ASM-013, pulling it toward the boss face) is much weaker than at 5.7 and is not evidenced; the pin-gauge check before heat-setting (GHA-0021 insp_insert_bore) records the hole, and the REQ-002 pull test before use (DR-039) is the retention evidence. At the -0.5 print (5.2) the extra melt flows into the crown and the clearance hole."
+    },
+    {
+     "path": "limits.heat_set[0].pair[1]",
+     "from": "@insert-m",
+     "to": "@insert-m1"
+    },
+    {
+     "path": "limits.heat_set[1].depth_min",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[1].engagement_length_mm",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[1].feature",
+     "from": null,
+     "to": "insert_bore"
+    },
+    {
+     "path": "limits.heat_set[1].hole_d",
+     "from": null,
+     "to": 5.7
+    },
+    {
+     "path": "limits.heat_set[1].hole_tol[0]",
+     "from": null,
+     "to": -0.5
+    },
+    {
+     "path": "limits.heat_set[1].hole_tol[1]",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "path": "limits.heat_set[1].insert",
+     "from": null,
+     "to": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)"
+    },
+    {
+     "path": "limits.heat_set[1].note",
+     "from": null,
+     "to": "Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the collar keeps at least 3.0 mm round the 6.3 mm knurl (DR-042). hole_tol is the DR-042 print band, design intent until the H2D hole deviation is calibrated. Retention risk at the +0.5 print: a 6.2 mm hole leaves only 0.1 mm of diametral interference with the 6.3 mm knurl, so the melt bond holding the insert against the screw reaction (about 375 N per screw, ASM-013, pulling it toward the boss face) is much weaker than at 5.7 and is not evidenced; the pin-gauge check before heat-setting (GHA-0021 insp_insert_bore) records the hole, and the REQ-002 pull test before use (DR-039) is the retention evidence. At the -0.5 print (5.2) the extra melt flows into the crown and the clearance hole."
+    },
+    {
+     "path": "limits.heat_set[1].pair[0]",
+     "from": null,
+     "to": "GHA-0021"
+    },
+    {
+     "path": "limits.heat_set[1].pair[1]",
+     "from": null,
+     "to": "@insert-m2"
+    },
+    {
+     "path": "limits.heat_set[1].source",
+     "from": null,
+     "to": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf"
+    }
+   ]
+  },
+  {
+   "version": "v18",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M: two M4 heat-set inserts (DR-008) in the boss block of the V-seat collar, opposite the V and parallel to its bisector, one near each end of the hub (@insert-m1 nearer the mount at x +4.5, @insert-m2 nearer the flange at x -4.5), for the two brass thumbscrews (GHA-0109, DR-043). Each is pressed in from the boss face with the collar on its side, onto its pocket floor 1.5 mm above the shaft cavity; the screw reaction pulls it toward the boss face. Each pocket is the 5.7 mm hole with a 44 deg teardrop crown toward the print top except over its last 1.0 mm at the floor; a 4.5 mm clearance hole carries the screw on into the cavity and lets melt escape.",
+     "to": "Class M: two M4 heat-set inserts (DR-008) in the gable boss block of the V-seat collar, opposite the V at one station mid-hub (layout A, DR-043 as amended 2026-11-26), each axis 15 deg to one side of the V centre line and aimed at the shaft (@insert-m1 on the +x side in boss face 1, @insert-m2 on the -x side in boss face 2), for the two brass thumbscrews (GHA-0112). Each is pressed in from its own boss face, square to it, with the collar on its side and rolled 15 deg so that face lies level, onto its pocket floor 1.5 mm above its gable roof plane of the shaft cavity; the screw reaction pulls it toward the boss face. Each pocket is the 5.7 mm hole with a 44 deg teardrop crown toward the print top except over its first 1.0 mm at the boss face, a full-circle entry land; a 4.5 mm clearance hole carries the screw on into the cavity and lets melt escape."
+    },
+    {
+     "path": "limits.heat_set[0].feature",
+     "from": "insert_bore",
+     "to": "insert_bore_1"
+    },
+    {
+     "path": "limits.heat_set[1].feature",
+     "from": "insert_bore",
+     "to": "insert_bore_2"
+    }
+   ]
+  },
+  {
+   "version": "v19",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M: two M4 heat-set inserts (DR-008) in the gable boss block of the V-seat collar, opposite the V at one station mid-hub (layout A, DR-043 as amended 2026-11-26), each axis 15 deg to one side of the V centre line and aimed at the shaft (@insert-m1 on the +x side in boss face 1, @insert-m2 on the -x side in boss face 2), for the two brass thumbscrews (GHA-0112). Each is pressed in from its own boss face, square to it, with the collar on its side and rolled 15 deg so that face lies level, onto its pocket floor 1.5 mm above its gable roof plane of the shaft cavity; the screw reaction pulls it toward the boss face. Each pocket is the 5.7 mm hole with a 44 deg teardrop crown toward the print top except over its first 1.0 mm at the boss face, a full-circle entry land; a 4.5 mm clearance hole carries the screw on into the cavity and lets melt escape.",
+     "to": "Class M: three M4 heat-set inserts (DR-008) opposite the V of the V-seat collar, for the three brass thumbscrews (GHA-0112). Two sit in the gable boss block at one station on the hub (layout A, DR-043 as amended 2026-11-26), each axis 15 deg to one side of the V centre line and aimed at the shaft (@insert-m1 on the +x side in boss face 1, @insert-m2 on the -x side in boss face 2); each is pressed in from its own boss face, square to it, with the collar on its side and rolled 15 deg so that face lies level, onto its pocket floor 1.5 mm above its gable roof plane of the shaft cavity. The third (@insert-m3, DR-045) sits on the V centre line in the block on the standoff, 12.4 mm toward the mount, in boss face 3 (the crest plane), pressed in with the collar unrolled onto a pocket floor 1.57 mm (at the roof ridge) to 2.42 mm above the gable roof. The screw reaction pulls each insert toward its boss face. Each pocket is the 5.7 mm hole with a 44 deg teardrop crown toward the print top except over its first 1.0 mm at the boss face, a full-circle entry land; a 4.5 mm clearance hole carries the screw on into the cavity and lets melt escape."
+    },
+    {
+     "path": "limits.heat_set[2].depth_min",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[2].engagement_length_mm",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[2].feature",
+     "from": null,
+     "to": "insert_bore_3"
+    },
+    {
+     "path": "limits.heat_set[2].hole_d",
+     "from": null,
+     "to": 5.7
+    },
+    {
+     "path": "limits.heat_set[2].hole_tol[0]",
+     "from": null,
+     "to": -0.5
+    },
+    {
+     "path": "limits.heat_set[2].hole_tol[1]",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "path": "limits.heat_set[2].insert",
+     "from": null,
+     "to": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)"
+    },
+    {
+     "path": "limits.heat_set[2].note",
+     "from": null,
+     "to": "Centre pocket on the standoff (DR-045), axis on the V centre line: maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the collar keeps at least 3.0 mm round the 6.3 mm knurl (3.13 to the neck corner of its block, DR-042). hole_tol is the DR-042 print band, design intent until the H2D hole deviation is calibrated. The same retention risk at the +0.5 print as the angled pockets (a 6.2 mm hole leaves 0.1 mm of diametral interference with the knurl against the about 375 N screw reaction, ASM-013), not evidenced; the pin-gauge check before heat-setting (GHA-0021 insp_insert_bore_3) records the hole, and the REQ-002 pull test before use (DR-039) is the retention evidence."
+    },
+    {
+     "path": "limits.heat_set[2].pair[0]",
+     "from": null,
+     "to": "GHA-0021"
+    },
+    {
+     "path": "limits.heat_set[2].pair[1]",
+     "from": null,
+     "to": "@insert-m3"
+    },
+    {
+     "path": "limits.heat_set[2].source",
+     "from": null,
+     "to": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf"
+    }
+   ]
+  },
+  {
+   "version": "v24",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M: three M4 heat-set inserts (DR-008) opposite the V of the V-seat collar, for the three brass thumbscrews (GHA-0112). Two sit in the gable boss block at one station on the hub (layout A, DR-043 as amended 2026-11-26), each axis 15 deg to one side of the V centre line and aimed at the shaft (@insert-m1 on the +x side in boss face 1, @insert-m2 on the -x side in boss face 2); each is pressed in from its own boss face, square to it, with the collar on its side and rolled 15 deg so that face lies level, onto its pocket floor 1.5 mm above its gable roof plane of the shaft cavity. The third (@insert-m3, DR-045) sits on the V centre line in the block on the standoff, 12.4 mm toward the mount, in boss face 3 (the crest plane), pressed in with the collar unrolled onto a pocket floor 1.57 mm (at the roof ridge) to 2.42 mm above the gable roof. The screw reaction pulls each insert toward its boss face. Each pocket is the 5.7 mm hole with a 44 deg teardrop crown toward the print top except over its first 1.0 mm at the boss face, a full-circle entry land; a 4.5 mm clearance hole carries the screw on into the cavity and lets melt escape.",
+     "to": "Class M: four M4 heat-set inserts (DR-008) opposite the V of the V-seat collar, for the four brass thumbscrews (GHA-0119 pair, GHA-0112 side knobs). Two sit in the gable boss block at one station on the hub (DR-051), each axis 25 deg to one side of the V centre line and aimed at the shaft (@insert-m1 on the +x side in boss face 1, @insert-m2 on the -x side in boss face 2); each is pressed in from its own boss face, square to it, with the collar on its side and rolled 25 deg so that face lies level, onto its pocket floor 1.5 mm above its gable roof plane of the shaft cavity. The other two (@insert-m3 at +x, @insert-m4 at -x, the optional side knobs) sit horizontal at the height of the collar axis, 0.2 mm toward the ring from the pair station (16.0 against 15.8 at the zero pose), each in its own side boss, in boss face 3 or 4 (planes x = +/-29.8 mm), pressed in with the collar on its side and that boss straight up, onto a pocket floor 1.5 mm outside the relief bore. The screw reaction pulls each insert toward its boss face. Each pocket is the 5.7 mm hole with a 44 deg teardrop crown toward the print top except over its first 1.0 mm at the boss face, a full-circle entry land; a 4.5 mm clearance hole carries the screw on into the cavity and lets melt escape."
+    },
+    {
+     "path": "limits.heat_set[2].note",
+     "from": "Centre pocket on the standoff (DR-045), axis on the V centre line: maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the collar keeps at least 3.0 mm round the 6.3 mm knurl (3.13 to the neck corner of its block, DR-042). hole_tol is the DR-042 print band, design intent until the H2D hole deviation is calibrated. The same retention risk at the +0.5 print as the angled pockets (a 6.2 mm hole leaves 0.1 mm of diametral interference with the knurl against the about 375 N screw reaction, ASM-013), not evidenced; the pin-gauge check before heat-setting (GHA-0021 insp_insert_bore_3) records the hole, and the REQ-002 pull test before use (DR-039) is the retention evidence.",
+     "to": "Side-knob pocket on +x (DR-051), horizontal at the collar-axis height: maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the collar keeps at least 3.0 mm round the 6.3 mm knurl (3.03 to the 44 deg skirt cone under its boss, DR-042). hole_tol is the DR-042 print band, design intent until the H2D hole deviation is calibrated. The same retention risk at the +0.5 print as the angled pockets (a 6.2 mm hole leaves 0.1 mm of diametral interference with the knurl against the about 375 N screw reaction, ASM-013), not evidenced; the pin-gauge check before heat-setting (GHA-0021 insp_insert_bore_3) records the hole, and the REQ-002 pull test before use (DR-039) is the retention evidence."
+    },
+    {
+     "path": "limits.heat_set[3].depth_min",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[3].engagement_length_mm",
+     "from": null,
+     "to": 8.1
+    },
+    {
+     "path": "limits.heat_set[3].feature",
+     "from": null,
+     "to": "insert_bore_4"
+    },
+    {
+     "path": "limits.heat_set[3].hole_d",
+     "from": null,
+     "to": 5.7
+    },
+    {
+     "path": "limits.heat_set[3].hole_tol[0]",
+     "from": null,
+     "to": -0.5
+    },
+    {
+     "path": "limits.heat_set[3].hole_tol[1]",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "path": "limits.heat_set[3].insert",
+     "from": null,
+     "to": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)"
+    },
+    {
+     "path": "limits.heat_set[3].note",
+     "from": null,
+     "to": "Side-knob pocket on -x (DR-051), the mirror of insert_bore_3: maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the collar keeps at least 3.0 mm round the 6.3 mm knurl (3.03 to the 44 deg skirt cone under its boss, DR-042). hole_tol is the DR-042 print band, design intent until the H2D hole deviation is calibrated. The same retention risk at the +0.5 print as the other pockets (a 6.2 mm hole leaves 0.1 mm of diametral interference with the knurl against the about 375 N screw reaction, ASM-013), not evidenced; the pin-gauge check before heat-setting (GHA-0021 insp_insert_bore_4) records the hole, and the REQ-002 pull test before use (DR-039) is the retention evidence."
+    },
+    {
+     "path": "limits.heat_set[3].pair[0]",
+     "from": null,
+     "to": "GHA-0021"
+    },
+    {
+     "path": "limits.heat_set[3].pair[1]",
+     "from": null,
+     "to": "@insert-m4"
+    },
+    {
+     "path": "limits.heat_set[3].source",
+     "from": null,
+     "to": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf"
+    }
+   ]
+  },
+  {
+   "version": "v27",
+   "change": "removed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M: four M4 heat-set inserts (DR-008) opposite the V of the V-seat collar, for the four brass thumbscrews (GHA-0119 pair, GHA-0112 side knobs). Two sit in the gable boss block at one station on the hub (DR-051), each axis 25 deg to one side of the V centre line and aimed at the shaft (@insert-m1 on the +x side in boss face 1, @insert-m2 on the -x side in boss face 2); each is pressed in from its own boss face, square to it, with the collar on its side and rolled 25 deg so that face lies level, onto its pocket floor 1.5 mm above its gable roof plane of the shaft cavity. The other two (@insert-m3 at +x, @insert-m4 at -x, the optional side knobs) sit horizontal at the height of the collar axis, 0.2 mm toward the ring from the pair station (16.0 against 15.8 at the zero pose), each in its own side boss, in boss face 3 or 4 (planes x = +/-29.8 mm), pressed in with the collar on its side and that boss straight up, onto a pocket floor 1.5 mm outside the relief bore. The screw reaction pulls each insert toward its boss face. Each pocket is the 5.7 mm hole with a 44 deg teardrop crown toward the print top except over its first 1.0 mm at the boss face, a full-circle entry land; a 4.5 mm clearance hole carries the screw on into the cavity and lets melt escape.",
+     "to": null
+    },
+    {
+     "path": "from",
+     "from": "GHA-0021",
+     "to": null
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": "user_declared",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": "2026-11-23",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": "user",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": "user (project owner)",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": "L1 answer: \"use heatset inserts please\"",
+     "to": null
+    },
+    {
+     "path": "functional.critical.status",
+     "from": "known",
+     "to": null
+    },
+    {
+     "path": "functional.critical.value",
+     "from": true,
+     "to": null
+    },
+    {
+     "path": "functional.environment",
+     "from": "-10 to 40 deg C, dew and frost.",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Carries the thumbscrew reaction from the V-seat clamp into the collar's boss block",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": "structural",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": "REQ-002",
+     "to": null
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": "REQ-002",
+     "to": null
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": "REQ-004",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": "manufacture",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": "joining",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": "thermal",
+     "to": null
+    },
+    {
+     "path": "functional.variation.method",
+     "from": "worst_case",
+     "to": null
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": "if-009-insert-depth",
+     "to": null
+    },
+    {
+     "path": "id",
+     "from": "IF-009",
+     "to": null
+    },
+    {
+     "path": "limits.heat_set[0].depth_min",
+     "from": 8.1,
+     "to": null
+    },
+    {
+     "path": "limits.heat_set[0].engagement_length_mm",
+     "from": 8.1,
+     "to": null
+    },
+    {
+     "path": "limits.heat_set[0].feature",
+     "from": "insert_bore_1",
+     "to": null
+    },
+    {
+     "path": "limits.heat_set[0].hole_d",
+     "from": 5.7,
+     "to": null
+    },
+    {
+     "path": "limits.heat_set[0].hole_tol[0]",
+     "from": -0.5,
+     "to": null
+    },
+    {
+     "path": "limits.heat_set[0].hole_tol[1]",
+     "from": 0.5,
+     "to": null
+    },
+    {
+     "path": "limits.heat_set[0].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": null
+    },
+    {
+     "path": "limits.heat_set[0].note",
+     "from": "Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the collar keeps at least 3.0 mm round the 6.3 mm knurl (DR-042). hole_tol is the DR-042 print band, design intent until the H2D hole deviation is calibrated. Retention risk at the +0.5 print: a 6.2 mm hole leaves only 0.1 mm of diametral interference with the 6.3 mm knurl, so the melt bond holding the insert against the screw reaction (about 375 N per screw, ASM-013, pulling it toward the boss face) is much weaker than at 5.7 and is not evidenced; the pin-gauge check before heat-setting (GHA-0021 insp_insert_bore) records the hole, and the REQ-002 pull test before use (DR-039) is the retention evidence. At the -0.5 print (5.2) the extra melt flows into the crown and the clearance hole.",
+     "to": null
+    },
+    {
+     "path": "limits.heat_set[0].pair[0]",
+     "from": "GHA-0021",
+     "to": null
+    }
+   ]
+  }
+ ]
+}

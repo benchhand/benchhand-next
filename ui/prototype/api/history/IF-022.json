@@ -1,0 +1,233 @@
+{
+ "id": "IF-022",
+ "history": [
+  {
+   "version": "v12",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class S: the ISO 7379 shoulder screw (GHA-0103, d1 5 f9, @bolt-s) passes through both fork lugs of the rotating ring (GHA-0002) and carries the hinge; the prevailing-torque nut (@nut-s) holds it axially. Locating fit 5 H11/f9 over the 19.8 mm lug span, clearance 0.010 to 0.115 mm (cad-fits fits.py, ISO 286-1). Proposed by detail-bearing-s."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-006"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-006 snap-ring capture and hinge hardware"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Carries the hanger load from the shoulder screw into the ring lugs"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "functional.functions[0].requirements[1]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-022"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.parts[0]",
+     "from": null,
+     "to": "@nut-s"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": null,
+     "to": "nut"
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": null,
+     "to": 19.8
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": null,
+     "to": "5 H11/f9"
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0002"
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": null,
+     "to": "hinge_bore"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": null,
+     "to": "lug bore modelled at 5.0375 (mid H11), axis in the layer plane; the as-printed bore needs the XY hole deviation calibration"
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": null,
+     "to": "GHA-0103"
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": null,
+     "to": "shoulder"
+    },
+    {
+     "path": "limits.locating_fit.shaft.occurrence",
+     "from": null,
+     "to": "@bolt-s"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0103"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "assembly"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-022-lug-bore-fit"
+    }
+   ]
+  },
+  {
+   "version": "v19",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the ISO 7379 shoulder screw (GHA-0103, d1 5 f9, @bolt-s) passes through both fork lugs of the rotating ring (GHA-0002) and carries the hinge; the prevailing-torque nut (@nut-s) holds it axially. Locating fit 5 H11/f9 over the 19.8 mm lug span, clearance 0.010 to 0.115 mm (cad-fits fits.py, ISO 286-1). Proposed by detail-bearing-s.",
+     "to": "Class S: the ISO 7379 shoulder screw (GHA-0103, d1 5 f9, @bolt-s) passes through both fork lugs of the rotating ring (GHA-0002) and carries the hinge; the shoulder stands still in the lugs and the prevailing-torque nut (@nut-s) clamps the lugs on it (ASM-011). Crush-rib locating fit (detail-ring-thread, replacing the 5 H11 intent that had no allowance for the +/-0.5 mm print band): three tapered ribs per lug in a 6.0 relief bore, rib-tip circle 4.45 +/-0.5, so the shoulder (4.960/4.990) is gripped from 0.01 mm at the +0.5 print to 1.04 mm on the diameter at the -0.5 print, over the 19.8 mm lug span; a 1.0 mm conical rib lead-in at every lug face guides it; it is pressed through in the bench vise or drawn in by the nut (s-bolt, m-bolt), an estimated 130 N at the nominal print and up to about 190 N at the tight corner (fully plastic rib contact, an upper bound, not measured)."
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "5 H11/f9",
+     "to": "crush-rib locating fit, three rib tips per lug 4.45 +/-0.5 on the ISO 7379 5 f9 shoulder: 0.01 to 1.04 mm interference on the diameter"
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": "hinge_bore",
+     "to": "lug_rib_tip"
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.decision",
+     "from": null,
+     "to": "DR-042"
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.hole[0]",
+     "from": null,
+     "to": 3.95
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.hole[1]",
+     "from": null,
+     "to": 4.95
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.shaft[0]",
+     "from": null,
+     "to": 4.96
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.shaft[1]",
+     "from": null,
+     "to": 4.99
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "lug bore modelled at 5.0375 (mid H11), axis in the layer plane; the as-printed bore needs the XY hole deviation calibration",
+     "to": "DR-042, no ISO class on a printed bore: three ribs per lug, 0.8 mm at the base and 0.2 mm at the tip, at 120, 180 and 240 deg from the print top (+Y), so no rib flank faces more than 39 deg down; toward the print top (along the shaft) the relief flat 2.5 above the axis, just outside the largest shoulder, locates it; 6.0 relief bore (hinge_bore) clears the largest shoulder at its -0.5 print and leaves 1.5 mm of lug wall; at most 67 % of the 0.775 mm rib height is crushed. Axis in the layer plane; no XY hole calibration exists, so the band is the DR-042 one. GHA-0002 critical surface lug_ribs."
+    }
+   ]
+  }
+ ]
+}

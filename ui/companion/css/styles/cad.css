@@ -1,0 +1,29 @@
+/* SPDX-FileCopyrightText: 2026 Sjors Robroek
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * Style sample "cad": the conventional viewer chrome on top of app.css. A graded viewport, toolbar-grey bars,
+ * a tab strip with raised selected tab, and floating viewport buttons. Tokens only; no layout changes.
+ */
+
+.stage { background: linear-gradient(var(--cad-viewport-top), var(--cad-viewport-bottom)); }
+.viewer-bar, .timeline { background: var(--cad-chrome); }
+.band { background: var(--cad-chrome); }
+
+/* Tab strip: the selected tab is raised onto the panel. */
+.tabs { background: var(--cad-chrome); padding-top: var(--space-1); gap: 2px; }
+.tab { border-bottom: 0; border-top: 2px solid transparent; border-radius: var(--radius-2) var(--radius-2) 0 0; }
+.tab:hover { background: var(--color-surface-2); }
+.tab[aria-selected="true"] { background: var(--color-surface); border-top-color: var(--color-accent); }
+
+/* Viewport buttons float over the model. */
+.viewer-tools .btn, .legend { box-shadow: var(--shadow-float); border-color: var(--color-line); }
+
+/* History steps as small feature chips. */
+.step { background: var(--color-surface); border-color: var(--color-line); }
+.step:hover { background: var(--color-surface-2); }
+.step.is-base { border: 2px dashed var(--color-accent); }
+/* The shown step keeps the chip's ground, so its result bar keeps its contrast; a heavy accent frame marks it. */
+.step[aria-checked="true"] { background: var(--color-surface); border: 2px solid var(--color-accent); color: var(--color-ink); }
+.step[aria-checked="true"] .step-model { border-color: var(--color-ink); }
+.step[aria-checked="true"].has-model .step-model { background: var(--color-ink); }

@@ -1,0 +1,108 @@
+/* SPDX-FileCopyrightText: 2026 Sjors Robroek
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * Style sample "cad": a standard CAD web viewer. Neutral grey chrome, the system UI face, a graded viewport
+ * behind the model, one CAD blue. Laid over tokens.css with `?style=cad`; every token name stays.
+ */
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", "Helvetica Neue", sans-serif;
+  --radius-1: 2px;
+  --radius-2: 3px;
+  --shadow-float: 0 1px 4px rgb(0 0 0 / 0.18);
+
+  /* The viewport's grade, top to bottom. */
+  --cad-viewport-top: #fbfcfd;
+  --cad-viewport-bottom: #c5cad1;
+  --cad-chrome: #e6e8ec;
+
+  --color-ground: #dfe2e6;
+  --color-surface: #f4f5f7;
+  --color-surface-2: #e6e8ec;
+  --color-viewer: #e3e6ea;
+  --color-ink: #1c2126;
+  --color-ink-muted: #4e5661;
+  --color-line: #c8ccd2;
+  --color-line-strong: #737b85;
+  --color-accent: #0a5fc0;
+  --color-accent-ink: #ffffff;
+  --color-focus: #0a5fc0;
+  --color-fail: #b3261e;
+  --color-warn: #855700;
+  --color-pass: #2a6a33;
+  --color-nodata: #5f6670;
+  --color-stale: #855700;
+  --color-changed: #b85008;
+  --color-added: #2a6a33;
+  --color-removed: #b3261e;
+  --color-ghost: #9ea4ab;
+  --color-select: #0a5fc0;
+  --color-fail-tint: #f7e3e1;
+  --color-warn-tint: #f4ebd7;
+  --color-changed-tint: #f7e6d8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --cad-viewport-top: #42464d;
+    --cad-viewport-bottom: #1b1d20;
+    --cad-chrome: #2e3237;
+    --color-ground: #1d1f22;
+    --color-surface: #25282c;
+    --color-surface-2: #2e3237;
+    --color-viewer: #2b2e33;
+    --color-ink: #e7e9ec;
+    --color-ink-muted: #a9b0b9;
+    --color-line: #3a3e44;
+    --color-line-strong: #7d848e;
+    --color-accent: #6cb0ff;
+    --color-accent-ink: #14171a;
+    --color-focus: #6cb0ff;
+    --color-fail: #f2908a;
+    --color-warn: #e3b864;
+    --color-pass: #8fcf93;
+    --color-nodata: #a9b0b9;
+    --color-stale: #e3b864;
+    --color-changed: #f4a261;
+    --color-added: #8fcf93;
+    --color-removed: #f2908a;
+    --color-ghost: #737980;
+    --color-select: #6cb0ff;
+    --color-fail-tint: #3a2321;
+    --color-warn-tint: #33291a;
+    --color-changed-tint: #3a2a1c;
+    --shadow-float: 0 1px 6px rgb(0 0 0 / 0.5);
+  }
+}
+
+:root[data-theme="dark"] {
+  --cad-viewport-top: #42464d;
+  --cad-viewport-bottom: #1b1d20;
+  --cad-chrome: #2e3237;
+  --color-ground: #1d1f22;
+  --color-surface: #25282c;
+  --color-surface-2: #2e3237;
+  --color-viewer: #2b2e33;
+  --color-ink: #e7e9ec;
+  --color-ink-muted: #a9b0b9;
+  --color-line: #3a3e44;
+  --color-line-strong: #7d848e;
+  --color-accent: #6cb0ff;
+  --color-accent-ink: #14171a;
+  --color-focus: #6cb0ff;
+  --color-fail: #f2908a;
+  --color-warn: #e3b864;
+  --color-pass: #8fcf93;
+  --color-nodata: #a9b0b9;
+  --color-stale: #e3b864;
+  --color-changed: #f4a261;
+  --color-added: #8fcf93;
+  --color-removed: #f2908a;
+  --color-ghost: #737980;
+  --color-select: #6cb0ff;
+  --color-fail-tint: #3a2321;
+  --color-warn-tint: #33291a;
+  --color-changed-tint: #3a2a1c;
+  --shadow-float: 0 1px 6px rgb(0 0 0 / 0.5);
+}

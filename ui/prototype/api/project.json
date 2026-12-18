@@ -1,0 +1,580 @@
+{
+ "id": "gem-harness-anchor",
+ "units": "mm",
+ "regime": "iso",
+ "stage": "detail",
+ "use_case": {
+  "status": "confirmed",
+  "decision": "DR-014",
+  "service_class": {
+   "status": "known",
+   "value": "working_prototype",
+   "sources": [
+    {
+     "kind": "decision",
+     "reference": "DR-039: service class working prototype (CAD and simulation claims per DR-016; physical tests are checks before use)",
+     "decision": "DR-039"
+    },
+    {
+     "kind": "user",
+     "reference": "GROUND answer: \"Working production item. can be multiple parts if needed.\"",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   ],
+   "basis": "user_declared",
+   "note": "Personal end-use cable management for one telescope setup; hobby use, no governing standard (see consequences.standards)."
+  },
+  "purpose": {
+   "status": "known",
+   "value": "Anchor the power cable harness that runs from the power box on the OTA top dovetail to the battery hanging in a net under the tripod centre, so that harness slack stays minimal, the harness does not snag during a meridian flip or any slew, and the harness moves as little as possible. The design must accommodate other cable setups (computer off the scope or a laptop), which can make the bundle thicker.",
+   "sources": [
+    {
+     "kind": "user",
+     "reference": "GROUND brief and cable-scope answer",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   ],
+   "basis": "user_declared"
+  },
+  "users": {
+   "status": "known",
+   "value": "The owner fits and removes it on a portable Celestron C9.25 / Sky-Watcher Wave 150i (with counterweight) setup; the design should also suit other users' GEMs with a counterweight shaft and their cable setups (DR-003).",
+   "sources": [
+    {
+     "kind": "user",
+     "reference": "GROUND brief, mount, setup and cable-scope answers",
+     "origin": "user (project owner)",
+     "date": "2026-11-23"
+    }
+   ],
+   "basis": "user_declared"
+  },
+  "environment": {
+   "temperature": {
+    "status": "known",
+    "value": {
+     "lower": -10,
+     "upper": 40,
+     "units": "deg_C"
+    },
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"Temp ranges from -10 to 40 degrees\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "heat_sources": {
+    "status": "unknown",
+    "reason": "not stated by the user",
+    "question": "Q-020"
+   },
+   "moisture": {
+    "status": "known",
+    "value": "Wet with dew or frost during night sessions.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"Dew/frost, packed by day\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "chemicals": {
+    "status": "unknown",
+    "reason": "not stated by the user",
+    "question": "Q-020"
+   },
+   "uv": {
+    "status": "known",
+    "value": "Night use only; packed away during daylight, so daylight UV exposure is limited to setup and teardown.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"Dew/frost, packed by day\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "corrosion": {
+    "status": "known",
+    "value": "Dew and frost condensation on any metal hardware; no other corrosive agent stated.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"Dew/frost, packed by day\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   }
+  },
+  "loads": [
+   {
+    "id": "harness_weight",
+    "kind": "sustained",
+    "magnitude": {
+     "status": "known",
+     "value": {
+      "lower": 3,
+      "upper": 20,
+      "units": "N"
+     },
+     "sources": [
+      {
+       "kind": "estimate",
+       "reference": "Harness weight estimate for bundled 5.5x2.1 mm (5521) DC power cables",
+       "reason": "The user does not know the mass and asked for an estimate based on typical 5521 DC power cable. Upper bound: the whole ~3 m harness at up to ~0.65 kg/m hangs from the holder; lower bound: about 1 m of lighter bundle. No supplier mass is sourced.",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "estimate",
+     "uncertainty": {
+      "lower": 3,
+      "upper": 20,
+      "note": "Unsourced estimate; replace with a measured harness mass (ASM-001)."
+     },
+     "assumption": "ASM-001"
+    },
+    "direction": [
+     0,
+     0,
+     -1
+    ],
+    "application": {
+     "product": true
+    },
+    "note": "Gravity on the harness, in the assembly frame with +Z up."
+   },
+   {
+    "id": "harness_snag_pull",
+    "kind": "impact",
+    "magnitude": {
+     "status": "known",
+     "value": {
+      "lower": 20,
+      "upper": 45,
+      "units": "N"
+     },
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "SPECIFY direction: \"this should be for a generic setup, it should cover any mount ... any serious strain causes a drop\"",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared",
+     "note": "Design cap, not a measured pull. Only the drop tie tab releases, at its class force (20/30/45 N); OTA-side strain relief is the user's own (DR-010)."
+    },
+    "direction": [
+     0,
+     0,
+     -1
+    ],
+    "application": {
+     "product": true
+    },
+    "note": "Pull along the harness if it catches during a slew; direction is a placeholder until the routing is laid out."
+   }
+  ],
+  "motion": {
+   "speed": {
+    "status": "known",
+    "value": {
+     "lower": 1.25,
+     "upper": 1.667,
+     "units": "rpm"
+    },
+    "sources": [
+     {
+      "kind": "datasheet",
+      "reference": "Sky-Watcher Wave 150i user manual 2024-09-01",
+      "url": "https://inter-static.skywatcher.com/downloads/wave150i_usermanual_20240901.pdf",
+      "accessed": "2026-11-23",
+      "locator": "p14 specifications: max slew 7.5 deg/s"
+     },
+     {
+      "kind": "supplier",
+      "reference": "Sky-Watcher Wave 150i product page",
+      "url": "https://www.skywatcher.com/product/wave-150i/",
+      "accessed": "2026-11-23",
+      "locator": "\"2400x (10\u00ba/second)\""
+     }
+    ],
+    "basis": "supplier_typical",
+    "note": "Max slew 7.5 deg/s (manual) to 10 deg/s (product page), the sources disagree; the record unit set has no deg/s, so it is stated in rpm."
+   },
+   "range": {
+    "status": "known",
+    "value": {
+     "lower": -15,
+     "upper": 70,
+     "units": "deg"
+    },
+    "sources": [
+     {
+      "kind": "decision",
+      "reference": "DR-009 compact gimbal pendulum: hinge range for latitudes of 20 deg and above and tracking up to 15 deg past the meridian",
+      "decision": "DR-009"
+     }
+    ],
+    "basis": "calculated",
+    "decision": "DR-009",
+    "note": "Hinge (J-002) range; the swivel (J-001) is continuous, so any RA position and any meridian flip is covered. Mount-specific SynScan limits are not needed."
+   },
+   "duty_cycle": {
+    "status": "unknown",
+    "reason": "sessions per year and flips per session not stated",
+    "question": "Q-019"
+   },
+   "friction": {
+    "status": "known",
+    "value": "The holder itself does not move relative to its mount point; the harness flexes and may move relative to the holder.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"The device itself has no motion but the cable would obviously be moving.\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "wear": {
+    "status": "known",
+    "value": "No sliding of the bundle in the holder (firm hold); the bundle only flexes where it leaves the tie tab (dovetail guide dropped, DR-010).",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "SPECIFY answer to Q-015: \"Firm hold + strain relief\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "service_life": {
+    "status": "unknown",
+    "reason": "user said \"Years\"; no number of years or sessions stated",
+    "question": "Q-019"
+   }
+  },
+  "accuracy": {
+   "tolerance": {
+    "status": "known",
+    "value": "No precision fit needed beyond secure attachment to the mount point.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"relatively straightforward, as long as it can attach to something\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "repeatability": {
+    "status": "not_applicable",
+    "reason": "user: accuracy needs are only secure attachment; no repeatable positioning needed"
+   },
+   "surface_finish": {
+    "status": "not_applicable",
+    "reason": "user: accuracy needs are only secure attachment; no cosmetic finish requirement stated"
+   },
+   "dimensional_stability": {
+    "status": "known",
+    "value": "Must keep its grip on the mount point and on the harness across -10 to 40 deg C.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND accuracy and temperature answers",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   }
+  },
+  "consequences": {
+   "failure": {
+    "status": "known",
+    "value": "If the holder fails, the harness drops and can snag during a slew or meridian flip.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"if it fails the cable would drop down and could potentially snag\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "severity": {
+    "status": "known",
+    "value": "major",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: snag consequence \"Major\" (could yank the power box or OTA, pull connectors, or stall/tip the setup)",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "forbidden_outcomes": {
+    "status": "known",
+    "value": [
+     "The harness snags on the tripod, mount or OTA during a slew or meridian flip.",
+     "The harness drops under normal operating loads (its weight, slews, flips).",
+     "The shaft anchor itself comes off the shaft.",
+     "A serious snag pull reaches the OTA, mount or connectors instead of releasing the cradle."
+    ],
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND brief and failure answer",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     },
+     {
+      "kind": "user",
+      "reference": "SPECIFY direction: \"this should be for a generic setup, it should cover any mount ... any serious strain causes a drop\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared",
+    "note": "The user accepts a controlled drop under serious strain (DR-003); a drop under normal loads stays forbidden."
+   },
+   "standards": {
+    "status": "not_applicable",
+    "reason": "user: hobby use; no budget, deadline or standards constraints apply"
+   },
+   "supervision": {
+    "status": "known",
+    "value": "Meridian flips run both attended and unattended (automatic flips); the design must assume nobody watches a flip.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"Both, varies\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "approval_authority": {
+    "status": "known",
+    "value": "The user (project owner) approves every gate.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "cad-flow session",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   }
+  },
+  "logistics": {
+   "quantity": {
+    "status": "known",
+    "value": {
+     "value": 1,
+     "units": "count"
+    },
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"Quantity: 1 for now\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "budget": {
+    "status": "not_applicable",
+    "reason": "user: hobby use; no budget cap"
+   },
+   "lead_time": {
+    "status": "not_applicable",
+    "reason": "user: hobby use; no deadline"
+   },
+   "maintenance": {
+    "status": "unknown",
+    "reason": "not stated by the user",
+    "question": "Q-019"
+   },
+   "repair": {
+    "status": "unknown",
+    "reason": "not stated by the user",
+    "question": "Q-019"
+   }
+  },
+  "capability": {
+   "equipment": [
+    "bambu_h2d_owner"
+   ],
+   "operator": {
+    "status": "known",
+    "value": "The user operates their own Bambu Lab H2D.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"H2D printer, all standard materials available including CF/GF ASA and ABS\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "outsourcing": {
+    "status": "known",
+    "value": "Purchased off-the-shelf hardware (screws, knobs, rubber, metal clamp rings) is acceptable.",
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"Years; buy parts OK\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   }
+  },
+  "release_scope": {
+   "purpose": {
+    "status": "known",
+    "value": "CAD-only release (STEP AP242, drawings, EBOM, verification, docs) of a harness holder for personal end use.",
+    "sources": [
+     {
+      "kind": "policy",
+      "reference": "cad-flow release endpoint",
+      "origin": "cad-flow plugin",
+      "document": "cad-flow/references/flow.md"
+     },
+     {
+      "kind": "user",
+      "reference": "GROUND answer: \"Working production item\"",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "operating_limits": {
+    "status": "known",
+    "value": [
+     "Operating temperature -10 to 40 deg C.",
+     "Dew and frost exposure during night sessions.",
+     "Counterweight at least 95 mm from the mount face for classes S and M (L1 sweep, about 4.8 mm to the 25 mm bundle stub at the +70 deg hinge limit, DR-009)."
+    ],
+    "sources": [
+     {
+      "kind": "user",
+      "reference": "GROUND temperature and exposure answers",
+      "origin": "user (project owner)",
+      "date": "2026-11-23"
+     }
+    ],
+    "basis": "user_declared"
+   },
+   "exclusions": {
+    "status": "known",
+    "value": [
+     "OTA-side strain relief between the power box and the Dec axis is not supplied; users fit their own (DR-010).",
+     "Tracking more than 15 deg past the meridian before a flip (DR-009).",
+     "Size class L (36 to 50 mm shafts, 6813 bearing) is deferred to a later release (DR-015)."
+    ],
+    "sources": [
+     {
+      "kind": "decision",
+      "reference": "DR-009 compact pendulum; DR-010 drop the dovetail guide",
+      "decision": "DR-010"
+     },
+     {
+      "kind": "decision",
+      "reference": "DR-015 class M on a 6810, class L deferred",
+      "decision": "DR-015"
+     }
+    ],
+    "basis": "user_declared"
+   }
+  },
+  "evidence_policy": {
+   "decision": "DR-016",
+   "obligations": [
+    {
+     "requirement": "REQ-001",
+     "level": "simulation_supported",
+     "note": "Joint sweep of the anchor, tab and bundle stub over the gimbal range; the flip trial with the real harness is a check before use."
+    },
+    {
+     "requirement": "REQ-002",
+     "level": "simulation_supported",
+     "note": "FEA of the clamp hub at L4; the shaft slip test is a check before use."
+    },
+    {
+     "requirement": "REQ-002",
+     "level": "cad_valid",
+     "note": "Collar bore, TPU ring and sleeve geometry per class."
+    },
+    {
+     "requirement": "REQ-003",
+     "level": "cad_valid",
+     "note": "Tie path check on the built tab for 10 to 35 mm bundles; the pull test is a check before use."
+    },
+    {
+     "requirement": "REQ-004",
+     "level": "process_planned",
+     "note": "Assembly operations with tools and access in assembly.yaml."
+    },
+    {
+     "requirement": "REQ-005",
+     "level": "process_planned",
+     "note": "Material families and FDM route recorded for -10 to 40 deg C; no material property is claimed."
+    },
+    {
+     "requirement": "REQ-006",
+     "level": "cad_valid",
+     "note": "Inspection of the record: no part uses the mount power path."
+    },
+    {
+     "requirement": "REQ-007",
+     "level": "cad_valid",
+     "note": "Magnet count, gap and shim per class from supplier data; the release-force pull test is a check before use."
+    },
+    {
+     "requirement": "REQ-008",
+     "level": "geometrically_manufacturable",
+     "note": "Each class S and M part passes the form check at its ends and middle."
+    },
+    {
+     "requirement": "REQ-008",
+     "level": "cad_valid",
+     "note": "Class S and M regenerate and assemble without interference."
+    },
+    {
+     "requirement": "REQ-009",
+     "level": "simulation_supported",
+     "note": "Full joint sweep of both classes; the plumb test is a check before use."
+    }
+   ]
+  }
+ },
+ "general_tolerance": "ISO 2768-m"
+}

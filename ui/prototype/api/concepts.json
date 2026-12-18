@@ -1,0 +1,1544 @@
+{
+ "study": "study-clamp-concepts",
+ "images": [
+  "/data/concepts/concept-A-single-knob.png",
+  "/data/concepts/concept-B-cam-lever.png",
+  "/data/concepts/concept-C-cam-pawl.png",
+  "/data/concepts/concept-D-clamp-collar.png",
+  "/data/concepts/concept-E-collet.png",
+  "/data/concepts/concept-F-strap.png"
+ ],
+ "scoring": [
+  {
+   "criterion": "Axial grip, REQ-002 (hold / 90 N at mu 0.2 wet)",
+   "weight": "15",
+   "A One large knob + rocker shoe": "5",
+   "D Bought clamp collar in a printed pocket": "5",
+   "B Over-centre cam lever + size dial": "4",
+   "F TPU ladder strap + over-centre buckle": "4",
+   "C Self-locking cam pawl (one-way)": "3",
+   "E Collet with a captive twist ring": "2"
+  },
+  {
+   "criterion": "Rocking and rotation, REQ-002",
+   "weight": "10",
+   "A One large knob + rocker shoe": "5",
+   "D Bought clamp collar in a printed pocket": "4",
+   "B Over-centre cam lever + size dial": "4",
+   "F TPU ladder strap + over-centre buckle": "3",
+   "C Self-locking cam pawl (one-way)": "2",
+   "E Collet with a captive twist ring": "4"
+  },
+  {
+   "criterion": "Frost and dew, REQ-005 (mu 0.1 frost, ice in mechanisms, cold TPU)",
+   "weight": "10",
+   "A One large knob + rocker shoe": "4",
+   "D Bought clamp collar in a printed pocket": "5",
+   "B Over-centre cam lever + size dial": "3",
+   "F TPU ladder strap + over-centre buckle": "2",
+   "C Self-locking cam pawl (one-way)": "2",
+   "E Collet with a captive twist ring": "3"
+  },
+  {
+   "criterion": "Size range of a class without per-size parts, REQ-008",
+   "weight": "10",
+   "A One large knob + rocker shoe": "4",
+   "D Bought clamp collar in a printed pocket": "2",
+   "B Over-centre cam lever + size dial": "4",
+   "F TPU ladder strap + over-centre buckle": "5",
+   "C Self-locking cam pawl (one-way)": "2",
+   "E Collet with a captive twist ring": "2"
+  },
+  {
+   "criterion": "Fitting by hand or hex key, with gloves, REQ-004",
+   "weight": "10",
+   "A One large knob + rocker shoe": "3",
+   "D Bought clamp collar in a printed pocket": "3",
+   "B Over-centre cam lever + size dial": "5",
+   "F TPU ladder strap + over-centre buckle": "3",
+   "C Self-locking cam pawl (one-way)": "5",
+   "E Collet with a captive twist ring": "4"
+  },
+  {
+   "criterion": "Fits the hub: 30.5 mm to the ring, gap to the mount face, cradle sweep radius",
+   "weight": "10",
+   "A One large knob + rocker shoe": "3",
+   "D Bought clamp collar in a printed pocket": "5",
+   "B Over-centre cam lever + size dial": "3",
+   "F TPU ladder strap + over-centre buckle": "4",
+   "C Self-locking cam pawl (one-way)": "4",
+   "E Collet with a captive twist ring": "3"
+  },
+  {
+   "criterion": "Creep of printed parts under the sustained clamp",
+   "weight": "10",
+   "A One large knob + rocker shoe": "3",
+   "D Bought clamp collar in a printed pocket": "5",
+   "B Over-centre cam lever + size dial": "4",
+   "F TPU ladder strap + over-centre buckle": "3",
+   "C Self-locking cam pawl (one-way)": "5",
+   "E Collet with a captive twist ring": "3"
+  },
+  {
+   "criterion": "Printability, ASA on the H2D with a 0.4 mm nozzle",
+   "weight": "5",
+   "A One large knob + rocker shoe": "5",
+   "D Bought clamp collar in a printed pocket": "5",
+   "B Over-centre cam lever + size dial": "4",
+   "F TPU ladder strap + over-centre buckle": "3",
+   "C Self-locking cam pawl (one-way)": "4",
+   "E Collet with a captive twist ring": "4"
+  },
+  {
+   "criterion": "Part count and complexity",
+   "weight": "10",
+   "A One large knob + rocker shoe": "5",
+   "D Bought clamp collar in a printed pocket": "4",
+   "B Over-centre cam lever + size dial": "2",
+   "F TPU ladder strap + over-centre buckle": "4",
+   "C Self-locking cam pawl (one-way)": "4",
+   "E Collet with a captive twist ring": "2"
+  },
+  {
+   "criterion": "Size of the record change and design risk",
+   "weight": "10",
+   "A One large knob + rocker shoe": "4",
+   "D Bought clamp collar in a printed pocket": "2",
+   "B Over-centre cam lever + size dial": "3",
+   "F TPU ladder strap + over-centre buckle": "3",
+   "C Self-locking cam pawl (one-way)": "1",
+   "E Collet with a captive twist ring": "2"
+  },
+  {
+   "criterion": "total",
+   "weight": "100",
+   "A One large knob + rocker shoe": "82.0",
+   "D Bought clamp collar in a printed pocket": "80.0",
+   "B Over-centre cam lever + size dial": "72.0",
+   "F TPU ladder strap + over-centre buckle": "69.0",
+   "C Self-locking cam pawl (one-way)": "63.0",
+   "E Collet with a captive twist ring": "56.0"
+  }
+ ],
+ "handoff": {
+  "format": "cad.concept-handoff",
+  "version": 1,
+  "units": "mm",
+  "scene": {
+   "id": "gem-harness-anchor",
+   "title": "GEM harness anchor",
+   "file": "gem-harness-anchor.scene.json",
+   "sha256": "491dc2a4e788f65c5c77f87593c1334b48e3727e25a9170c6d932c7c3b578f4b"
+  },
+  "variant": {
+   "id": "swivel",
+   "label": "D \u00b7 Shaft-root swivel",
+   "params": {
+    "swivel": true,
+    "swivel_range_deg": 360,
+    "shaft_length_used_mm": 46,
+    "shaft_diameter_range_mm": "18-32 parametric (reference 20)",
+    "shaft_bore": "parametric; TPU ring sized per shaft diameter",
+    "clamp_od_mm": 46,
+    "clamp_length_mm": 30,
+    "bundle_od_mm": 25,
+    "bundle_range_mm": "10-35",
+    "opens_around_bundle": true,
+    "release_mechanism": "magnetic, coated pot magnet pairs on both sides (proposal)",
+    "release_coupling": "2 magnet-to-magnet pairs, opposite polarity, cone seat; 30 N class",
+    "release_force_n_nominal": 30,
+    "release_force_classes_n": "20/30/45",
+    "release_reset": "by hand",
+    "guide_release_force_n": 45,
+    "guide_release_order": "second, after the 30 N shaft cradle",
+    "guide_attachment": "strap, any bar 44-76 mm",
+    "printed_parts": 10,
+    "printed_parts_breakdown": "ASA: collar halves x2, swivel ring halves x2 (seat integral), cradle, guide body (seat integral), guide clip; TPU: shaft ring, cradle liner, guide liner",
+    "bought_parts": "2 straps; 8 coated pot magnets (4 pairs); hex-key collar screws (not modelled)",
+    "material_proposal": "generic ASA (asa_generic_fdm) printed parts; TPU 95A ring and liner; bought straps; proposals, unverified"
+   },
+   "summary": "Generic split TPU-lined collar at the shaft root carries a free swivel ring; the strapped cradle couples to it by 2 opposite-polarity magnet pairs in a shallow cone seat and drops at about 30 N; a strap-on dovetail guide clip drops second at 45 N; both reset by hand."
+  },
+  "nodes": [
+   {
+    "id": "shaft-setup",
+    "kind": "group",
+    "label": "Counterweight shaft, generic",
+    "path": "shaft-setup",
+    "parent": null,
+    "children": [
+     "mount-face",
+     "cw-shaft",
+     "counterweight",
+     "harness-in",
+     "harness-drop",
+     "shaft-anchor",
+     "harness-guide"
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     90.0
+    ],
+    "envelope": {
+     "min": [
+      -55.0,
+      -149.0,
+      -413.369
+     ],
+     "max": [
+      97.648,
+      320.0,
+      80.0
+     ],
+     "size": [
+      152.648,
+      469.0,
+      493.369
+     ]
+    }
+   },
+   {
+    "id": "mount-face",
+    "kind": "part",
+    "label": "Mount body face (reference)",
+    "path": "shaft-setup/mount-face",
+    "parent": "shaft-setup",
+    "children": [],
+    "position": [
+     0.0,
+     95.0,
+     0.0
+    ],
+    "rotation": [
+     90.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -55.0,
+      -55.0,
+      -5.0
+     ],
+     "max": [
+      55.0,
+      55.0,
+      5.0
+     ],
+     "size": [
+      110.0,
+      110.0,
+      10.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 55,
+     "height": 10
+    }
+   },
+   {
+    "id": "cw-shaft",
+    "kind": "part",
+    "label": "Shaft \u00d820 ref (18-32 parametric)",
+    "path": "shaft-setup/cw-shaft",
+    "parent": "shaft-setup",
+    "children": [],
+    "position": [
+     0.0,
+     210.0,
+     0.0
+    ],
+    "rotation": [
+     90.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -10.0,
+      -10.0,
+      -110.0
+     ],
+     "max": [
+      10.0,
+      10.0,
+      110.0
+     ],
+     "size": [
+      20.0,
+      20.0,
+      220.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 10,
+     "height": 220
+    }
+   },
+   {
+    "id": "counterweight",
+    "kind": "part",
+    "label": "Counterweight (reference)",
+    "path": "shaft-setup/counterweight",
+    "parent": "shaft-setup",
+    "children": [],
+    "position": [
+     0.0,
+     285.0,
+     0.0
+    ],
+    "rotation": [
+     90.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -55.0,
+      -55.0,
+      -35.0
+     ],
+     "max": [
+      55.0,
+      55.0,
+      35.0
+     ],
+     "size": [
+      110.0,
+      110.0,
+      70.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 55,
+     "height": 70
+    }
+   },
+   {
+    "id": "harness-in",
+    "kind": "part",
+    "label": "Harness from the OTA side",
+    "path": "shaft-setup/harness-in",
+    "parent": "shaft-setup",
+    "children": [],
+    "position": [
+     40.0,
+     92.5,
+     -67.5
+    ],
+    "rotation": [
+     -68.96,
+     -48.96,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -12.5,
+      -12.5,
+      -65.55
+     ],
+     "max": [
+      12.5,
+      12.5,
+      65.55
+     ],
+     "size": [
+      25.0,
+      25.0,
+      131.1
+     ]
+    },
+    "shape": {
+     "type": "capsule",
+     "radius": 12.5,
+     "height": 131.1
+    }
+   },
+   {
+    "id": "harness-drop",
+    "kind": "part",
+    "label": "Harness drop to battery",
+    "path": "shaft-setup/harness-drop",
+    "parent": "shaft-setup",
+    "children": [],
+    "position": [
+     0.0,
+     137.5,
+     -227.5
+    ],
+    "rotation": [
+     4.14,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -12.5,
+      -12.5,
+      -185.45
+     ],
+     "max": [
+      12.5,
+      12.5,
+      185.45
+     ],
+     "size": [
+      25.0,
+      25.0,
+      370.9
+     ]
+    },
+    "shape": {
+     "type": "capsule",
+     "radius": 12.5,
+     "height": 370.9
+    }
+   },
+   {
+    "id": "shaft-anchor",
+    "kind": "group",
+    "label": "Shaft anchor at shaft root",
+    "path": "shaft-setup/shaft-anchor",
+    "parent": "shaft-setup",
+    "children": [
+     "tpu-ring",
+     "shaft-clamp",
+     "swivel"
+    ],
+    "position": [
+     0.0,
+     125.0,
+     0.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -29.0,
+      -21.0,
+      -69.5
+     ],
+     "max": [
+      29.0,
+      21.0,
+      29.0
+     ],
+     "size": [
+      58.0,
+      42.0,
+      98.5
+     ]
+    }
+   },
+   {
+    "id": "tpu-ring",
+    "kind": "part",
+    "label": "TPU 95A split compression ring",
+    "path": "shaft-setup/shaft-anchor/tpu-ring",
+    "parent": "shaft-anchor",
+    "children": [],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rotation": [
+     90.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -13.0,
+      -13.0,
+      -17.0
+     ],
+     "max": [
+      13.0,
+      13.0,
+      17.0
+     ],
+     "size": [
+      26.0,
+      26.0,
+      34.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 13,
+     "height": 34
+    }
+   },
+   {
+    "id": "shaft-clamp",
+    "kind": "part",
+    "label": "Clamshell collar \u00d846 x 30, hex screws",
+    "path": "shaft-setup/shaft-anchor/shaft-clamp",
+    "parent": "shaft-anchor",
+    "children": [],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rotation": [
+     90.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -23.0,
+      -23.0,
+      -15.0
+     ],
+     "max": [
+      23.0,
+      23.0,
+      15.0
+     ],
+     "size": [
+      46.0,
+      46.0,
+      30.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 23,
+     "height": 30
+    }
+   },
+   {
+    "id": "swivel",
+    "kind": "group",
+    "label": "Swivel (turns freely about the shaft)",
+    "path": "shaft-setup/shaft-anchor/swivel",
+    "parent": "shaft-anchor",
+    "children": [
+     "swivel-ring",
+     "release-seat",
+     "release-striker-1",
+     "release-striker-2",
+     "drop-cradle"
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -29.0,
+      -21.0,
+      -69.5
+     ],
+     "max": [
+      29.0,
+      21.0,
+      29.0
+     ],
+     "size": [
+      58.0,
+      42.0,
+      98.5
+     ]
+    }
+   },
+   {
+    "id": "swivel-ring",
+    "kind": "part",
+    "label": "Split swivel ring on collar journal",
+    "path": "shaft-setup/shaft-anchor/swivel/swivel-ring",
+    "parent": "swivel",
+    "children": [],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rotation": [
+     90.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -29.0,
+      -29.0,
+      -8.0
+     ],
+     "max": [
+      29.0,
+      29.0,
+      8.0
+     ],
+     "size": [
+      58.0,
+      58.0,
+      16.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 29,
+     "height": 16
+    }
+   },
+   {
+    "id": "release-seat",
+    "kind": "part",
+    "label": "Shallow cone seat (approx.)",
+    "path": "shaft-setup/shaft-anchor/swivel/release-seat",
+    "parent": "swivel",
+    "children": [],
+    "position": [
+     0.0,
+     0.0,
+     -27.5
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -18.0,
+      -18.0,
+      -3.5
+     ],
+     "max": [
+      18.0,
+      18.0,
+      3.5
+     ],
+     "size": [
+      36.0,
+      36.0,
+      7.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 18,
+     "height": 7
+    }
+   },
+   {
+    "id": "release-striker-1",
+    "kind": "part",
+    "label": "Anchor magnet 1, pair with cradle magnet",
+    "path": "shaft-setup/shaft-anchor/swivel/release-striker-1",
+    "parent": "swivel",
+    "children": [],
+    "position": [
+     9.0,
+     0.0,
+     -28.5
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -8.0,
+      -8.0,
+      -2.5
+     ],
+     "max": [
+      8.0,
+      8.0,
+      2.5
+     ],
+     "size": [
+      16.0,
+      16.0,
+      5.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 8,
+     "height": 5
+    }
+   },
+   {
+    "id": "release-striker-2",
+    "kind": "part",
+    "label": "Anchor magnet 2, pair with cradle magnet",
+    "path": "shaft-setup/shaft-anchor/swivel/release-striker-2",
+    "parent": "swivel",
+    "children": [],
+    "position": [
+     -9.0,
+     0.0,
+     -28.5
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -8.0,
+      -8.0,
+      -2.5
+     ],
+     "max": [
+      8.0,
+      8.0,
+      2.5
+     ],
+     "size": [
+      16.0,
+      16.0,
+      5.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 8,
+     "height": 5
+    }
+   },
+   {
+    "id": "drop-cradle",
+    "kind": "group",
+    "label": "Drop cradle (releases at cone seat)",
+    "path": "shaft-setup/shaft-anchor/swivel/drop-cradle",
+    "parent": "swivel",
+    "children": [
+     "anchor-cradle",
+     "cradle-liner",
+     "cradle-strap",
+     "release-magnet-1",
+     "release-magnet-2"
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -24.0,
+      -21.0,
+      -69.5
+     ],
+     "max": [
+      24.0,
+      21.0,
+      -31.0
+     ],
+     "size": [
+      48.0,
+      42.0,
+      38.5
+     ]
+    }
+   },
+   {
+    "id": "anchor-cradle",
+    "kind": "part",
+    "label": "Cradle 10-35 mm, opens downward",
+    "path": "shaft-setup/shaft-anchor/swivel/drop-cradle/anchor-cradle",
+    "parent": "drop-cradle",
+    "children": [],
+    "position": [
+     0.0,
+     0.0,
+     -43.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -24.0,
+      -18.0,
+      -12.0
+     ],
+     "max": [
+      24.0,
+      18.0,
+      12.0
+     ],
+     "size": [
+      48.0,
+      36.0,
+      24.0
+     ]
+    },
+    "shape": {
+     "type": "box",
+     "size": [
+      48,
+      36,
+      24
+     ]
+    }
+   },
+   {
+    "id": "cradle-liner",
+    "kind": "part",
+    "label": "TPU cradle liner with flared exit lips",
+    "path": "shaft-setup/shaft-anchor/swivel/drop-cradle/cradle-liner",
+    "parent": "drop-cradle",
+    "children": [],
+    "position": [
+     0.0,
+     0.0,
+     -47.75
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -20.0,
+      -21.0,
+      -7.25
+     ],
+     "max": [
+      20.0,
+      21.0,
+      7.25
+     ],
+     "size": [
+      40.0,
+      42.0,
+      14.5
+     ]
+    },
+    "shape": {
+     "type": "box",
+     "size": [
+      40,
+      42,
+      14.5
+     ]
+    }
+   },
+   {
+    "id": "cradle-strap",
+    "kind": "part",
+    "label": "Bought strap around bundle",
+    "path": "shaft-setup/shaft-anchor/swivel/drop-cradle/cradle-strap",
+    "parent": "drop-cradle",
+    "children": [],
+    "position": [
+     0.0,
+     0.0,
+     -55.0
+    ],
+    "rotation": [
+     90.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -14.5,
+      -14.5,
+      -10.0
+     ],
+     "max": [
+      14.5,
+      14.5,
+      10.0
+     ],
+     "size": [
+      29.0,
+      29.0,
+      20.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 14.5,
+     "height": 20
+    }
+   },
+   {
+    "id": "release-magnet-1",
+    "kind": "part",
+    "label": "Coated pot magnet ~\u00d816 x 7 (bought)",
+    "path": "shaft-setup/shaft-anchor/swivel/drop-cradle/release-magnet-1",
+    "parent": "drop-cradle",
+    "children": [],
+    "position": [
+     9.0,
+     0.0,
+     -34.5
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -8.0,
+      -8.0,
+      -3.5
+     ],
+     "max": [
+      8.0,
+      8.0,
+      3.5
+     ],
+     "size": [
+      16.0,
+      16.0,
+      7.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 8,
+     "height": 7
+    }
+   },
+   {
+    "id": "release-magnet-2",
+    "kind": "part",
+    "label": "Coated pot magnet ~\u00d816 x 7 (bought)",
+    "path": "shaft-setup/shaft-anchor/swivel/drop-cradle/release-magnet-2",
+    "parent": "drop-cradle",
+    "children": [],
+    "position": [
+     -9.0,
+     0.0,
+     -34.5
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -8.0,
+      -8.0,
+      -3.5
+     ],
+     "max": [
+      8.0,
+      8.0,
+      3.5
+     ],
+     "size": [
+      16.0,
+      16.0,
+      7.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 8,
+     "height": 7
+    }
+   },
+   {
+    "id": "harness-guide",
+    "kind": "group",
+    "label": "Dovetail harness guide (display)",
+    "path": "shaft-setup/harness-guide",
+    "parent": "shaft-setup",
+    "children": [
+     "dovetail-bar-ref",
+     "dovetail-guide",
+     "guide-strap",
+     "guide-seat",
+     "guide-magnet-3",
+     "guide-magnet-4",
+     "guide-clip",
+     "guide-bundle-stub"
+    ],
+    "position": [
+     0.0,
+     -120.0,
+     0.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -24.0,
+      -29.0,
+      -80.0
+     ],
+     "max": [
+      80.0,
+      61.0,
+      80.0
+     ],
+     "size": [
+      104.0,
+      90.0,
+      160.0
+     ]
+    }
+   },
+   {
+    "id": "dovetail-bar-ref",
+    "kind": "part",
+    "label": "Dovetail bar ref (Vixen 44/Losmandy 76)",
+    "path": "shaft-setup/harness-guide/dovetail-bar-ref",
+    "parent": "harness-guide",
+    "children": [],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -22.0,
+      -8.0,
+      -80.0
+     ],
+     "max": [
+      22.0,
+      8.0,
+      80.0
+     ],
+     "size": [
+      44.0,
+      16.0,
+      160.0
+     ]
+    },
+    "shape": {
+     "type": "box",
+     "size": [
+      44,
+      16,
+      160
+     ]
+    }
+   },
+   {
+    "id": "dovetail-guide",
+    "kind": "part",
+    "label": "Guide body, strapped across bar",
+    "path": "shaft-setup/harness-guide/dovetail-guide",
+    "parent": "harness-guide",
+    "children": [],
+    "position": [
+     10.0,
+     16.0,
+     40.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -30.0,
+      -8.0,
+      -20.0
+     ],
+     "max": [
+      30.0,
+      8.0,
+      20.0
+     ],
+     "size": [
+      60.0,
+      16.0,
+      40.0
+     ]
+    },
+    "shape": {
+     "type": "box",
+     "size": [
+      60,
+      16,
+      40
+     ]
+    }
+   },
+   {
+    "id": "guide-strap",
+    "kind": "part",
+    "label": "Bought strap around bar, bars 44-76 mm",
+    "path": "shaft-setup/harness-guide/guide-strap",
+    "parent": "harness-guide",
+    "children": [],
+    "position": [
+     0.0,
+     8.0,
+     40.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -24.0,
+      -18.0,
+      -12.5
+     ],
+     "max": [
+      24.0,
+      18.0,
+      12.5
+     ],
+     "size": [
+      48.0,
+      36.0,
+      25.0
+     ]
+    },
+    "shape": {
+     "type": "box",
+     "size": [
+      48,
+      36,
+      25
+     ]
+    }
+   },
+   {
+    "id": "guide-seat",
+    "kind": "part",
+    "label": "Shallow cone seat (approx.)",
+    "path": "shaft-setup/harness-guide/guide-seat",
+    "parent": "harness-guide",
+    "children": [],
+    "position": [
+     42.5,
+     16.0,
+     40.0
+    ],
+    "rotation": [
+     0.0,
+     90.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -19.0,
+      -19.0,
+      -2.5
+     ],
+     "max": [
+      19.0,
+      19.0,
+      2.5
+     ],
+     "size": [
+      38.0,
+      38.0,
+      5.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 19,
+     "height": 5
+    }
+   },
+   {
+    "id": "guide-magnet-3",
+    "kind": "part",
+    "label": "Body magnet 3, pair with clip magnet",
+    "path": "shaft-setup/harness-guide/guide-magnet-3",
+    "parent": "harness-guide",
+    "children": [],
+    "position": [
+     42.5,
+     16.0,
+     30.0
+    ],
+    "rotation": [
+     0.0,
+     90.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -8.0,
+      -8.0,
+      -2.5
+     ],
+     "max": [
+      8.0,
+      8.0,
+      2.5
+     ],
+     "size": [
+      16.0,
+      16.0,
+      5.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 8,
+     "height": 5
+    }
+   },
+   {
+    "id": "guide-magnet-4",
+    "kind": "part",
+    "label": "Body magnet 4, pair with clip magnet",
+    "path": "shaft-setup/harness-guide/guide-magnet-4",
+    "parent": "harness-guide",
+    "children": [],
+    "position": [
+     42.5,
+     16.0,
+     50.0
+    ],
+    "rotation": [
+     0.0,
+     90.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -8.0,
+      -8.0,
+      -2.5
+     ],
+     "max": [
+      8.0,
+      8.0,
+      2.5
+     ],
+     "size": [
+      16.0,
+      16.0,
+      5.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 8,
+     "height": 5
+    }
+   },
+   {
+    "id": "guide-clip",
+    "kind": "group",
+    "label": "Guide clip, drops at 45 N",
+    "path": "shaft-setup/harness-guide/guide-clip",
+    "parent": "harness-guide",
+    "children": [
+     "bundle-clip",
+     "guide-liner",
+     "guide-magnet-1",
+     "guide-magnet-2"
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      45.0,
+      -2.0,
+      16.0
+     ],
+     "max": [
+      72.0,
+      34.0,
+      64.0
+     ],
+     "size": [
+      27.0,
+      36.0,
+      48.0
+     ]
+    }
+   },
+   {
+    "id": "bundle-clip",
+    "kind": "part",
+    "label": "Bundle clip 10-35 mm, flared exits",
+    "path": "shaft-setup/harness-guide/guide-clip/bundle-clip",
+    "parent": "guide-clip",
+    "children": [],
+    "position": [
+     56.25,
+     16.0,
+     40.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -11.25,
+      -15.0,
+      -24.0
+     ],
+     "max": [
+      11.25,
+      15.0,
+      24.0
+     ],
+     "size": [
+      22.5,
+      30.0,
+      48.0
+     ]
+    },
+    "shape": {
+     "type": "box",
+     "size": [
+      22.5,
+      30,
+      48
+     ]
+    }
+   },
+   {
+    "id": "guide-liner",
+    "kind": "part",
+    "label": "TPU guide liner, snap lips, flared exits",
+    "path": "shaft-setup/harness-guide/guide-clip/guide-liner",
+    "parent": "guide-clip",
+    "children": [],
+    "position": [
+     62.5,
+     16.0,
+     40.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -9.5,
+      -18.0,
+      -20.0
+     ],
+     "max": [
+      9.5,
+      18.0,
+      20.0
+     ],
+     "size": [
+      19.0,
+      36.0,
+      40.0
+     ]
+    },
+    "shape": {
+     "type": "box",
+     "size": [
+      19,
+      36,
+      40
+     ]
+    }
+   },
+   {
+    "id": "guide-magnet-1",
+    "kind": "part",
+    "label": "Clip magnet 1, coated pot ~\u00d816 x 5",
+    "path": "shaft-setup/harness-guide/guide-clip/guide-magnet-1",
+    "parent": "guide-clip",
+    "children": [],
+    "position": [
+     47.5,
+     16.0,
+     30.0
+    ],
+    "rotation": [
+     0.0,
+     90.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -8.0,
+      -8.0,
+      -2.5
+     ],
+     "max": [
+      8.0,
+      8.0,
+      2.5
+     ],
+     "size": [
+      16.0,
+      16.0,
+      5.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 8,
+     "height": 5
+    }
+   },
+   {
+    "id": "guide-magnet-2",
+    "kind": "part",
+    "label": "Clip magnet 2, coated pot ~\u00d816 x 5",
+    "path": "shaft-setup/harness-guide/guide-clip/guide-magnet-2",
+    "parent": "guide-clip",
+    "children": [],
+    "position": [
+     47.5,
+     16.0,
+     50.0
+    ],
+    "rotation": [
+     0.0,
+     90.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -8.0,
+      -8.0,
+      -2.5
+     ],
+     "max": [
+      8.0,
+      8.0,
+      2.5
+     ],
+     "size": [
+      16.0,
+      16.0,
+      5.0
+     ]
+    },
+    "shape": {
+     "type": "cylinder",
+     "radius": 8,
+     "height": 5
+    }
+   },
+   {
+    "id": "guide-bundle-stub",
+    "kind": "part",
+    "label": "Harness stub through clip",
+    "path": "shaft-setup/harness-guide/guide-bundle-stub",
+    "parent": "harness-guide",
+    "children": [],
+    "position": [
+     67.5,
+     16.0,
+     40.0
+    ],
+    "rotation": [
+     90.0,
+     0.0,
+     0.0
+    ],
+    "envelope": {
+     "min": [
+      -12.5,
+      -12.5,
+      -45.0
+     ],
+     "max": [
+      12.5,
+      12.5,
+      45.0
+     ],
+     "size": [
+      25.0,
+      25.0,
+      90.0
+     ]
+    },
+    "shape": {
+     "type": "capsule",
+     "radius": 12.5,
+     "height": 90
+    }
+   }
+  ],
+  "joints": [
+   {
+    "id": "swivel",
+    "label": "Swivel",
+    "type": "revolute",
+    "parent": "shaft-anchor",
+    "child": "swivel",
+    "axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "origin": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "min": -180,
+    "max": 180,
+    "nominal": 0,
+    "unit": "deg"
+   }
+  ],
+  "alternatives": [
+   {
+    "id": "fixed",
+    "label": "B \u00b7 Fixed shaft-root clamp",
+    "disposition": "not-chosen"
+   }
+  ]
+ }
+}

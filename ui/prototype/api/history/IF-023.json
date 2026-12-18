@@ -1,0 +1,238 @@
+{
+ "id": "IF-023",
+ "history": [
+  {
+   "version": "v12",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class S: the printed C-ring (GHA-0003) bore on the collar's groove root (GHA-0001 cring_groove), 38 H9/h9; the groove walls locate it axially (IF-012). Proposed by detail-bearing-s."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0003"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-006"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-006 snap-ring capture"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Seats the C-ring on the groove root so its face bears on the inner race"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "locating"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-005"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-023"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": null,
+     "to": "captured"
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": null,
+     "to": 1.4
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": null,
+     "to": "38 H9/h9"
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0003"
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": null,
+     "to": "ring_bore"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": null,
+     "to": "partial bore; both modelled at their MMC limit (38.000)"
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": null,
+     "to": "cring_groove"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-023-cring-seat"
+    }
+   ]
+  },
+  {
+   "version": "v16",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the printed C-ring (GHA-0003) bore on the collar's groove root (GHA-0001 cring_groove), 38 H9/h9; the groove walls locate it axially (IF-012). Proposed by detail-bearing-s.",
+     "to": "Class S: the printed C-ring (GHA-0003) bore on the collar's groove root (GHA-0001 cring_groove), both 37.4 +/-0.5 mm (DR-042 print band, no ISO class); the groove walls locate it axially (IF-012). The root went from 38 to 37.4 so the outboard groove wall that backs the ring stands 1.0 mm above it (0.5 mm at the worst print) below the 39.4 mm end land that the crush-rib journal needs."
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "38 H9/h9",
+     "to": "C-ring bore 37.4 +/-0.5 on groove root 37.4 +/-0.5: from 1.0 mm loose to 1.0 mm spread on the diameter"
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": "GHA-0003",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": "ring_bore",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.decision",
+     "from": null,
+     "to": "DR-042"
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.hole[0]",
+     "from": null,
+     "to": 36.9
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.hole[1]",
+     "from": null,
+     "to": 37.9
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.shaft[0]",
+     "from": null,
+     "to": 36.9
+    },
+    {
+     "path": "limits.locating_fit.limits_mm.shaft[1]",
+     "from": null,
+     "to": 37.9
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "partial bore; both modelled at their MMC limit (38.000)",
+     "to": "partial bore, modelled line to line with the root at 37.4. Spread, the ring grips the root and its OD grows by the spread; loose, it can sit up to 0.5 mm off centre. Either way its outboard face bears on the outboard groove wall between the root and the end land: at least 0.5 mm radially with the ring centred at the worst print (stack case if-023-cring-seat)."
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": null,
+     "to": "GHA-0003"
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": "GHA-0001",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": "cring_groove",
+     "to": null
+    }
+   ]
+  }
+ ]
+}

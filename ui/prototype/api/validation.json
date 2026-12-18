@@ -1,0 +1,1289 @@
+{
+ "files": [
+  {
+   "file": "hw/decisions/DR-001-intent-gate-shaft-root-anchor-with-dovetail-guide.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 23), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'source-gem-cable-routin"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-002-flow-profile.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 23)} is not valid under any of the given schemas"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-003-controlled-breakaway-and-generic-mount-scope.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 23), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'source-mount-interfaces"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-004-variant-gate-d-shaft-root-swivel.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 23), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'variant-swivel and vari"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-005-gimbal-cradle-and-firm-dovetail-clamp.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 23), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'source-release-magnets "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-006-snap-ring-capture-and-pinned-hinge.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 23), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'source-gimbal-joints re"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-007-ring-bearing-and-shaft-clamp-hub.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 23), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-008-heat-set-inserts-for-threaded-joints.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 23), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-009-compact-gimbal-pendulum.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-010-drop-the-dovetail-guide.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-011-thin-printed-coupling-shim-with-a-wall-waiver.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-012-shaft-size-classes-with-adapter-sleeves.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'source-shaft-sizes rese"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-013-class-s-on-a-6808-bearing.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-014-use-case-confirmed.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-015-class-m-on-a-6810-bearing-class-l-deferred.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-016-evidence-policy-cad-and-simulation-claims-only.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-017-provisional-layout-gate-on-v2.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'proposed', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'layout', 'to': 'parts'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-018-provisional-layout-gate-on-v2-voided.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'rejected', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'layout', 'to': 'parts'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-019-bought-tape-shim-replaces-the-printed-shim.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'cad-sourcing-researcher"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-020-provisional-layout-gate-on-v3.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'proposed', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'layout', 'to': 'parts'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-021-provisional-layout-gate-on-v3-voided.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'rejected', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'layout', 'to': 'parts'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-022-provisional-layout-gate-on-v4.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'proposed', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'layout', 'to': 'parts'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-023-unproved-between-sample-intervals-of-the-v4-sweep-accepted.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-024-layout-freeze-on-v4.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead'], 'gate': {'from': 'layou"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-025-bearing-outer-race-retained-by-a-printed-snap-in-plate.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'part-gimbal designer'],"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-026-magnets-bonded-in-epoxy.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'part-gimbal designer']}"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-027-provisional-parts-gate-on-v6.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'proposed', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'parts', 'to': 'detail'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-028-provisional-parts-gate-on-v6-voided.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'rejected', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'parts', 'to': 'detail'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-029-provisional-parts-gate-on-v7.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'proposed', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'parts', 'to': 'detail'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-030-provisional-parts-gate-on-v7-voided.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'rejected', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'parts', 'to': 'detail'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-031-provisional-parts-gate-on-v8.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'proposed', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'parts', 'to': 'detail'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-032-provisional-parts-gate-on-v8-voided.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'rejected', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'parts', 'to': 'detail'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-033-provisional-parts-gate-on-v9.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'proposed', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'parts', 'to': 'detail'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-034-provisional-parts-gate-on-v9-voided.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'rejected', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'parts', 'to': 'detail'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-035-provisional-parts-gate-on-v10.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'proposed', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['cad-flow lead'], 'gate': {'from': 'parts', 'to': 'detail'}} is not valid under "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-036-unproved-between-sample-intervals-of-the-v10-sweep-accepted.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-037-parts-gate-on-v10.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 24), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'mechanical light review"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-038-c-ring-axial-play-limit-raised-to-0-45-mm.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 25), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'detail-clamp-m', 'detai"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-039-service-class-working-prototype.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 25), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-040-magnet-pockets-relaxed-to-an-adhesive-filled-clearance.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 25), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'detail-pockets']} is no"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-041-printed-bores-finished-by-reaming.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 25), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'detail-ream-collars', '"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-042-printable-fits-without-reaming.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 25), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-043-v-seat-shaft-clamp-with-brass-thumbscrews.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 26), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'detail-printfit-s', 'de"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-044-hinge-range-for-0-deg-latitude-with-the-counterweight-at-95-mm.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 26), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'study-compact']} is not"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-045-collar-standoff-on-the-mount-face-and-a-third-thumbscrew.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 27), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'detail-cradle-compact-r"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-046-sintered-bronze-bush-in-the-hanger-hinge-bore.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 27), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'detail-hanger-bushing']"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-047-threaded-retaining-ring-with-a-snap-lock-for-the-bearing-outer-race.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 27), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'study-retention', 'deta"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-048-provisional-detail-gate-on-v23.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'superseded-by': ['DR-053'], 'date': datetime.date(2026, 11, 27), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow le"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-049-socket-head-clamp-screws-turned-with-a-hex-key.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'deprecated', 'date': datetime.date(2026, 11, 27), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under an"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-050-size-classes-without-threaded-rods-with-seats-for-future-snap-in-saddles.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 27), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-051-clamp-layout-an-angled-thumbscrew-pair-and-two-optional-side-knobs.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 27), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead', 'rocking study (lead sub"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-052-integral-collar-standoff-with-peg-holes-for-later-shims.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 27), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-053-provisional-detail-gate-on-v26.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'superseded-by': ['DR-055'], 'date': datetime.date(2026, 11, 28), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow le"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-054-separate-class-s-and-class-m-projects.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 28), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-055-provisional-detail-gate-on-v27-class-s.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 28), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-056-printed-bearing-push-tube-in-the-kit.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 28), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-057-knurled-retaining-ring-with-a-tool-release.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 28), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-058-thin-wall-waiver-for-the-push-tube-nose.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 28), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-059-four-magnet-pockets-in-every-hanger-and-tie-tab-print.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 28), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-060-generic-m4-heat-set-inserts-in-5-4-mm-collar-holes.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 28), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-061-generic-n35-coupling-magnets.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 28), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-062-fork-gap-10-0-h11-in-the-class-s-ring.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 29), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead'], 'superseded-by': ['DR-0"
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/decisions/DR-063-hanger-0-1-mm-narrower-with-the-bush-stop-face-kept.md (front matter)",
+   "schema": "record/decision",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'id' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: 'kind' is a required property",
+    "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json: /: {'status': 'accepted', 'date': datetime.date(2026, 11, 29), 'decision-makers': ['user (project owner)'], 'consulted': ['cad-flow lead']} is not valid under any "
+   ],
+   "count": 3
+  },
+  {
+   "file": "hw/product.yaml",
+   "schema": "record/product",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/product.schema.json: /record_version: 3 was expected",
+    "https://benchhand.github.io/benchhand/contracts/record/product.schema.json: /flow/profile: Additional properties are not allowed ('human_approval' was unexpected)"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/requirements.yaml",
+   "schema": "record/requirements",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/interfaces.yaml",
+   "schema": "record/interfaces",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/interfaces.schema.json: /interfaces/13/limits/locating_fit: Additional properties are not allowed ('limits_mm' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/interfaces.schema.json: /interfaces/10/limits/press_fit: Additional properties are not allowed ('limits_mm' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/interfaces.schema.json: /interfaces/12/limits/locating_fit: Additional properties are not allowed ('limits_mm' was unexpected)"
+   ],
+   "count": 14
+  },
+  {
+   "file": "hw/verification.csv row 2",
+   "schema": "record/verification-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: Additional properties are not allowed ('requirement_id' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: 'requirement' is a required property"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/verification.csv row 3",
+   "schema": "record/verification-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: Additional properties are not allowed ('requirement_id' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: 'requirement' is a required property"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/verification.csv row 4",
+   "schema": "record/verification-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: Additional properties are not allowed ('requirement_id' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: 'requirement' is a required property"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/verification.csv row 5",
+   "schema": "record/verification-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: Additional properties are not allowed ('requirement_id' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: 'requirement' is a required property"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/verification.csv row 6",
+   "schema": "record/verification-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: Additional properties are not allowed ('requirement_id' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: 'requirement' is a required property"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/verification.csv row 7",
+   "schema": "record/verification-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: Additional properties are not allowed ('requirement_id' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: 'requirement' is a required property"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/verification.csv row 8",
+   "schema": "record/verification-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: Additional properties are not allowed ('requirement_id' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: 'requirement' is a required property"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/verification.csv row 9",
+   "schema": "record/verification-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: Additional properties are not allowed ('requirement_id' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: 'requirement' is a required property"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/verification.csv row 10",
+   "schema": "record/verification-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: Additional properties are not allowed ('requirement_id' was unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json: /: 'requirement' is a required property"
+   ],
+   "count": 2
+  },
+  {
+   "file": "hw/bom.csv row 2",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 16
+  },
+  {
+   "file": "hw/bom.csv row 3",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 15
+  },
+  {
+   "file": "hw/bom.csv row 4",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 15
+  },
+  {
+   "file": "hw/bom.csv row 5",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 19
+  },
+  {
+   "file": "hw/bom.csv row 6",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 19
+  },
+  {
+   "file": "hw/bom.csv row 7",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 19
+  },
+  {
+   "file": "hw/bom.csv row 8",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 19
+  },
+  {
+   "file": "hw/bom.csv row 9",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 19
+  },
+  {
+   "file": "hw/bom.csv row 10",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 16
+  },
+  {
+   "file": "hw/bom.csv row 11",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 18
+  },
+  {
+   "file": "hw/bom.csv row 12",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 19
+  },
+  {
+   "file": "hw/bom.csv row 13",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 16
+  },
+  {
+   "file": "hw/bom.csv row 14",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 19
+  },
+  {
+   "file": "hw/bom.csv row 15",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 18
+  },
+  {
+   "file": "hw/bom.csv row 16",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 18
+  },
+  {
+   "file": "hw/bom.csv row 17",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 18
+  },
+  {
+   "file": "hw/bom.csv row 18",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 16
+  },
+  {
+   "file": "hw/bom.csv row 19",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 17
+  },
+  {
+   "file": "hw/bom.csv row 20",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 17
+  },
+  {
+   "file": "hw/bom.csv row 21",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 19
+  },
+  {
+   "file": "hw/bom.csv row 22",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 16
+  },
+  {
+   "file": "hw/bom.csv row 23",
+   "schema": "record/bom-row",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: Additional properties are not allowed ('specification_ref', 'specification_rev' were unexpected)",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_reference' is a dependency of 'unit'",
+    "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json: /: 'specification_revision' is a dependency of 'unit'"
+   ],
+   "count": 18
+  },
+  {
+   "file": "hw/assembly.yaml",
+   "schema": "record/assembly",
+   "ok": false,
+   "violations": [
+    "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json: /operations/0/kind: 'bench' is not one of ['press_fit', 'heat_set', 'retaining_ring', 'insert', 'fasten', 'join', 'close', 'adjust', 'inspect', 'disassemble']"
+   ],
+   "count": 1
+  },
+  {
+   "file": "hw/parts/GHA-0001/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0002/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0003/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0005/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0006/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0011/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0101/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0102/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0103/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0104/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0105/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0107/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0112/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0113/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0114/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0116/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0118/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0120/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0901/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0902/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0903/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  },
+  {
+   "file": "hw/parts/GHA-0905/part.yaml",
+   "schema": "record/part",
+   "ok": true,
+   "violations": [],
+   "count": 0
+  }
+ ],
+ "proposed": [
+  "/api/project",
+  "/api/verification",
+  "/api/bom",
+  "/api/analysis",
+  "/api/versions",
+  "/api/parts/GHA-0001",
+  "/api/parts/GHA-0002",
+  "/api/parts/GHA-0003",
+  "/api/parts/GHA-0005",
+  "/api/parts/GHA-0006",
+  "/api/parts/GHA-0011",
+  "/api/parts/GHA-0101",
+  "/api/parts/GHA-0102",
+  "/api/parts/GHA-0103",
+  "/api/parts/GHA-0104",
+  "/api/parts/GHA-0105",
+  "/api/parts/GHA-0107",
+  "/api/parts/GHA-0112",
+  "/api/parts/GHA-0113",
+  "/api/parts/GHA-0114",
+  "/api/parts/GHA-0116",
+  "/api/parts/GHA-0118",
+  "/api/parts/GHA-0120",
+  "/api/parts/GHA-0901",
+  "/api/parts/GHA-0902",
+  "/api/parts/GHA-0903",
+  "/api/parts/GHA-0905",
+  "/api/parts/index",
+  "/api/history/IF-001",
+  "/api/history/IF-002",
+  "/api/history/IF-005",
+  "/api/history/IF-006",
+  "/api/history/IF-007",
+  "/api/history/IF-009",
+  "/api/history/IF-010",
+  "/api/history/IF-011",
+  "/api/history/IF-012",
+  "/api/history/IF-013",
+  "/api/history/IF-014",
+  "/api/history/IF-015",
+  "/api/history/IF-016",
+  "/api/history/IF-017",
+  "/api/history/IF-018",
+  "/api/history/IF-019",
+  "/api/history/IF-020",
+  "/api/history/IF-021",
+  "/api/history/IF-022",
+  "/api/history/IF-023",
+  "/api/history/IF-024",
+  "/api/history/IF-025",
+  "/api/history/IF-026",
+  "/api/history/IF-027",
+  "/api/history/IF-028",
+  "/api/history/IF-029",
+  "/api/history/IF-030",
+  "/api/history/IF-031",
+  "/api/diff/v26-v29",
+  "/api/diff/v29-v33",
+  "/api/diff/v33-v36",
+  "/api/diff/v26-v33",
+  "/api/diff/v29-v36",
+  "/api/diff/v26-v36",
+  "/api/partmap/v26",
+  "/api/partmap/v29",
+  "/api/partmap/v33",
+  "/api/partmap/v36",
+  "/api/concepts"
+ ]
+}

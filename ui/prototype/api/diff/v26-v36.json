@@ -1,0 +1,1291 @@
+{
+ "from": "v26",
+ "to": "v36",
+ "parts": [
+  {
+   "PN": "GHA-0001",
+   "change": "changed",
+   "params": [
+    {
+     "name": "insert_hole_d",
+     "from": 5.7,
+     "to": 5.4
+    }
+   ]
+  },
+  {
+   "PN": "GHA-0005",
+   "change": "changed",
+   "params": [
+    {
+     "name": "pairs",
+     "from": 2,
+     "to": 4
+    },
+    {
+     "name": "tongue_w",
+     "from": 9.0,
+     "to": 8.9
+    },
+    {
+     "name": "x_stop",
+     "from": -3.65,
+     "to": -3.6
+    }
+   ]
+  },
+  {
+   "PN": "GHA-0006",
+   "change": "changed",
+   "params": [
+    {
+     "name": "pairs",
+     "from": 2,
+     "to": 4
+    }
+   ]
+  },
+  {
+   "PN": "GHA-0021",
+   "change": "removed",
+   "params": []
+  },
+  {
+   "PN": "GHA-0022",
+   "change": "removed",
+   "params": []
+  },
+  {
+   "PN": "GHA-0023",
+   "change": "removed",
+   "params": []
+  },
+  {
+   "PN": "GHA-0107",
+   "change": "changed",
+   "params": [
+    {
+     "name": "l",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "name": "od",
+     "from": 6.3,
+     "to": 6.0
+    }
+   ]
+  },
+  {
+   "PN": "GHA-0114",
+   "change": "changed",
+   "params": [
+    {
+     "name": "E",
+     "from": null,
+     "to": 2000.0
+    },
+    {
+     "name": "arm_l",
+     "from": 18.0,
+     "to": 20.0
+    },
+    {
+     "name": "flange_od",
+     "from": 58.4,
+     "to": 58.8
+    },
+    {
+     "name": "hanger_gap",
+     "from": null,
+     "to": 1.0
+    },
+    {
+     "name": "hanger_r",
+     "from": null,
+     "to": 31.5
+    },
+    {
+     "name": "hold_min",
+     "from": null,
+     "to": 0.6
+    },
+    {
+     "name": "knurl_crest_w",
+     "from": null,
+     "to": 1.0
+    },
+    {
+     "name": "knurl_deg0",
+     "from": null,
+     "to": 2.5
+    },
+    {
+     "name": "knurl_depth",
+     "from": null,
+     "to": 0.5
+    },
+    {
+     "name": "knurl_floor_w",
+     "from": null,
+     "to": 1.0
+    },
+    {
+     "name": "knurl_gap",
+     "from": null,
+     "to": 1.0
+    },
+    {
+     "name": "knurl_n",
+     "from": null,
+     "to": 72
+    },
+    {
+     "name": "knurl_r",
+     "from": null,
+     "to": 30.2
+    },
+    {
+     "name": "knurl_rib_min",
+     "from": null,
+     "to": 0.95
+    },
+    {
+     "name": "lift_margin",
+     "from": null,
+     "to": 2.0
+    },
+    {
+     "name": "lip_s0",
+     "from": null,
+     "to": 0.2
+    },
+    {
+     "name": "lip_w",
+     "from": null,
+     "to": 2.6
+    },
+    {
+     "name": "pawl_deg",
+     "from": 45.0,
+     "to": 55.0
+    },
+    {
+     "name": "ring_od",
+     "from": null,
+     "to": 59.0
+    },
+    {
+     "name": "tab_l",
+     "from": null,
+     "to": 3.4
+    },
+    {
+     "name": "tau_layer",
+     "from": null,
+     "to": 11.0
+    },
+    {
+     "name": "tooth_flat",
+     "from": 0.5,
+     "to": 0.6
+    },
+    {
+     "name": "tooth_nose",
+     "from": 0.6,
+     "to": 0.2
+    },
+    {
+     "name": "tooth_r1",
+     "from": 29.1,
+     "to": 29.15
+    }
+   ]
+  },
+  {
+   "PN": "GHA-0115",
+   "change": "removed",
+   "params": []
+  },
+  {
+   "PN": "GHA-0116",
+   "change": "changed",
+   "params": [
+    {
+     "name": "handle_fillet",
+     "from": null,
+     "to": 3.0
+    },
+    {
+     "name": "handle_r0",
+     "from": 24.0,
+     "to": 23.0
+    }
+   ]
+  },
+  {
+   "PN": "GHA-0117",
+   "change": "removed",
+   "params": []
+  },
+  {
+   "PN": "GHA-0118",
+   "change": "changed",
+   "params": [
+    {
+     "name": "x0",
+     "from": -3.65,
+     "to": -3.6
+    }
+   ]
+  },
+  {
+   "PN": "GHA-0119",
+   "change": "removed",
+   "params": []
+  },
+  {
+   "PN": "GHA-0120",
+   "change": "added",
+   "params": []
+  },
+  {
+   "PN": "GHA-0121",
+   "change": "removed",
+   "params": []
+  },
+  {
+   "PN": "GHA-0902",
+   "change": "changed",
+   "params": [
+    {
+     "name": "stations",
+     "from": null,
+     "to": [
+      "s"
+     ]
+    }
+   ]
+  },
+  {
+   "PN": "GHA-0911",
+   "change": "removed",
+   "params": []
+  },
+  {
+   "PN": "GHA-0913",
+   "change": "removed",
+   "params": []
+  }
+ ],
+ "record": [
+  {
+   "file": "hw/product.yaml",
+   "count": 0,
+   "changes": []
+  },
+  {
+   "file": "hw/requirements.yaml",
+   "count": 14,
+   "changes": [
+    {
+     "path": "assumptions[ASM-007].validation",
+     "from": "Read the supermagnete tolerance statement verbatim, or measure the magnets before bonding (the dry-fit step).",
+     "to": "Measure the magnets before bonding (the dry-fit step); the generic N35 magnets of DR-061 have no tolerance statement."
+    },
+    {
+     "path": "assumptions[ASM-009].text",
+     "from": "The CNC Kitchen M4 x 8.1 heat-set insert in ASA holds at least what the CNC Kitchen test measured for M3 brass inserts in PLA: about 1.8 kN pull-out and 3 to 4 N m torque-out.",
+     "to": "The M4 brass heat-set insert GHA-0107 (generic, OD 6.0, DR-060) in ASA holds at least what the CNC Kitchen test measured for M3 brass inserts in PLA: about 1.8 kN pull-out and 3 to 4 N m torque-out."
+    },
+    {
+     "path": "assumptions[ASM-015].text",
+     "from": "A printed ASA flexure bent across its thickness with its lines along its length (the pawls of GHA-0114 and GHA-0115) takes 1.0 % peak strain repeatedly without cracking or taking a set; the pawls are sized to 0.48 % when they ratchet and 0.56 % when lifted 1 mm for release.",
+     "to": "A printed ASA flexure bent across its thickness with its lines along its length (the pawls of GHA-0114 and GHA-0115) takes 1.0 % peak strain repeatedly without cracking or taking a set; the GHA-0114 pawl (DR-057) is sized to 0.39 % when it ratchets and when its lift lip is raised the 1.0 mm the release needs, 0.78 % at a 2 mm lift (the most the steps allow), and 1.0 % at 2.57 mm."
+    },
+    {
+     "path": "open_questions[Q-032].subjects[1].PN",
+     "from": "GHA-0021",
+     "to": "GHA-0002"
+    },
+    {
+     "path": "open_questions[Q-032].subjects[2].PN",
+     "from": "GHA-0002",
+     "to": null
+    },
+    {
+     "path": "open_questions[Q-032].subjects[3].PN",
+     "from": "GHA-0022",
+     "to": null
+    },
+    {
+     "path": "open_questions[Q-033].subjects[1].PN",
+     "from": "GHA-0021",
+     "to": "GHA-0002"
+    },
+    {
+     "path": "open_questions[Q-033].subjects[2].PN",
+     "from": "GHA-0002",
+     "to": null
+    },
+    {
+     "path": "open_questions[Q-033].subjects[3].PN",
+     "from": "GHA-0022",
+     "to": null
+    },
+    {
+     "path": "open_questions[Q-034].subjects[1].interface",
+     "from": "IF-013",
+     "to": null
+    },
+    {
+     "path": "requirements[REQ-002].verification.criteria",
+     "from": "With only the angled pair of brass thumbscrews tightened by hand and the optional side knobs left out, the weaker setup (DR-043, DR-051, ASM-013), the anchor shows no slip greater than 0.5 mm along the shaft and no rotation of the collar about it under an axial pull of at least 90 N applied at the hinge pin along the shaft in each direction (twice the 45 N release class; the peak axial load is about 0.94 x (20 N + 45 N), roughly 61 N), held for 5 minutes, at -10 deg C wet and at 40 deg C, on a smooth 20 mm steel shaft for class S and on a 35 mm shaft for class M; the pull also loads the C-ring and the retaining plate.",
+     "to": "With only the angled pair of brass thumbscrews tightened by hand and the optional side knobs left out, the weaker setup (DR-043, DR-051, ASM-013), the anchor shows no slip greater than 0.5 mm along the shaft and no rotation of the collar about it under an axial pull of at least 90 N applied at the hinge pin along the shaft in each direction (twice the 45 N release class; the peak axial load is about 0.94 x (20 N + 45 N), roughly 61 N), held for 5 minutes, at -10 deg C wet and at 40 deg C, on a smooth 20 mm steel shaft (class S); the pull also loads the C-ring and the retaining plate."
+    },
+    {
+     "path": "requirements[REQ-006].verification.criteria",
+     "from": "Inspection of the power path; the power box is fed from the battery harness, not the saddle AUX PWR port.",
+     "to": "Inspection of the power path. The battery harness feeds the power box, and the saddle AUX PWR port stays unused."
+    },
+    {
+     "path": "requirements[REQ-008].text",
+     "from": "The holder fits any GEM with a counterweight shaft of 18 to 35 mm and relies on no mount-specific feature, through two size classes in this release, S 18 to 25 mm on a 6808 bearing and M 26 to 35 mm on a 6810, with one collar per class whose printed V-seat and brass thumbscrews take every shaft of the class (DR-043, DR-050). Threaded rods and bars under 18 mm are not covered; each V has end notches for a drop-in inset that can add them later (DR-050). Class L (36 to 50 mm, 6813) is deferred (DR-012, DR-013, DR-015).",
+     "to": "The holder fits any GEM with a counterweight shaft of 18 to 25 mm and relies on no mount-specific feature. This project is class S, on a 6808 bearing, with one collar whose printed V-seat and brass thumbscrews take every shaft of the class (DR-043, DR-050). Class M (26 to 35 mm, on a 6810) is the separate class M project (DR-054). Threaded rods and bars under 18 mm are not covered; each V has end notches for a drop-in inset that can add them later (DR-050). Class L (36 to 50 mm, 6813) is deferred (DR-012, DR-013, DR-015)."
+    },
+    {
+     "path": "requirements[REQ-008].verification.criteria",
+     "from": "The class S collar is placed in its V-seat on 25, 20 and 18 mm shafts, and the class M collar on 26, 30 and 35 mm shafts. At each size every thumbscrew (the angled pair and the two side knobs of DR-051, one screw length per position) reaches the shaft with the full insert length of thread engaged, the shaft clears the collar bore under the journal, and the collar wall under the journal is at least 3 mm. Each V carries the inset end notches of DR-050. This release physically verifies the 20 mm shaft only.",
+     "to": "The class S collar is placed in its V-seat on 25, 20 and 18 mm shafts. At each size every thumbscrew (the angled pair and the two side knobs of DR-051, one screw length per position) reaches the shaft with the full insert length of thread engaged, the shaft clears the collar bore under the journal, and the collar wall under the journal is at least 3 mm. Each V carries the inset end notches of DR-050. This release physically verifies the 20 mm shaft only."
+    }
+   ]
+  },
+  {
+   "file": "hw/interfaces.yaml",
+   "count": 421,
+   "changes": [
+    {
+     "path": "interfaces[IF-001].description",
+     "from": "Class S V-seat clamp (DR-043, DR-050, DR-051): the collar (GHA-0001) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the whole 27.4 mm from the standoff end face to the hub end, and four brass knurled thumbscrews (GHA-0112, DIN 653 M4 x 20, 16 x 3.5 mm head), turned by hand into four M4 heat-set inserts (GHA-0107, IF-007) opposite the V, push the shaft into it. The pair, @thumb-s1 (+x) and @thumb-s2 (-x), stands at one station at the V centre (13.8 mm from the mount face, collar y 15.8), each axis 25 deg to one side of the V bisector; the two axes meet on the bisector 3.80 mm below the collar axis, under every class S shaft. The two optional side knobs, @thumb-s3 (+x) and @thumb-s4 (-x), stand 14.0 mm from the mount face (collar y 16.0), horizontal, at the collar-axis height. Each pair flat end meets the shaft face-on (0 deg) at 18 and 20 mm and on its edge 2.6 deg off the shaft normal at 25 mm; its push leans 25 to 27.6 deg off the bisector, 44.3 deg at most with a friction coefficient of 0.3, inside the 45 deg half angle, so both V faces stay loaded (where the screw axis itself meets the shaft the angle is 1.1 to 10.4 deg). Each side flat end meets the shaft at or above its centre, so it seats the shaft and never lifts it: 10.8 deg off the equator point at 18 mm, 1.6 deg at 20 mm and square at 25 mm. The heads stand 10.7 mm apart across the pair (10.4 mm with the V printed 0.25 mm out), 15.1 mm (14.9) from the side knob next to them, 5.8 to 6.0 mm from the mount face and 8.5 to 8.7 mm from the ring (the model checks at least 8 mm of finger room across every head at 18 and 25 mm and both V print limits). One collar takes 18 to 25 mm shafts (DR-050: no threaded rods) with one screw length at every position, the M4 x 20, at least 0.5 mm under each head with the full 8.1 mm insert engaged at every size. The V is centred on 22.8 mm (detail-vseat-s2, REQ-008 walls): a shaft of diameter d seats with its axis (d - 22.8) / 2 / sin 45 deg off the collar axis along the V bisector: +1.56 mm (25), -1.98 (20, the reference shaft GHA-0901), -3.39 (18), positive toward the thumbscrews. The bore beyond the hub clears every size by 0.7 mm and leaves at least 3.94 mm of wall under the journal (3.44 at the worst print). Standoff (DR-045): the mount side of the collar runs on as a 33 mm tube (1.74 mm over the cap arc, 1.24 mm at the worst print), to an end face square to the shaft that rests on the mount body; it only locates the collar along the shaft and carries no clamp load. With the end face on the mount body the hinge axis (J-002) stands 34.9 mm from it; the record models the end face 0.1 mm off the mount face, which keeps every horizontal face on the 0.2 mm layer grid, with the hinge at 35.0 mm (J-009). Both lie inside the DR-044 window of about 34.2 to 35.9 mm. The end face has two blind shim peg holes, 2.3 mm across and 2.0 mm deep, one on each side of the V plane (DR-052, for a later horseshoe shim; no shim at revision X1), and a right-triangle groove 2.0 mm long, 0.8 mm deep, with its faces normal to the frame axes, on the upper part of each V face at each end of the V (four notches), which later locate a drop-in V inset (DR-050); the notches lie beyond every shaft's contact line, so the contact length stays 27.4 mm. The pair alone holds the collar (the REQ-002 pull test uses the pair only); fit the pair first, in turn, then the side knobs, which are optional, lightly, then in turn, and check the pair again; loosen the side knobs first to remove the collar. It fits and comes off by hand with no tool, leaves no mark on the shaft (brass end, DR-043) and does not modify the mount. Screw travel and thread engagement over the size range: stack case if-001-clamp-stack. Class M is IF-017.",
+     "to": "Class S V-seat clamp (DR-043, DR-050, DR-051): the collar (GHA-0001) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the whole 27.4 mm from the standoff end face to the hub end, and four brass knurled thumbscrews (GHA-0112, DIN 653 M4 x 20, 16 x 3.5 mm head), turned by hand into four M4 heat-set inserts (GHA-0107, IF-007) opposite the V, push the shaft into it. The pair, @thumb-s1 (+x) and @thumb-s2 (-x), stands at one station at the V centre (13.8 mm from the mount face, collar y 15.8), each axis 25 deg to one side of the V bisector; the two axes meet on the bisector 3.80 mm below the collar axis, under every class S shaft. The two optional side knobs, @thumb-s3 (+x) and @thumb-s4 (-x), stand 14.0 mm from the mount face (collar y 16.0), horizontal, at the collar-axis height. Each pair flat end meets the shaft face-on (0 deg) at 18 and 20 mm and on its edge 2.6 deg off the shaft normal at 25 mm; its push leans 25 to 27.6 deg off the bisector, 44.3 deg at most with a friction coefficient of 0.3, inside the 45 deg half angle, so both V faces stay loaded (where the screw axis itself meets the shaft the angle is 1.1 to 10.4 deg). Each side flat end meets the shaft at or above its centre, so it seats the shaft and never lifts it: 10.8 deg off the equator point at 18 mm, 1.6 deg at 20 mm and square at 25 mm. The heads stand 10.7 mm apart across the pair (10.4 mm with the V printed 0.25 mm out), 15.1 mm (14.9) from the side knob next to them, 5.8 to 6.0 mm from the mount face and 8.5 to 8.7 mm from the ring (the model checks at least 8 mm of finger room across every head at 18 and 25 mm and both V print limits). One collar takes 18 to 25 mm shafts (DR-050: no threaded rods) with one screw length at every position, the M4 x 20, at least 0.5 mm under each head with the full insert engaged (computed for 8.1 mm; the 8.0 mm insert of DR-060 ends 0.1 mm nearer the face, so this holds) at every size. The V is centred on 22.8 mm (detail-vseat-s2, REQ-008 walls): a shaft of diameter d seats with its axis (d - 22.8) / 2 / sin 45 deg off the collar axis along the V bisector: +1.56 mm (25), -1.98 (20, the reference shaft GHA-0901), -3.39 (18), positive toward the thumbscrews. The bore beyond the hub clears every size by 0.7 mm and leaves at least 3.94 mm of wall under the journal (3.44 at the worst print). Standoff (DR-045): the mount side of the collar runs on as a 33 mm tube (1.74 mm over the cap arc, 1.24 mm at the worst print), to an end face square to the shaft that rests on the mount body; it only locates the collar along the shaft and carries no clamp load. With the end face on the mount body the hinge axis (J-002) stands 34.9 mm from it; the record models the end face 0.1 mm off the mount face, which keeps every horizontal face on the 0.2 mm layer grid, with the hinge at 35.0 mm (J-009). Both lie inside the DR-044 window of about 34.2 to 35.9 mm. The end face has two blind shim peg holes, 2.3 mm across and 2.0 mm deep, one on each side of the V plane (DR-052, for a later horseshoe shim; no shim at revision X1), and a right-triangle groove 2.0 mm long, 0.8 mm deep, with its faces normal to the frame axes, on the upper part of each V face at each end of the V (four notches), which later locate a drop-in V inset (DR-050); the notches lie beyond every shaft's contact line, so the contact length stays 27.4 mm. The pair alone holds the collar (the REQ-002 pull test uses the pair only); fit the pair first, in turn, then the side knobs, which are optional, lightly, then in turn, and check the pair again; loosen the side knobs first to remove the collar. It fits and comes off by hand with no tool, leaves no mark on the shaft (brass end, DR-043) and does not modify the mount. Screw travel and thread engagement over the size range: stack case if-001-clamp-stack. Class M is IF-017."
+    },
+    {
+     "path": "interfaces[IF-006].description",
+     "from": "Breakaway coupling: the tie tab's flat top face meets the hanger plate through the bought tape shim (5 x 80 um tesa 50600, 0.40 mm) and is held by 2 bought magnet pairs (magnets in both parts, opposite polarity). The gimbal keeps the pull along the magnet axis. It releases at its class force (20/30/45 N, one print per class) and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact.",
+     "to": "Breakaway coupling: the tie tab's flat top face meets the hanger plate through the bought tape shim (5 x 80 um tesa 50600, 0.40 mm) and is held by 2 bought magnet pairs in the outer pockets (magnets in both parts, opposite polarity across the gap, alternating along the row); the 2 inner pockets take 2 more pairs for a stronger release (DR-059). The gimbal keeps the pull along the magnet axis. It releases at its class force (20/30/45 N, set by the pairs bonded and the shim layers) and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact."
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[0].engagement_length_mm",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[0].hole_d",
+     "from": 5.7,
+     "to": 5.4
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[0].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)"
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[0].note",
+     "from": "Plus-side pair pocket (+x, 25 deg off the V bisector). Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the pocket keeps at least 3.0 mm round the insert (DR-042: 3.15 to the boss side, 3.20 to the boss back, 3.05 to the skirt plane under the boss shoulders, 11.49 to the other pocket) and a 1.55 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 6.2 mm pocket is only 0.1 mm under the 6.3 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (5.2 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it.",
+     "to": "Plus-side pair pocket (+x, 25 deg off the V bisector). The 5.4 mm hole gives the 6.0 mm insert the 0.3 mm a side of melt-in that the CNC Kitchen guideline gives its 6.3 mm insert in a 5.7 mm hole (DR-060), and the 2.1 mm minimum wall of the guideline applies; the pocket keeps at least 3.0 mm round the insert (DR-042, measured for the former 5.7 mm hole, which adds about 0.15 mm at 5.4: 3.15 to the boss side, 3.20 to the boss back, 3.05 to the skirt plane under the boss shoulders, 11.49 to the other pocket) and a 1.55 mm floor web toward the bore, through which the clearance hole passes. hole_tol is the DR-042 print band, not a calibration. Retention risk at the +0.5 print: a 5.9 mm pocket is only 0.1 mm under the 6.0 mm insert OD, so the melt-in grip that resists the outward thumbscrew load is much less than in the CNC Kitchen test the record relies on (ASM-009); a pocket at the -0.5 limit (4.9 mm) displaces more melt toward the crown and the floor. Neither corner is evidenced; insp_insert_bore and the REQ-002 pull test before use cover it."
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[1].engagement_length_mm",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[1].hole_d",
+     "from": 5.7,
+     "to": 5.4
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[1].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)"
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[1].note",
+     "from": "Minus-side pair pocket (-x), the mirror of the plus-side entry: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.55 mm floor web, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced.",
+     "to": "Minus-side pair pocket (-x), the mirror of the plus-side entry: 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.55 mm floor web, and the same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load, not evidenced."
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[2].engagement_length_mm",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[2].hole_d",
+     "from": 5.7,
+     "to": 5.4
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[2].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)"
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[2].note",
+     "from": "Plus side-knob pocket (+x, DR-051), horizontal at the collar-axis height, collar y 16.0 (14.0 mm from the mount face): 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert (3.15 to the side boss faces at their 1 mm round, 3.00 to the boss back, 3.25 to the skirt plane, 10.4 to the pair pockets) and a 1.50 mm floor web over the bore cap (floor at x 16.26), through which the clearance hole passes; its boss face (x 24.36) is square to the axis. The same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load applies and is not evidenced. The side knobs are optional; the pocket is made on every collar.",
+     "to": "Plus side-knob pocket (+x, DR-051), horizontal at the collar-axis height, collar y 16.0 (14.0 mm from the mount face): 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert (measured for the former 5.7 mm hole, which adds about 0.15 mm at 5.4: 3.15 to the side boss faces at their 1 mm round, 3.00 to the boss back, 3.25 to the skirt plane, 10.4 to the pair pockets) and a 1.50 mm floor web over the bore cap (floor at x 16.26), through which the clearance hole passes; its boss face (x 24.36) is square to the axis. The same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load applies and is not evidenced. The side knobs are optional; the pocket is made on every collar."
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[3].engagement_length_mm",
+     "from": 8.1,
+     "to": 8.0
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[3].hole_d",
+     "from": 5.7,
+     "to": 5.4
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[3].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": "generic brass heat-set insert M4, OD 6.0 mm, length 8.0 mm (DR-060)"
+    },
+    {
+     "path": "interfaces[IF-007].limits.heat_set[3].note",
+     "from": "Minus side-knob pocket (-x, DR-051), the mirror of the plus one: 5.7 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.50 mm floor web over the bore cap, and the same retention risk at the +0.5 print (6.2 mm pocket against the 6.3 mm insert OD) under the outward thumbscrew load, not evidenced.",
+     "to": "Minus side-knob pocket (-x, DR-051), the mirror of the plus one: 5.4 +/-0.5 mm (DR-042 print band), at least 3.0 mm of wall round the insert, a 1.50 mm floor web over the bore cap, and the same retention risk at the +0.5 print (5.9 mm pocket against the 6.0 mm insert OD) under the outward thumbscrew load, not evidenced."
+    },
+    {
+     "path": "interfaces[IF-009].description",
+     "from": "Class M: four M4 heat-set inserts (DR-008) opposite the V of the V-seat collar, for the four brass thumbscrews (GHA-0119 pair, GHA-0112 side knobs). Two sit in the gable boss block at one station on the hub (DR-051), each axis 25 deg to one side of the V centre line and aimed at the shaft (@insert-m1 on the +x side in boss face 1, @insert-m2 on the -x side in boss face 2); each is pressed in from its own boss face, square to it, with the collar on its side and rolled 25 deg so that face lies level, onto its pocket floor 1.5 mm above its gable roof plane of the shaft cavity. The other two (@insert-m3 at +x, @insert-m4 at -x, the optional side knobs) sit horizontal at the height of the collar axis, 0.2 mm toward the ring from the pair station (16.0 against 15.8 at the zero pose), each in its own side boss, in boss face 3 or 4 (planes x = +/-29.8 mm), pressed in with the collar on its side and that boss straight up, onto a pocket floor 1.5 mm outside the relief bore. The screw reaction pulls each insert toward its boss face. Each pocket is the 5.7 mm hole with a 44 deg teardrop crown toward the print top except over its first 1.0 mm at the boss face, a full-circle entry land; a 4.5 mm clearance hole carries the screw on into the cavity and lets melt escape.",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].from",
+     "from": "GHA-0021",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.critical.basis",
+     "from": "user_declared",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.critical.sources[0].date",
+     "from": "2026-11-23",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.critical.sources[0].kind",
+     "from": "user",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.critical.sources[0].origin",
+     "from": "user (project owner)",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.critical.sources[0].reference",
+     "from": "L1 answer: \"use heatset inserts please\"",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.critical.status",
+     "from": "known",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.critical.value",
+     "from": true,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.environment",
+     "from": "-10 to 40 deg C, dew and frost.",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.functions[0].description",
+     "from": "Carries the thumbscrew reaction from the V-seat clamp into the collar's boss block",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.functions[0].function",
+     "from": "structural",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.functions[0].requirements[0]",
+     "from": "REQ-002",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.requirements[0]",
+     "from": "REQ-002",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.requirements[1]",
+     "from": "REQ-004",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.variation.contributors[0]",
+     "from": "manufacture",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.variation.contributors[1]",
+     "from": "joining",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.variation.contributors[2]",
+     "from": "thermal",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.variation.method",
+     "from": "worst_case",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].functional.variation.stack_case",
+     "from": "if-009-insert-depth",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].id",
+     "from": "IF-009",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].depth_min",
+     "from": 8.1,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].engagement_length_mm",
+     "from": 8.1,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].feature",
+     "from": "insert_bore_1",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].hole_d",
+     "from": 5.7,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].hole_tol[0]",
+     "from": -0.5,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].hole_tol[1]",
+     "from": 0.5,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].note",
+     "from": "Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the collar keeps at least 3.0 mm round the 6.3 mm knurl (DR-042). hole_tol is the DR-042 print band, design intent until the H2D hole deviation is calibrated. Retention risk at the +0.5 print: a 6.2 mm hole leaves only 0.1 mm of diametral interference with the 6.3 mm knurl, so the melt bond holding the insert against the screw reaction (about 375 N per screw, ASM-013, pulling it toward the boss face) is much weaker than at 5.7 and is not evidenced; the pin-gauge check before heat-setting (GHA-0021 insp_insert_bore) records the hole, and the REQ-002 pull test before use (DR-039) is the retention evidence. At the -0.5 print (5.2) the extra melt flows into the crown and the clearance hole.",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].pair[0]",
+     "from": "GHA-0021",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].pair[1]",
+     "from": "@insert-m1",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[0].source",
+     "from": "https://www.cnckitchen.com/s/CNCKitchen_Heat-Set-Insert-Dimensions-and-Design-Guidelines.pdf",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].depth_min",
+     "from": 8.1,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].engagement_length_mm",
+     "from": 8.1,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].feature",
+     "from": "insert_bore_2",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].hole_d",
+     "from": 5.7,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].hole_tol[0]",
+     "from": -0.5,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].hole_tol[1]",
+     "from": 0.5,
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].insert",
+     "from": "CNC Kitchen threaded insert M4 x 8.1, standard (TC-M4x8,1)",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].note",
+     "from": "Maker recommends a 5.7 mm hole and a 2.1 mm minimum wall; the collar keeps at least 3.0 mm round the 6.3 mm knurl (DR-042). hole_tol is the DR-042 print band, design intent until the H2D hole deviation is calibrated. Retention risk at the +0.5 print: a 6.2 mm hole leaves only 0.1 mm of diametral interference with the 6.3 mm knurl, so the melt bond holding the insert against the screw reaction (about 375 N per screw, ASM-013, pulling it toward the boss face) is much weaker than at 5.7 and is not evidenced; the pin-gauge check before heat-setting (GHA-0021 insp_insert_bore) records the hole, and the REQ-002 pull test before use (DR-039) is the retention evidence. At the -0.5 print (5.2) the extra melt flows into the crown and the clearance hole.",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].pair[0]",
+     "from": "GHA-0021",
+     "to": null
+    },
+    {
+     "path": "interfaces[IF-009].limits.heat_set[1].pair[1]",
+     "from": "@insert-m2",
+     "to": null
+    }
+   ]
+  },
+  {
+   "file": "hw/assembly.yaml",
+   "count": 2233,
+   "changes": [
+    {
+     "path": "joints[J-003].axis[0]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-003].axis[1]",
+     "from": 1,
+     "to": null
+    },
+    {
+     "path": "joints[J-003].axis[2]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-003].child",
+     "from": "GHA-0022",
+     "to": null
+    },
+    {
+     "path": "joints[J-003].coupling.driver",
+     "from": "J-001",
+     "to": null
+    },
+    {
+     "path": "joints[J-003].coupling.ratio",
+     "from": 1.0,
+     "to": null
+    },
+    {
+     "path": "joints[J-003].coupling.type",
+     "from": "linear",
+     "to": null
+    },
+    {
+     "path": "joints[J-003].id",
+     "from": "J-003",
+     "to": null
+    },
+    {
+     "path": "joints[J-003].max",
+     "from": 180,
+     "to": null
+    },
+    {
+     "path": "joints[J-003].min",
+     "from": -180,
+     "to": null
+    },
+    {
+     "path": "joints[J-003].origin[0]",
+     "from": 190.0,
+     "to": null
+    },
+    {
+     "path": "joints[J-003].origin[1]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-003].origin[2]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-003].parent",
+     "from": "GHA-0021",
+     "to": null
+    },
+    {
+     "path": "joints[J-003].torque",
+     "from": "none",
+     "to": null
+    },
+    {
+     "path": "joints[J-003].type",
+     "from": "revolute",
+     "to": null
+    },
+    {
+     "path": "joints[J-004].axis[0]",
+     "from": 1,
+     "to": null
+    },
+    {
+     "path": "joints[J-004].axis[1]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-004].axis[2]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-004].child",
+     "from": "@hanger-m",
+     "to": null
+    },
+    {
+     "path": "joints[J-004].coupling.driver",
+     "from": "J-002",
+     "to": null
+    },
+    {
+     "path": "joints[J-004].coupling.ratio",
+     "from": 1.0,
+     "to": null
+    },
+    {
+     "path": "joints[J-004].coupling.type",
+     "from": "linear",
+     "to": null
+    },
+    {
+     "path": "joints[J-004].id",
+     "from": "J-004",
+     "to": null
+    },
+    {
+     "path": "joints[J-004].max",
+     "from": 90,
+     "to": null
+    },
+    {
+     "path": "joints[J-004].min",
+     "from": -20,
+     "to": null
+    },
+    {
+     "path": "joints[J-004].origin[0]",
+     "from": 190.0,
+     "to": null
+    },
+    {
+     "path": "joints[J-004].origin[1]",
+     "from": 37.0,
+     "to": null
+    },
+    {
+     "path": "joints[J-004].origin[2]",
+     "from": -45.5,
+     "to": null
+    },
+    {
+     "path": "joints[J-004].parent",
+     "from": "GHA-0022",
+     "to": null
+    },
+    {
+     "path": "joints[J-004].torque",
+     "from": "none",
+     "to": null
+    },
+    {
+     "path": "joints[J-004].type",
+     "from": "revolute",
+     "to": null
+    },
+    {
+     "path": "joints[J-022].axis[0]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-022].axis[1]",
+     "from": 1,
+     "to": null
+    },
+    {
+     "path": "joints[J-022].axis[2]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-022].child",
+     "from": "GHA-0911",
+     "to": null
+    },
+    {
+     "path": "joints[J-022].id",
+     "from": "J-022",
+     "to": null
+    },
+    {
+     "path": "joints[J-022].max",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-022].min",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-022].nominal",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-022].origin[0]",
+     "from": 190.0,
+     "to": null
+    },
+    {
+     "path": "joints[J-022].origin[1]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-022].origin[2]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-022].parent",
+     "from": "GHA-0902",
+     "to": null
+    },
+    {
+     "path": "joints[J-022].type",
+     "from": "fixed",
+     "to": null
+    },
+    {
+     "path": "joints[J-023].axis[0]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-023].axis[1]",
+     "from": 1,
+     "to": null
+    },
+    {
+     "path": "joints[J-023].axis[2]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-023].child",
+     "from": "GHA-0913",
+     "to": null
+    },
+    {
+     "path": "joints[J-023].id",
+     "from": "J-023",
+     "to": null
+    },
+    {
+     "path": "joints[J-023].max",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-023].min",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-023].nominal",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-023].origin[0]",
+     "from": 190.0,
+     "to": null
+    },
+    {
+     "path": "joints[J-023].origin[1]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-023].origin[2]",
+     "from": 0,
+     "to": null
+    },
+    {
+     "path": "joints[J-023].parent",
+     "from": "GHA-0911",
+     "to": null
+    },
+    {
+     "path": "joints[J-023].type",
+     "from": "fixed",
+     "to": null
+    },
+    {
+     "path": "joints[J-024].axis[0]",
+     "from": -0.4226182617,
+     "to": null
+    },
+    {
+     "path": "joints[J-024].axis[1]",
+     "from": 0,
+     "to": null
+    }
+   ]
+  }
+ ],
+ "checks": {
+  "from": [
+   {
+    "family": "assembly-access",
+    "result": "fail",
+    "producer": "cad-motion access.py",
+    "complete": true,
+    "outcomes": 181,
+    "findings": [
+     {
+      "id": "s_bush_press_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-bush-press"
+      },
+      "consequence": "whether the part and tools of s-bush-press reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_thumb_1_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-thumb-1"
+      },
+      "consequence": "whether the part and tools of s-thumb-1 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_thumb_2_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-thumb-2"
+      },
+      "consequence": "whether the part and tools of s-thumb-2 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_thumb_3_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-thumb-3"
+      },
+      "consequence": "whether the part and tools of s-thumb-3 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_thumb_4_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-thumb-4"
+      },
+      "consequence": "whether the part and tools of s-thumb-4 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_bolt_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-bolt"
+      },
+      "consequence": "whether the part and tools of s-bolt reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_tie_1_part_path_1",
+      "code": "assembly.part_path_blocked",
+      "severity": "critical",
+      "outcome": "fail",
+      "subject": {
+       "assembly_operation": "s-tie-1"
+      },
+      "consequence": "@tie-s1 collides with bundle-s on its way in (9.991453 mm before the end of s-tie-1/part, the default straight path along the direction): the join cannot be done as declared",
+      "remedy": "clear the insertion path past bundle-s, or change the sequence so they are installed afterwards"
+     },
+     {
+      "id": "s_tie_2_part_path_1",
+      "code": "assembly.part_path_blocked",
+      "severity": "critical",
+      "outcome": "fail",
+      "subject": {
+       "assembly_operation": "s-tie-2"
+      },
+      "consequence": "@tie-s2 collides with bundle-s on its way in (9.991453 mm before the end of s-tie-2/part, the default straight path along the direction): the join cannot be done as declared",
+      "remedy": "clear the insertion path past bundle-s, or change the sequence so they are installed afterwards"
+     },
+     {
+      "id": "m_bush_press_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "m-bush-press"
+      },
+      "consequence": "whether the part and tools of m-bush-press reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "m_thumb_1_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "m-thumb-1"
+      },
+      "consequence": "whether the part and tools of m-thumb-1 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "m_thumb_2_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "m-thumb-2"
+      },
+      "consequence": "whether the part and tools of m-thumb-2 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "m_thumb_4_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "m-thumb-4"
+      },
+      "consequence": "whether the part and tools of m-thumb-4 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "m_bolt_part_path_1",
+      "code": "assembly.part_path_blocked",
+      "severity": "critical",
+      "outcome": "fail",
+      "subject": {
+       "assembly_operation": "m-bolt"
+      },
+      "consequence": "@bolt-m collides with hanger-s, mag-sh1, mag-sh2 on its way in (177.270598 mm before the end of m-bolt/part, the default straight path along the direction): the place cannot be done as declared",
+      "remedy": "clear the insertion path past hanger-s, mag-sh1, mag-sh2, or change the sequence so they are installed afterwards"
+     },
+     {
+      "id": "m_bolt_tool_path_2",
+      "code": "assembly.tool_blocked",
+      "severity": "critical",
+      "outcome": "fail",
+      "subject": {
+       "assembly_operation": "m-bolt"
+      },
+      "consequence": "tool '2.5 mm hex key' collides with GHA-0903 on its way in (128.790811 mm before the end of m-bolt/tool/0, the declared tool approach): the place cannot be done as declared",
+      "remedy": "clear the tool approach past GHA-0903, or change the sequence so they are installed afterwards"
+     },
+     {
+      "id": "m_nut_tool_path_1",
+      "code": "assembly.tool_blocked",
+      "severity": "critical",
+      "outcome": "fail",
+      "subject": {
+       "assembly_operation": "m-nut"
+      },
+      "consequence": "tool '2.5 mm hex key' collides with GHA-0903 on its way in (128.790811 mm before the end of m-nut/tool/0, the declared tool approach): the fasten cannot be done as declared",
+      "remedy": "clear the tool approach past GHA-0903, or change the sequence so they are installed afterwards"
+     },
+     {
+      "id": "m_tie_1_part_path_1",
+      "code": "assembly.part_path_blocked",
+      "severity": "critical",
+      "outcome": "fail",
+      "subject": {
+       "assembly_operation": "m-tie-1"
+      },
+      "consequence": "@tie-m1 collides with bundle-m, bundle-s, tab-s on its way in (182.440554 mm before the end of m-tie-1/part, the default straight path along the direction): the join cannot be done as declared",
+      "remedy": "clear the insertion path past bundle-m, bundle-s, tab-s, or change the sequence so they are installed afterwards"
+     },
+     {
+      "id": "m_tie_2_part_path_1",
+      "code": "assembly.part_path_blocked",
+      "severity": "critical",
+      "outcome": "fail",
+      "subject": {
+       "assembly_operation": "m-tie-2"
+      },
+      "consequence": "@tie-m2 collides with bundle-m, tab-s on its way in (9.996743 mm before the end of m-tie-2/part, the default straight path along the direction): the join cannot be done as declared",
+      "remedy": "clear the insertion path past bundle-m, tab-s, or change the sequence so they are installed afterwards"
+     }
+    ]
+   },
+   {
+    "family": "cad",
+    "result": "unknown",
+    "producer": "cad-model check",
+    "complete": true,
+    "outcomes": 44,
+    "findings": []
+   }
+  ],
+  "to": [
+   {
+    "family": "assembly-access",
+    "result": "fail",
+    "producer": "cad-motion access.py",
+    "complete": true,
+    "outcomes": 93,
+    "findings": [
+     {
+      "id": "s_bush_press_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-bush-press"
+      },
+      "consequence": "whether the part and tools of s-bush-press reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_thumb_1_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-thumb-1"
+      },
+      "consequence": "whether the part and tools of s-thumb-1 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_thumb_2_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-thumb-2"
+      },
+      "consequence": "whether the part and tools of s-thumb-2 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_thumb_3_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-thumb-3"
+      },
+      "consequence": "whether the part and tools of s-thumb-3 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_thumb_4_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-thumb-4"
+      },
+      "consequence": "whether the part and tools of s-thumb-4 reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_bolt_access_unknown",
+      "code": "assembly.access_unknown",
+      "severity": "major",
+      "outcome": "unknown",
+      "subject": {
+       "assembly_operation": "s-bolt"
+      },
+      "consequence": "whether the part and tools of s-bolt reach their positions is not established",
+      "remedy": "record the direction, and each tool's approach and sourced envelope solid, then rerun"
+     },
+     {
+      "id": "s_tie_1_part_path_1",
+      "code": "assembly.part_path_blocked",
+      "severity": "critical",
+      "outcome": "fail",
+      "subject": {
+       "assembly_operation": "s-tie-1"
+      },
+      "consequence": "@tie-s1 collides with bundle-s on its way in (9.991453 mm before the end of s-tie-1/part, the default straight path along the direction): the join cannot be done as declared",
+      "remedy": "clear the insertion path past bundle-s, or change the sequence so they are installed afterwards"
+     },
+     {
+      "id": "s_tie_2_part_path_1",
+      "code": "assembly.part_path_blocked",
+      "severity": "critical",
+      "outcome": "fail",
+      "subject": {
+       "assembly_operation": "s-tie-2"
+      },
+      "consequence": "@tie-s2 collides with bundle-s on its way in (9.991453 mm before the end of s-tie-2/part, the default straight path along the direction): the join cannot be done as declared",
+      "remedy": "clear the insertion path past bundle-s, or change the sequence so they are installed afterwards"
+     }
+    ]
+   },
+   {
+    "family": "cad",
+    "result": "pass",
+    "producer": "cad-model check",
+    "complete": true,
+    "outcomes": 28,
+    "findings": []
+   }
+  ]
+ }
+}

@@ -1,0 +1,172 @@
+{
+ "id": "IF-030",
+ "history": [
+  {
+   "version": "v19",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class S retaining-ring thread (detail-ring-thread, user decision 2026-11-27): the printed retaining ring GHA-0114 screws into the internal thread at the counterweight end of the rotating ring GHA-0002 and clamps the 6808DD outer race on the lip (IF-011). Single start, right hand, pitch 3, 94 deg included angle (flanks 43 deg from the axis, so they print without support with the axis vertical), crest and root flats 0.21, no standard designation. GHA-0002 crest 52.6 (the bearing passes it) and root 55.0; GHA-0114 crest 54.0 and root 51.6: 0.5 mm radial allowance and 0.54 mm axially per flank side when centred (seated, the race preload closes it on the counterweight-side flanks), so the threads still assemble line to line at the tight print corner and keep 0.7 mm of radial engagement at nominal, 0.2 mm at the loose corner; 3.15 mm (1.05 turns) of full thread engaged at the pitch line below the lock band, and 1.0 mm more beside 36 lock slots; the GHA-0002 groove floor stands 0.4 above the outer race, clear of the land step, and the GHA-0114 teeth start on a 45 deg chamfer 0.2 above its race face and run out on a conical face under the flange, 0.29 mm above the ring end (the flange 0.4); the ring end is at 46.7 and the retaining ring top at 48.3, kept 1.0 mm clear of the hinge tab at the +90 deg stop (lead decision); the mount-side faces are unchanged. Hand tight 0.3 to 1.0 N m with the spanner GHA-0116; the GHA-0114 pawl clicks into the lock slots (10 deg, 0.08 mm of travel each) and its tooth face blocks a loosening turn; it is lifted by its nose at the ring OD to release. The wall behind the GHA-0002 root is 2.0 mm (1.5 mm at the worst print)."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0114"
+    },
+    {
+     "path": "functional.assembly_operations[0]",
+     "from": null,
+     "to": "s-retainer"
+    },
+    {
+     "path": "functional.assembly_operations[1]",
+     "from": null,
+     "to": "s-retainer-lock"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": null,
+     "to": "2026-11-27"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "detail-ring-thread brief: user decision 2026-11-27 to replace the snap-in plates by a threaded retaining ring with a snap lock"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.failure_consequence.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].reference",
+     "from": null,
+     "to": "GROUND failure answer"
+    },
+    {
+     "path": "functional.failure_consequence.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.failure_consequence.value",
+     "from": null,
+     "to": "The retaining ring backs off, the outer race walks toward the counterweight end and the ring and cradle can come off the bearing."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Holds the outer race on the lip toward the counterweight end with no axial play, against the REQ-002 pull toward the mount"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.functions[0].requirements[1]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.functions[1].description",
+     "from": null,
+     "to": "Locks the retaining ring against loosening in one of 36 positions per turn"
+    },
+    {
+     "path": "functional.functions[1].function",
+     "from": null,
+     "to": "locating"
+    },
+    {
+     "path": "functional.functions[1].requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.loads[0]",
+     "from": null,
+     "to": "harness_weight"
+    },
+    {
+     "path": "functional.loads[1]",
+     "from": null,
+     "to": "harness_snag_pull"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-005"
+    }
+   ]
+  },
+  {
+   "version": "v30",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S retaining-ring thread (detail-ring-thread, user decision 2026-11-27): the printed retaining ring GHA-0114 screws into the internal thread at the counterweight end of the rotating ring GHA-0002 and clamps the 6808DD outer race on the lip (IF-011). Single start, right hand, pitch 3, 94 deg included angle (flanks 43 deg from the axis, so they print without support with the axis vertical), crest and root flats 0.21, no standard designation. GHA-0002 crest 52.6 (the bearing passes it) and root 55.0; GHA-0114 crest 54.0 and root 51.6: 0.5 mm radial allowance and 0.54 mm axially per flank side when centred (seated, the race preload closes it on the counterweight-side flanks), so the threads still assemble line to line at the tight print corner and keep 0.7 mm of radial engagement at nominal, 0.2 mm at the loose corner; 3.15 mm (1.05 turns) of full thread engaged at the pitch line below the lock band, and 1.0 mm more beside 36 lock slots; the GHA-0002 groove floor stands 0.4 above the outer race, clear of the land step, and the GHA-0114 teeth start on a 45 deg chamfer 0.2 above its race face and run out on a conical face under the flange, 0.29 mm above the ring end (the flange 0.4); the ring end is at 46.7 and the retaining ring top at 48.3, kept 1.0 mm clear of the hinge tab at the +90 deg stop (lead decision); the mount-side faces are unchanged. Hand tight 0.3 to 1.0 N m with the spanner GHA-0116; the GHA-0114 pawl clicks into the lock slots (10 deg, 0.08 mm of travel each) and its tooth face blocks a loosening turn; it is lifted by its nose at the ring OD to release. The wall behind the GHA-0002 root is 2.0 mm (1.5 mm at the worst print).",
+     "to": "Class S retaining-ring thread (detail-ring-thread, user decision 2026-11-27): the printed retaining ring GHA-0114 screws into the internal thread at the counterweight end of the rotating ring GHA-0002 and clamps the 6808DD outer race on the lip (IF-011). Single start, right hand, pitch 3, 94 deg included angle (flanks 43 deg from the axis, so they print without support with the axis vertical), crest and root flats 0.21, no standard designation. GHA-0002 crest 52.6 (the bearing passes it) and root 55.0; GHA-0114 crest 54.0 and root 51.6: 0.5 mm radial allowance and 0.54 mm axially per flank side when centred (seated, the race preload closes it on the counterweight-side flanks), so the threads still assemble line to line at the tight print corner and keep 0.7 mm of radial engagement at nominal, 0.2 mm at the loose corner; 3.15 mm (1.05 turns) of full thread engaged at the pitch line below the lock band, and 1.0 mm more beside 36 lock slots; the GHA-0002 groove floor stands 0.4 above the outer race, clear of the land step, and the GHA-0114 teeth start on a 45 deg chamfer 0.2 above its race face and run out on a conical face under the flange, 0.29 mm above the ring end (the flange 0.4); the ring end is at 46.7 and the retaining ring top at 48.3, kept 1.0 mm clear of the hinge tab at the +90 deg stop (lead decision); the mount-side faces are unchanged. Hand tight 0.3 to 1.0 N m by the knurl or with the spanner GHA-0116; the GHA-0114 pawl clicks into the lock slots (10 deg, 0.08 mm of travel each) and its tooth face blocks a loosening turn; a screwdriver set against the GHA-0002 OD lifts its lift lip to release it (DR-057). The wall behind the GHA-0002 root is 2.0 mm (1.5 mm at the worst print)."
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,239 @@
+{
+ "part": {
+  "PN": "GHA-0118",
+  "rev": "X1",
+  "title": "Plain bush 5 x 8 x 8, sintered bronze, oil-impregnated (ISO 2795 style)",
+  "material": "sintered bronze, oil-impregnated (grade not selected)",
+  "process": "purchased",
+  "finish": "as supplied",
+  "mass_target": null,
+  "make_buy": "buy",
+  "decisions": [
+   "DR-006",
+   "DR-042",
+   "DR-046"
+  ],
+  "procurement": {
+   "mode": "catalog",
+   "designation": "plain bush 5 x 8 x 8 mm (ID x OD x length), plain cylindrical, sintered bronze, oil-impregnated, ISO 2795 style; envelope only, supplier and grade not selected",
+   "open": {
+    "manufacturer": "no supplier selected; the user decided on 2026-11-27 to press a bronze plain bush into the hanger tongue",
+    "manufacturer_part_number": "no product selected",
+    "supplier_part_number": "no supplier or product selected; needed from the supplier before ordering: the bush ID and OD limits (this record assumes ID 5 H8 as pressed in, 5.000 to 5.018 mm, and OD 8 s6, 8.023 to 8.032 mm, both unsourced), the bush length tolerance, the material grade and its density and porosity, the oil content and the sizing of the ID after pressing, the face chamfers, the permissible PV value and the service temperature range (at least -10 to +40 deg C)"
+   }
+  },
+  "intent": {
+   "functions": [
+    {
+     "function": "rotating",
+     "description": "Carries the hanger tongue on the ground shoulder of the shoulder screw GHA-0103; the one joint of the hinge that turns",
+     "requirements": [
+      "REQ-009"
+     ]
+    }
+   ],
+   "material_profile": {
+    "status": "not_applicable",
+    "reason": "purchased item"
+   },
+   "service": {
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "loads": [
+     "harness_weight"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost at night"
+   },
+   "critical_surfaces": {
+    "status": "not_applicable",
+    "reason": "purchased catalogue item"
+   },
+   "route": [
+    {
+     "id": "purchase",
+     "kind": "purchased",
+     "title": "Purchase",
+     "purchase": {
+      "identity": {
+       "status": "unknown",
+       "reason": "no supplier or product selected; the lead assigned the PN for a 5 x 8 x 8 sintered bronze plain bush (user decision 2026-11-27)"
+      },
+      "specification": {
+       "status": "unknown",
+       "reason": "not sourced: the ID and OD limits, length tolerance, grade, oil content and the ID after pressing are needed from the supplier datasheet; the model is a plain sleeve 5 x 8 x 8 mm at the middle of the assumed limits (ID 5 H8, OD 8 s6, assumptions only, no supplier data)"
+      },
+      "ratings": {
+       "status": "unknown",
+       "reason": "not sourced: PV limit, static load and service temperature range are needed from the supplier; the hinge load is the cradle weight of about 45 N (REQ-009) on a 5 x 8 mm projected bearing area"
+      },
+      "availability": {
+       "status": "unknown",
+       "reason": "no supplier selected"
+      }
+     }
+    }
+   ]
+  },
+  "model_frame": "part_local"
+ },
+ "bom": {
+  "level": "1",
+  "PN": "GHA-0118",
+  "rev": "X1",
+  "qty": "1",
+  "title": "Plain bush 5 x 8 x 8, sintered bronze, oil-impregnated (ISO 2795 style)",
+  "material": "sintered bronze, oil-impregnated (grade not selected)",
+  "process": "purchased",
+  "make_buy": "buy",
+  "supplier": "",
+  "mass": "",
+  "unit": "pcs",
+  "designation": "plain bush 5 x 8 x 8 mm (ID x OD x length), plain cylindrical, sintered bronze, oil-impregnated, ISO 2795 style; envelope only, supplier and grade not selected",
+  "manufacturer": "",
+  "manufacturer_part_number": "",
+  "supplier_part_number": "",
+  "specification_ref": "",
+  "specification_rev": ""
+ },
+ "params": {
+  "y_pin": 37.0,
+  "z_pin": -38.5,
+  "id": 5.009,
+  "od": 8.0275,
+  "l": 8.0,
+  "x0": -3.6
+ },
+ "interfaces": [
+  {
+   "id": "IF-027",
+   "from": "GHA-0118",
+   "to": "@hanger-s",
+   "type": "mounting",
+   "description": "Class S: the sintered bronze plain bush GHA-0118 (5 x 8 x 8, @bush-s) is pressed into the crush-rib seat of the hanger tongue (GHA-0005, @hanger-s) from the +x boss face until it stands on the stop face, 0.4 mm inside the +x boss face and inside the 8.9 mm tongue (user decision 2026-11-27; tongue narrowed from 9.0 and stop face moved 0.05 mm toward +x, user 2026-11-29). Same rule as the DR-042 bearing seats (IF-011): 3 tapered axial crush ribs within 30 deg of the floor, 0.6 mm at the base and 0.3 mm at the tip (a rib further round would overhang more than 45 deg in the print pose), in a 9.0 relief bore; the rib-tip circle 7.523 +/-0.5 mm on the bush OD. The bush OD is ASSUMED 8 s6 (8.023 to 8.032), no supplier data; confirm at sourcing.",
+   "limits": {
+    "press_fit": {
+     "fit": "crush-rib interference, rib tips 7.523 +/-0.5 on the bush OD 8.023 to 8.032 (assumed): 0 to 1.009 mm on the diameter",
+     "pair": [
+      "@hanger-s",
+      "@bush-s"
+     ],
+     "engagement_length_mm": 8.4,
+     "limits_mm": {
+      "hole": [
+       7.023,
+       8.023
+      ],
+      "shaft": [
+       8.023,
+       8.032
+      ],
+      "decision": "DR-042"
+     },
+     "note": "DR-042 rule on a printed seat, no ISO class: the rib-tip circle meets the least bush line to line at the +0.5 print and crushes the largest bush 1.009 mm on the diameter at the -0.5 print (0.504 a side, 68 % of the 0.739 mm rib height; the seat rule allows 70 %). The user's aim of 0.5 to 0.8 mm at the -0.5 print cannot hold with 0 at +0.5: the print band alone spans 1.0 mm. At the +0.5 print the ribs do not grip the bush; a cyanoacrylate bond on its OD (ASM-014) keeps it from turning, and the stop face and the fork lug 0.50 mm from its other end hold it axially. The three ribs sit on the floor side, where the hanging load presses the bush: the bush axis can sit up to the rib crush (0 to 0.5 mm radially) off the seat axis toward the roof, so the hanger plate can stand up to 0.5 mm closer to the lug ends than the model. The relief bore 9.0 clears the largest bush (8.032) by 0.47 mm at the -0.5 print. The retaining wall round the seat is 1.2 mm at the worst print (guideline fdm.nozzle.d0_4). The decision pointer DR-042 sets the limits_mm form; the bush, its seat and the glue are DR-046.",
+     "axial_retainer": {
+      "type": "shoulder",
+      "decision": "DR-042"
+     }
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-042 printable fits without reaming, applied to the bush seat",
+       "decision": "DR-042"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "rotating",
+      "description": "Holds the bush in the tongue so that the bush, not the print, is the joint that turns",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-027-bush-seat",
+     "contributors": [
+      "manufacture",
+      "assembly"
+     ],
+     "method": "worst_case"
+    }
+   }
+  }
+ ],
+ "decisions": [
+  "DR-006",
+  "DR-042",
+  "DR-046",
+  "DR-048",
+  "DR-053",
+  "DR-054",
+  "DR-055",
+  "DR-062",
+  "DR-063"
+ ],
+ "history": [
+  {
+   "version": "v19",
+   "change": "added",
+   "params": [
+    {
+     "name": "id",
+     "from": null,
+     "to": 5.009
+    },
+    {
+     "name": "l",
+     "from": null,
+     "to": 8.0
+    },
+    {
+     "name": "od",
+     "from": null,
+     "to": 8.0275
+    },
+    {
+     "name": "x0",
+     "from": null,
+     "to": -3.65
+    },
+    {
+     "name": "y_pin",
+     "from": null,
+     "to": 37.0
+    },
+    {
+     "name": "z_pin",
+     "from": null,
+     "to": -38.5
+    }
+   ]
+  },
+  {
+   "version": "v36",
+   "change": "changed",
+   "params": [
+    {
+     "name": "x0",
+     "from": -3.65,
+     "to": -3.6
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,190 @@
+{
+ "id": "IF-006",
+ "history": [
+  {
+   "version": "v1",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Breakaway coupling: the cradle seats in a shallow cone on the anchor and is held by 2 bought magnet pairs (magnets on both sides, opposite polarity, DR-004). It releases at its class force (20/30/45 N) in any pull direction and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "drop cradle (holds the bundle)"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "SPECIFY direction: \"this should be for a generic setup, it should cover any mount ... any serious strain causes a drop\""
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Releases the cradle at a defined force and reseats by hand"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "other"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "functional.loads[0]",
+     "from": null,
+     "to": "harness_weight"
+    },
+    {
+     "path": "functional.loads[1]",
+     "from": null,
+     "to": "harness_snag_pull"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-006"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "shaft anchor (swivel ring or fixed clamp)"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v2",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Breakaway coupling: the cradle seats in a shallow cone on the anchor and is held by 2 bought magnet pairs (magnets on both sides, opposite polarity, DR-004). It releases at its class force (20/30/45 N) in any pull direction and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact.",
+     "to": "Breakaway coupling: the tie tab's flat top face meets the hanger plate through the solid trim shim and is held by 2 bought magnet pairs (magnets in both parts, opposite polarity). The gimbal keeps the pull along the magnet axis. It releases at its class force (20/30/45 N, one print per class) and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact."
+    },
+    {
+     "path": "from",
+     "from": "drop cradle (holds the bundle)",
+     "to": "drop tie tab (lower magnets, holds the bundle)"
+    },
+    {
+     "path": "to",
+     "from": "shaft anchor (swivel ring or fixed clamp)",
+     "to": "hinge hanger on the gimbal (upper magnets)"
+    }
+   ]
+  },
+  {
+   "version": "v3",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Breakaway coupling: the tie tab's flat top face meets the hanger plate through the solid trim shim and is held by 2 bought magnet pairs (magnets in both parts, opposite polarity). The gimbal keeps the pull along the magnet axis. It releases at its class force (20/30/45 N, one print per class) and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact.",
+     "to": "Breakaway coupling: the tie tab's flat top face meets the hanger plate through the bought tape shim (5 x 80 um tesa 50600, 0.40 mm) and is held by 2 bought magnet pairs (magnets in both parts, opposite polarity). The gimbal keeps the pull along the magnet axis. It releases at its class force (20/30/45 N, one print per class) and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact."
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "assembly"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "deformation"
+    },
+    {
+     "path": "functional.variation.contributors[3]",
+     "from": null,
+     "to": "adhesive"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-006-coupling-gap"
+    }
+   ]
+  },
+  {
+   "version": "v30",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Breakaway coupling: the tie tab's flat top face meets the hanger plate through the bought tape shim (5 x 80 um tesa 50600, 0.40 mm) and is held by 2 bought magnet pairs (magnets in both parts, opposite polarity). The gimbal keeps the pull along the magnet axis. It releases at its class force (20/30/45 N, one print per class) and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact.",
+     "to": "Breakaway coupling: the tie tab's flat top face meets the hanger plate through the bought tape shim (5 x 80 um tesa 50600, 0.40 mm) and is held by 2 bought magnet pairs in the outer pockets (magnets in both parts, opposite polarity across the gap, alternating along the row); the 2 inner pockets take 2 more pairs for a stronger release (DR-059). The gimbal keeps the pull along the magnet axis. It releases at its class force (20/30/45 N, set by the pairs bonded and the shim layers) and reseats by hand. Pull tests set each class; the catalogue rating is only a ceiling at contact."
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,317 @@
+{
+ "id": "IF-029",
+ "history": [
+  {
+   "version": "v19",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class M half of IF-018: the hinge hanger (@hanger-m) swings on the ground 5 mm shoulder of the ISO 7379 shoulder screw (@bolt-m) through the sintered bronze plain bush GHA-0118 (@bush-m) pressed into its tongue (IF-028), hinge J-004 over -20 to +90 deg. Same running fit as IF-018: bush ID 5.000 to 5.018 (ASSUMED 5 H8 as pressed in, no supplier data) on shoulder 4.960 to 4.990 (5 f9), clearance 0.010 to 0.058 mm."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0103"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-009"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-009 compact gimbal pendulum: hinge -15 to +70 deg"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Lets the hanger swing freely on the shoulder so the coupling hangs plumb"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "rotating"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-005"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "assembly"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.contributors[3]",
+     "from": null,
+     "to": "wear"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-029-hinge-fit"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-029"
+    },
+    {
+     "path": "limits.running_fit.engagement_length_mm",
+     "from": null,
+     "to": 8.0
+    },
+    {
+     "path": "limits.running_fit.fit",
+     "from": null,
+     "to": "bush ID 5.000 to 5.018 (assumed) on shoulder 4.960 to 4.990: clearance 0.010 to 0.058 mm"
+    },
+    {
+     "path": "limits.running_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0118"
+    },
+    {
+     "path": "limits.running_fit.hole.feature",
+     "from": null,
+     "to": "bore"
+    },
+    {
+     "path": "limits.running_fit.hole.occurrence",
+     "from": null,
+     "to": "@bush-m"
+    },
+    {
+     "path": "limits.running_fit.limits_mm.decision",
+     "from": null,
+     "to": "DR-046"
+    },
+    {
+     "path": "limits.running_fit.limits_mm.hole[0]",
+     "from": null,
+     "to": 5.0
+    },
+    {
+     "path": "limits.running_fit.limits_mm.hole[1]",
+     "from": null,
+     "to": 5.018
+    },
+    {
+     "path": "limits.running_fit.limits_mm.shaft[0]",
+     "from": null,
+     "to": 4.96
+    }
+   ]
+  },
+  {
+   "version": "v27",
+   "change": "removed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M half of IF-018: the hinge hanger (@hanger-m) swings on the ground 5 mm shoulder of the ISO 7379 shoulder screw (@bolt-m) through the sintered bronze plain bush GHA-0118 (@bush-m) pressed into its tongue (IF-028), hinge J-004 over -20 to +90 deg. Same running fit as IF-018: bush ID 5.000 to 5.018 (ASSUMED 5 H8 as pressed in, no supplier data) on shoulder 4.960 to 4.990 (5 f9), clearance 0.010 to 0.058 mm.",
+     "to": null
+    },
+    {
+     "path": "from",
+     "from": "GHA-0103",
+     "to": null
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": "user_declared",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": "DR-009",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": "decision",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": "DR-009 compact gimbal pendulum: hinge -15 to +70 deg",
+     "to": null
+    },
+    {
+     "path": "functional.critical.status",
+     "from": "known",
+     "to": null
+    },
+    {
+     "path": "functional.critical.value",
+     "from": true,
+     "to": null
+    },
+    {
+     "path": "functional.environment",
+     "from": "-10 to 40 deg C, dew and frost.",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Lets the hanger swing freely on the shoulder so the coupling hangs plumb",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": "rotating",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": "REQ-009",
+     "to": null
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": "REQ-005",
+     "to": null
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": "REQ-009",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": "manufacture",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": "assembly",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": "thermal",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[3]",
+     "from": "wear",
+     "to": null
+    },
+    {
+     "path": "functional.variation.method",
+     "from": "worst_case",
+     "to": null
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": "if-029-hinge-fit",
+     "to": null
+    },
+    {
+     "path": "id",
+     "from": "IF-029",
+     "to": null
+    },
+    {
+     "path": "limits.running_fit.engagement_length_mm",
+     "from": 8.0,
+     "to": null
+    },
+    {
+     "path": "limits.running_fit.fit",
+     "from": "bush ID 5.000 to 5.018 (assumed) on shoulder 4.960 to 4.990: clearance 0.010 to 0.058 mm",
+     "to": null
+    },
+    {
+     "path": "limits.running_fit.hole.PN",
+     "from": "GHA-0118",
+     "to": null
+    },
+    {
+     "path": "limits.running_fit.hole.feature",
+     "from": "bore",
+     "to": null
+    },
+    {
+     "path": "limits.running_fit.hole.occurrence",
+     "from": "@bush-m",
+     "to": null
+    },
+    {
+     "path": "limits.running_fit.limits_mm.decision",
+     "from": "DR-046",
+     "to": null
+    },
+    {
+     "path": "limits.running_fit.limits_mm.hole[0]",
+     "from": 5.0,
+     "to": null
+    },
+    {
+     "path": "limits.running_fit.limits_mm.hole[1]",
+     "from": 5.018,
+     "to": null
+    },
+    {
+     "path": "limits.running_fit.limits_mm.shaft[0]",
+     "from": 4.96,
+     "to": null
+    }
+   ]
+  }
+ ]
+}

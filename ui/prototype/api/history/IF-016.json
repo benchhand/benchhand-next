@@ -1,0 +1,284 @@
+{
+ "id": "IF-016",
+ "history": [
+  {
+   "version": "v5",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class M: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.4 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0022"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-009"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-009 compact gimbal pendulum: hinge -15 to +70 deg"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Lets the hanger swing freely in the ring fork over the hinge range"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "rotating"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-016"
+    },
+    {
+     "path": "margin_mm",
+     "from": null,
+     "to": 0.05
+    },
+    {
+     "path": "min_clearance_mm",
+     "from": null,
+     "to": 0.3
+    },
+    {
+     "path": "pair[0]",
+     "from": null,
+     "to": "GHA-0022"
+    },
+    {
+     "path": "pair[1]",
+     "from": null,
+     "to": "@hanger-m"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "@hanger-m"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "clearance"
+    }
+   ]
+  },
+  {
+   "version": "v13",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.4 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it.",
+     "to": "Class M: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.4 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it. At L3 the hanger tongue gained printed thrust bosses (0.35 mm proud, 9.70 mm across) that bear on the lugs (user choice 2026-11-25): the pair's closest faces are now the boss running faces, 0.05 mm per side nominal, so the pair minimum is 0.03 mm; the tongue body keeps at least 0.35 mm from each lug even with a boss on its lug, which the stack case carries."
+    },
+    {
+     "path": "margin_mm",
+     "from": 0.05,
+     "to": 0.01
+    },
+    {
+     "path": "min_clearance_mm",
+     "from": 0.3,
+     "to": 0.03
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-016-body-clearance"
+    }
+   ]
+  },
+  {
+   "version": "v27",
+   "change": "removed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M: the ring's fork lugs and the hinge hanger keep clear over the hinge range -15 to +70 deg; the tongue runs between the lugs with about 0.4 mm side clearance and the rounded lug ends clear the hanger plate (part-gimbal finding: the L1 box lugs touched the plate between about +18 and +66 deg). This pair shares hinge J-002/J-004, so the requirement makes the sweep measure it. At L3 the hanger tongue gained printed thrust bosses (0.35 mm proud, 9.70 mm across) that bear on the lugs (user choice 2026-11-25): the pair's closest faces are now the boss running faces, 0.05 mm per side nominal, so the pair minimum is 0.03 mm; the tongue body keeps at least 0.35 mm from each lug even with a boss on its lug, which the stack case carries.",
+     "to": null
+    },
+    {
+     "path": "from",
+     "from": "GHA-0022",
+     "to": null
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": "user_declared",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": "DR-009",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": "decision",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": "DR-009 compact gimbal pendulum: hinge -15 to +70 deg",
+     "to": null
+    },
+    {
+     "path": "functional.critical.status",
+     "from": "known",
+     "to": null
+    },
+    {
+     "path": "functional.critical.value",
+     "from": true,
+     "to": null
+    },
+    {
+     "path": "functional.environment",
+     "from": "-10 to 40 deg C, dew and frost.",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Lets the hanger swing freely in the ring fork over the hinge range",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": "rotating",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": "REQ-009",
+     "to": null
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": "REQ-009",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": "manufacture",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": "thermal",
+     "to": null
+    },
+    {
+     "path": "functional.variation.method",
+     "from": "worst_case",
+     "to": null
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": "if-016-body-clearance",
+     "to": null
+    },
+    {
+     "path": "id",
+     "from": "IF-016",
+     "to": null
+    },
+    {
+     "path": "margin_mm",
+     "from": 0.01,
+     "to": null
+    },
+    {
+     "path": "min_clearance_mm",
+     "from": 0.03,
+     "to": null
+    },
+    {
+     "path": "pair[0]",
+     "from": "GHA-0022",
+     "to": null
+    },
+    {
+     "path": "pair[1]",
+     "from": "@hanger-m",
+     "to": null
+    },
+    {
+     "path": "to",
+     "from": "@hanger-m",
+     "to": null
+    },
+    {
+     "path": "type",
+     "from": "clearance",
+     "to": null
+    }
+   ]
+  }
+ ]
+}

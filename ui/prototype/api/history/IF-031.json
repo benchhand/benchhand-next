@@ -1,0 +1,317 @@
+{
+ "id": "IF-031",
+ "history": [
+  {
+   "version": "v19",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class M retaining-ring thread (detail-ring-thread, user decision 2026-11-27): the printed retaining ring GHA-0115 screws into the internal thread at the counterweight end of the rotating ring GHA-0022 and clamps the 6810DDU outer race on the lip (IF-013). Single start, right hand, pitch 3, 94 deg included angle (flanks 43 deg from the axis), crest and root flats 0.21, no standard designation. GHA-0022 crest 65.6 (the bearing passes it) and root 68.0; GHA-0115 crest 67.0 and root 64.6: 0.5 mm radial allowance and 0.54 mm axially per flank side when centred, so the threads still assemble line to line at the tight print corner and keep 0.7 mm of radial engagement at nominal, 0.2 mm at the loose corner; 3.15 mm (1.05 turns) of full thread engaged at the pitch line below the lock band, and 1.0 mm more beside 36 lock slots; the GHA-0022 groove floor stands 0.4 above the outer race, clear of the land step, and the GHA-0115 teeth start on a 45 deg chamfer 0.2 above its race face and run out on a conical face under the flange, 0.29 mm above the ring end (the flange 0.4); the ring end is at 46.7 and the retaining ring top at 48.3, kept 1.0 mm clear of the hinge tab at the +90 deg stop (lead decision); the mount-side faces are unchanged. Hand tight 0.3 to 1.0 N m with the spanner GHA-0117; the GHA-0115 pawl clicks into the lock slots (10 deg, 0.08 mm of travel each) and its tooth face blocks a loosening turn; it is lifted by its nose at the ring OD to release. The wall behind the GHA-0022 root is 2.0 mm (1.5 mm at the worst print)."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0115"
+    },
+    {
+     "path": "functional.assembly_operations[0]",
+     "from": null,
+     "to": "m-retainer"
+    },
+    {
+     "path": "functional.assembly_operations[1]",
+     "from": null,
+     "to": "m-retainer-lock"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": null,
+     "to": "2026-11-27"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "detail-ring-thread brief: user decision 2026-11-27 to replace the snap-in plates by a threaded retaining ring with a snap lock"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.failure_consequence.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].reference",
+     "from": null,
+     "to": "GROUND failure answer"
+    },
+    {
+     "path": "functional.failure_consequence.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.failure_consequence.value",
+     "from": null,
+     "to": "The retaining ring backs off, the outer race walks toward the counterweight end and the ring and cradle can come off the bearing."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Holds the outer race on the lip toward the counterweight end with no axial play, against the REQ-002 pull toward the mount"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.functions[0].requirements[1]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.functions[1].description",
+     "from": null,
+     "to": "Locks the retaining ring against loosening in one of 36 positions per turn"
+    },
+    {
+     "path": "functional.functions[1].function",
+     "from": null,
+     "to": "locating"
+    },
+    {
+     "path": "functional.functions[1].requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.loads[0]",
+     "from": null,
+     "to": "harness_weight"
+    },
+    {
+     "path": "functional.loads[1]",
+     "from": null,
+     "to": "harness_snag_pull"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-005"
+    }
+   ]
+  },
+  {
+   "version": "v27",
+   "change": "removed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M retaining-ring thread (detail-ring-thread, user decision 2026-11-27): the printed retaining ring GHA-0115 screws into the internal thread at the counterweight end of the rotating ring GHA-0022 and clamps the 6810DDU outer race on the lip (IF-013). Single start, right hand, pitch 3, 94 deg included angle (flanks 43 deg from the axis), crest and root flats 0.21, no standard designation. GHA-0022 crest 65.6 (the bearing passes it) and root 68.0; GHA-0115 crest 67.0 and root 64.6: 0.5 mm radial allowance and 0.54 mm axially per flank side when centred, so the threads still assemble line to line at the tight print corner and keep 0.7 mm of radial engagement at nominal, 0.2 mm at the loose corner; 3.15 mm (1.05 turns) of full thread engaged at the pitch line below the lock band, and 1.0 mm more beside 36 lock slots; the GHA-0022 groove floor stands 0.4 above the outer race, clear of the land step, and the GHA-0115 teeth start on a 45 deg chamfer 0.2 above its race face and run out on a conical face under the flange, 0.29 mm above the ring end (the flange 0.4); the ring end is at 46.7 and the retaining ring top at 48.3, kept 1.0 mm clear of the hinge tab at the +90 deg stop (lead decision); the mount-side faces are unchanged. Hand tight 0.3 to 1.0 N m with the spanner GHA-0117; the GHA-0115 pawl clicks into the lock slots (10 deg, 0.08 mm of travel each) and its tooth face blocks a loosening turn; it is lifted by its nose at the ring OD to release. The wall behind the GHA-0022 root is 2.0 mm (1.5 mm at the worst print).",
+     "to": null
+    },
+    {
+     "path": "from",
+     "from": "GHA-0115",
+     "to": null
+    },
+    {
+     "path": "functional.assembly_operations[0]",
+     "from": "m-retainer",
+     "to": null
+    },
+    {
+     "path": "functional.assembly_operations[1]",
+     "from": "m-retainer-lock",
+     "to": null
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": "user_declared",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": "2026-11-27",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": "user",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": "user (project owner)",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": "detail-ring-thread brief: user decision 2026-11-27 to replace the snap-in plates by a threaded retaining ring with a snap lock",
+     "to": null
+    },
+    {
+     "path": "functional.critical.status",
+     "from": "known",
+     "to": null
+    },
+    {
+     "path": "functional.critical.value",
+     "from": true,
+     "to": null
+    },
+    {
+     "path": "functional.environment",
+     "from": "-10 to 40 deg C, dew and frost.",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.basis",
+     "from": "user_declared",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].date",
+     "from": "2026-11-23",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].kind",
+     "from": "user",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].origin",
+     "from": "user (project owner)",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].reference",
+     "from": "GROUND failure answer",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.status",
+     "from": "known",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.value",
+     "from": "The retaining ring backs off, the outer race walks toward the counterweight end and the ring and cradle can come off the bearing.",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Holds the outer race on the lip toward the counterweight end with no axial play, against the REQ-002 pull toward the mount",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": "structural",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": "REQ-002",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].requirements[1]",
+     "from": "REQ-009",
+     "to": null
+    },
+    {
+     "path": "functional.functions[1].description",
+     "from": "Locks the retaining ring against loosening in one of 36 positions per turn",
+     "to": null
+    },
+    {
+     "path": "functional.functions[1].function",
+     "from": "locating",
+     "to": null
+    },
+    {
+     "path": "functional.functions[1].requirements[0]",
+     "from": "REQ-009",
+     "to": null
+    },
+    {
+     "path": "functional.loads[0]",
+     "from": "harness_weight",
+     "to": null
+    },
+    {
+     "path": "functional.loads[1]",
+     "from": "harness_snag_pull",
+     "to": null
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": "REQ-002",
+     "to": null
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": "REQ-005",
+     "to": null
+    }
+   ]
+  }
+ ]
+}

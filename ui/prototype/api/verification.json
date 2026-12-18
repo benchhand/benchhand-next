@@ -1,0 +1,67 @@
+{
+ "rows": [
+  {
+   "requirement_id": "REQ-001",
+   "method": "T",
+   "criteria": "Slew through a meridian flip and to the RA/Dec limits used; the harness never catches or pulls taut.",
+   "result": "planned",
+   "evidence": ""
+  },
+  {
+   "requirement_id": "REQ-002",
+   "method": "T",
+   "criteria": "With only the angled pair of brass thumbscrews tightened by hand and the optional side knobs left out, the weaker setup (DR-043, DR-051, ASM-013), the anchor shows no slip greater than 0.5 mm along the shaft and no rotation of the collar about it under an axial pull of at least 90 N applied at the hinge pin along the shaft in each direction (twice the 45 N release class; the peak axial load is about 0.94 x (20 N + 45 N), roughly 61 N), held for 5 minutes, at -10 deg C wet and at 40 deg C, on a smooth 20 mm steel shaft (class S); the pull also loads the C-ring and the retaining plate. Heat-set insert coupon in ASA, inserts installed as in s-insert-1 to -4 (collar on its side): insert torque-out and pull-out against the thumbscrew load, wet and at -10 and 40 deg C. Check before use, not gate evidence: the heat-set insert coupon (J-1). Checks before use (untested trials, waived per DR-039): engineering.creep@GHA-0001; engineering.creep@GHA-0114; engineering.impact@GHA-0001; engineering.impact@GHA-0114; feature.inspection@GHA-0001#insert_seat_plus; feature.inspection@GHA-0001#v_face_plus; feature.inspection@GHA-0002#thread_major; feature.inspection@GHA-0002#thread_minor; feature.inspection@GHA-0003#inboard_face; feature.inspection@GHA-0003#outboard_face; feature.inspection@GHA-0114#race_face; feature.inspection@GHA-0114#thread_crest; feature.inspection@GHA-0114#thread_root; function.other@GHA-0114; process.fdm.trial@GHA-0001/print; process.fdm.trial@GHA-0114/print.",
+   "result": "planned",
+   "evidence": ""
+  },
+  {
+   "requirement_id": "REQ-003",
+   "method": "T",
+   "criteria": "Bundles 10 to 35 mm retained under the harness load and during slews; no axial slip up to the release class force (PVC and TPE jackets, wet and at -10 deg C). Checks before use (untested trials, waived per DR-039): engineering.creep@GHA-0006; engineering.impact@GHA-0006; function.other@GHA-0006; process.fdm.trial@GHA-0006/print.",
+   "result": "planned",
+   "evidence": ""
+  },
+  {
+   "requirement_id": "REQ-004",
+   "method": "I",
+   "criteria": "Fitting operations use hands or hex keys only; no drilling, adhesive or replacement of mount parts. Checks before use (untested trials, waived per DR-039): feature.inspection@GHA-0114#knurl_crest; feature.inspection@GHA-0116#head_bore; feature.inspection@GHA-0116#lug0_ccw; feature.inspection@GHA-0116#lug1_ccw; feature.inspection@GHA-0116#lug2_ccw; feature.inspection@GHA-0116#lug3_ccw; feature.inspection@GHA-0120#nose_face; feature.inspection@GHA-0120#nose_od; feature.inspection@GHA-0120#tube_bore; function.other@GHA-0116; function.other@GHA-0120; process.fdm.trial@GHA-0116/print; process.fdm.trial@GHA-0120/print.",
+   "result": "planned",
+   "evidence": ""
+  },
+  {
+   "requirement_id": "REQ-005",
+   "method": "A",
+   "criteria": "Selected material and hardware are rated for -10 to 40 deg C with condensation; criterion set at SPECIFY.",
+   "result": "planned",
+   "evidence": ""
+  },
+  {
+   "requirement_id": "REQ-006",
+   "method": "I",
+   "criteria": "The battery harness feeds the power box, and the saddle AUX PWR port stays unused.",
+   "result": "planned",
+   "evidence": ""
+  },
+  {
+   "requirement_id": "REQ-007",
+   "method": "T",
+   "criteria": "Pull tests set each class: holds 2x static load in the weakest pose direction; releases at its class force at 0/45/90 deg pulls, also wet-frozen at -10 deg C; cradle reseats by hand. Magnet bond coupon: pull-out of a magnet bonded with Bison Kombi Metaal in a 10.08 mm pocket at least 50 N, at -10 deg C wet and frosted and at 40 deg C, plus a flush-seat check of the metered paste. Check before use, not gate evidence: the magnet bond coupon (J-2). Checks before use (untested trials, waived per DR-039): feature.inspection@GHA-0002#lug_rib_tip; feature.inspection@GHA-0005#coupling_face; feature.inspection@GHA-0005#magnet_pocket; feature.inspection@GHA-0005#magnet_standoff; feature.inspection@GHA-0006#coupling_face; feature.inspection@GHA-0006#magnet_pocket; feature.inspection@GHA-0006#magnet_standoff.",
+   "result": "planned",
+   "evidence": ""
+  },
+  {
+   "requirement_id": "REQ-008",
+   "method": "A",
+   "criteria": "The class S collar is placed in its V-seat on 25, 20 and 18 mm shafts. At each size every thumbscrew (the angled pair and the two side knobs of DR-051, one screw length per position) reaches the shaft with the full insert length of thread engaged, the shaft clears the collar bore under the journal, and the collar wall under the journal is at least 3 mm. Each V carries the inset end notches of DR-050. This release physically verifies the 20 mm shaft only. Checks before use (untested trials, waived per DR-039): feature.inspection@GHA-0001#bore_cap.",
+   "result": "planned",
+   "evidence": ""
+  },
+  {
+   "requirement_id": "REQ-009",
+   "method": "A",
+   "criteria": "The sweep over the RA range at latitudes 0 to 60 deg, with bundles of 10, 25 and 35 mm and the counterweight 95 mm from the mount face, shows the hinge within its range and no collision of the gimbal or cradle envelope; the pull test confirms the cradle hangs within 10 deg of plumb wet and frozen. Checks before use (untested trials, waived per DR-039): contact.wear@GHA-0002; contact.wear@GHA-0005; engineering.creep@GHA-0002; engineering.creep@GHA-0005; engineering.impact@GHA-0002; engineering.impact@GHA-0005; feature.inspection@GHA-0001#bearing_journal; feature.inspection@GHA-0001#end_land; feature.inspection@GHA-0001#flange_shoulder; feature.inspection@GHA-0001#mount_face; feature.inspection@GHA-0002#bearing_seat; feature.inspection@GHA-0002#crush_rib_tip; feature.inspection@GHA-0002#fork_side_minus; feature.inspection@GHA-0002#fork_side_plus; feature.inspection@GHA-0002#lip_face; feature.inspection@GHA-0002#lock_slot_wall_ccw; feature.inspection@GHA-0003#ring_bore; feature.inspection@GHA-0003#ring_od; feature.inspection@GHA-0005#boss_face_mx; feature.inspection@GHA-0005#boss_face_px; feature.inspection@GHA-0005#bush_seat; feature.inspection@GHA-0005#crush_rib_tip; feature.inspection@GHA-0005#stop_bore; feature.inspection@GHA-0005#tongue_side_mx; feature.inspection@GHA-0005#tongue_side_px; feature.inspection@GHA-0114#flange_underside; feature.inspection@GHA-0114#lift_lip_od; feature.inspection@GHA-0114#pawl_tooth_bottom; process.fdm.trial@GHA-0002/print; process.fdm.trial@GHA-0003/print; process.fdm.trial@GHA-0005/print.",
+   "result": "planned",
+   "evidence": ""
+  }
+ ]
+}

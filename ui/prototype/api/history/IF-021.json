@@ -1,0 +1,313 @@
+{
+ "id": "IF-021",
+ "history": [
+  {
+   "version": "v12",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class S, 20 mm shaft: the split sleeve bore (GHA-0012) on the 20 mm counterweight shaft (GHA-0901), the inner fit of the IF-001 clamp stack. The shaft tolerance is not published; h9 on the shaft side is an assumption to confirm by measuring the bar. Proposed by detail-clamp-s; the lead assigns the id."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0012"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "GROUND answer: snag consequence \"Major\""
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost on smooth steel."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Carries the clamp grip of IF-001 from the sleeve onto the shaft"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-021"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": null,
+     "to": "captured"
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": null,
+     "to": 33.0
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": null,
+     "to": "20 H9/h9"
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0012"
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": null,
+     "to": "sleeve_bore"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": null,
+     "to": "Inner fit of the IF-001 clamp stack; ISO 286 intent for the printed bore; the customer shaft class is assumed, not sourced"
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": null,
+     "to": "GHA-0901"
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": null,
+     "to": "bar"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0901"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-021-sleeve-shaft-fit"
+    }
+   ]
+  },
+  {
+   "version": "v16",
+   "change": "removed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S, 20 mm shaft: the split sleeve bore (GHA-0012) on the 20 mm counterweight shaft (GHA-0901), the inner fit of the IF-001 clamp stack. The shaft tolerance is not published; h9 on the shaft side is an assumption to confirm by measuring the bar. Proposed by detail-clamp-s; the lead assigns the id.",
+     "to": null
+    },
+    {
+     "path": "from",
+     "from": "GHA-0012",
+     "to": null
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": "user_declared",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": "2026-11-23",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": "user",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": "user (project owner)",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": "GROUND answer: snag consequence \"Major\"",
+     "to": null
+    },
+    {
+     "path": "functional.critical.status",
+     "from": "known",
+     "to": null
+    },
+    {
+     "path": "functional.critical.value",
+     "from": true,
+     "to": null
+    },
+    {
+     "path": "functional.environment",
+     "from": "-10 to 40 deg C, dew and frost on smooth steel.",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Carries the clamp grip of IF-001 from the sleeve onto the shaft",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": "structural",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": "REQ-002",
+     "to": null
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": "REQ-002",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": "manufacture",
+     "to": null
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": "thermal",
+     "to": null
+    },
+    {
+     "path": "functional.variation.method",
+     "from": "worst_case",
+     "to": null
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": "if-021-sleeve-shaft-fit",
+     "to": null
+    },
+    {
+     "path": "id",
+     "from": "IF-021",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": "captured",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": 33.0,
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "20 H9/h9",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": "GHA-0012",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": "sleeve_bore",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "Inner fit of the IF-001 clamp stack; ISO 286 intent for the printed bore; the customer shaft class is assumed, not sourced",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": "GHA-0901",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": "bar",
+     "to": null
+    },
+    {
+     "path": "to",
+     "from": "GHA-0901",
+     "to": null
+    },
+    {
+     "path": "type",
+     "from": "mounting",
+     "to": null
+    }
+   ]
+  }
+ ]
+}

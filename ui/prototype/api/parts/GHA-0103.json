@@ -1,0 +1,399 @@
+{
+ "part": {
+  "PN": "GHA-0103",
+  "rev": "X1",
+  "title": "Shoulder screw ISO 7379 d1 5 l1 20 M4, stainless",
+  "material": "stainless steel",
+  "process": "purchased",
+  "finish": "as supplied",
+  "mass_target": null,
+  "make_buy": "buy",
+  "decisions": [
+   "DR-005",
+   "DR-006",
+   "DR-007"
+  ],
+  "procurement": {
+   "mode": "catalog",
+   "manufacturer": "J.W. Winco (Ganter group)",
+   "manufacturer_part_number": "ISO 7379-5-M4-20-NI",
+   "designation": "ISO 7379 shoulder screw d1 5 f9, l1 20, M4, AISI 304",
+   "specification": {
+    "reference": "J.W. Winco ISO 7379 socket shoulder screws, stainless steel, with collar (catalogue page 1113)",
+    "revision": "no edition printed; PDF created 2024-02-09 (file metadata); downloaded 2026-11-27",
+    "artifact": "parts/GHA-0103/sources/jwwinco-7379n-p1113.pdf",
+    "url": "https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf",
+    "sha256": "4da75e622c849b1541e999cba16d0f1f939885d5c6981695aca380e5d76ecf28"
+   },
+   "open": {
+    "supplier_part_number": "no European distributor order code verified (source-fasteners)"
+   }
+  },
+  "intent": {
+   "functions": [
+    {
+     "function": "rotating",
+     "description": "Hinge pin: the hanger swings on its shoulder",
+     "requirements": [
+      "REQ-009"
+     ]
+    }
+   ],
+   "material_profile": {
+    "status": "not_applicable",
+    "reason": "purchased item"
+   },
+   "service": {
+    "requirements": [
+     "REQ-005",
+     "REQ-007",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost at night"
+   },
+   "critical_surfaces": {
+    "status": "not_applicable",
+    "reason": "purchased catalogue item"
+   },
+   "route": [
+    {
+     "id": "purchase",
+     "kind": "purchased",
+     "title": "Purchase",
+     "purchase": {
+      "identity": {
+       "status": "known",
+       "value": "J.W. Winco ISO 7379-5-M4-20-NI",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "J.W. Winco (a Ganter company) ISO 7379 stainless shoulder screws, catalogue p.1113 metric table",
+         "url": "https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf",
+         "accessed": "2026-11-24"
+        }
+       ],
+       "basis": "supplier_typical"
+      },
+      "specification": {
+       "status": "known",
+       "value": "d1 5 f9, l1 20 +0.25, d2 M4, head 9 x 4 mm, thread length 8 mm, hex 2.5 mm, AISI 304, shoulder ground",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "J.W. Winco (a Ganter company) ISO 7379 stainless shoulder screws, catalogue p.1113 metric table",
+         "url": "https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf",
+         "accessed": "2026-11-24"
+        }
+       ],
+       "basis": "supplier_typical"
+      },
+      "ratings": {
+       "status": "known",
+       "value": "no maker load or torque rating; AISI 304 without a property class, so rated conservatively as A2-50 (Rm at least 500, Rp0.2 at least 210 N/mm2; Bossard p.37 notes unmarked parts often only reach A2-50); the 5 mm shoulder in double shear is far above the 45 N hinge load; tighten snug only, as the maker limits torque by the small shoulder bearing area",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "J.W. Winco ISO 7379 stainless shoulder screws, catalogue p.1113",
+         "url": "https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf",
+         "accessed": "2026-11-24"
+        },
+        {
+         "kind": "datasheet",
+         "reference": "Bossard Stainless steel fasteners, 01-2025, p.37",
+         "url": "https://assets.eu.ctfassets.net/0vp0u5uh75zd/4x0XlZ4jmVDayHkCwm6bJa/9e75bd94ce96f715cfaf56a06860ebc5/029_038_Stainless_steel_fasteners_Fastening_EN_01_2025.pdf",
+         "accessed": "2026-11-24"
+        }
+       ],
+       "basis": "supplier_typical"
+      },
+      "availability": {
+       "status": "known",
+       "value": "J.W. Winco (US) ISO 7379-5-M4-20-NI; no EU private-buyer source verified on 2026-11-24 (Ganter returned HTTP 403; Fabory family 51044 lists M5, not M4)",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "J.W. Winco ISO 7379 stainless shoulder screws, catalogue p.1113",
+         "url": "https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf",
+         "accessed": "2026-11-24"
+        }
+       ],
+       "basis": "supplier_typical"
+      }
+     }
+    }
+   ]
+  },
+  "model_frame": "part_local"
+ },
+ "bom": {
+  "level": "1",
+  "PN": "GHA-0103",
+  "rev": "X1",
+  "qty": "1",
+  "title": "Shoulder screw ISO 7379 d1 5 l1 20 M4, stainless",
+  "material": "stainless steel",
+  "process": "purchased",
+  "make_buy": "buy",
+  "supplier": "",
+  "mass": "",
+  "unit": "pcs",
+  "designation": "ISO 7379 shoulder screw d1 5 f9, l1 20, M4, AISI 304",
+  "manufacturer": "J.W. Winco (Ganter group)",
+  "manufacturer_part_number": "ISO 7379-5-M4-20-NI",
+  "supplier_part_number": "",
+  "specification_ref": "J.W. Winco ISO 7379 socket shoulder screws, stainless steel, with collar (catalogue page 1113)",
+  "specification_rev": "no edition printed; PDF created 2024-02-09 (file metadata); downloaded 2026-11-27"
+ },
+ "params": {
+  "d1": 5.0,
+  "head_d": 9.0,
+  "head_k": 4.0,
+  "l1": 20.0,
+  "thread_l": 8.0,
+  "x_head": -9.9,
+  "y_pin": 37.0,
+  "z_pin": -38.5
+ },
+ "interfaces": [
+  {
+   "id": "IF-018",
+   "from": "GHA-0103",
+   "to": "GHA-0118 bore",
+   "type": "motion",
+   "description": "Class S (class M is IF-029): the hinge hanger (GHA-0005, @hanger-s) swings on the ground 5 mm shoulder of the ISO 7379 shoulder screw (GHA-0103, d1 5 f9) through the sintered bronze plain bush GHA-0118 (@bush-s) pressed into its tongue (IF-027), hinge J-002 over -20 to +90 deg. The bush is the one joint that turns; the tongue no longer rides on a printed bore (user decision 2026-11-27: at the -0.5 mm print the old d5.07 bore was smaller than the pin). Running fit of the bush ID on the shoulder, plain-language limits: bush ID 5.000 to 5.018 (ASSUMED 5 H8 as pressed in, no supplier data) on shoulder 4.960 to 4.990 (5 f9, J.W. Winco ISO 7379), clearance 0.010 to 0.058 mm. The locknut is snug only, so the hanger turns on the shoulder and is not clamped by the lugs. The tongue's printed thrust bosses (9.70 mm across) locate the hanger axially between the lugs.",
+   "limits": {
+    "running_fit": {
+     "fit": "bush ID 5.000 to 5.018 (assumed) on shoulder 4.960 to 4.990: clearance 0.010 to 0.058 mm",
+     "hole": {
+      "PN": "GHA-0118",
+      "occurrence": "@bush-s",
+      "feature": "bore"
+     },
+     "shaft": {
+      "PN": "GHA-0103",
+      "occurrence": "@bolt-s",
+      "feature": "shoulder"
+     },
+     "engagement_length_mm": 8.0,
+     "limits_mm": {
+      "hole": [
+       5.0,
+       5.018
+      ],
+      "shaft": [
+       4.96,
+       4.99
+      ],
+      "decision": "DR-046"
+     },
+     "note": "the bush ID limits are an ASSUMPTION, not supplier data: typical sintered ISO 2795 bushes run tight on a 5 f class shaft, taken here as 5 H8 after pressing (5.000 to 5.018); the ID after pressing into the crush ribs (IF-027) is not known and may close by part of the rib interference, which the pressing sample must measure; confirm both at sourcing. The shoulder f9 is the GHA-0103 supplier specification (J.W. Winco 7379 catalogue). The bush and its assumed ID are DR-046."
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-009 compact gimbal pendulum: hinge -15 to +70 deg",
+       "decision": "DR-009"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "rotating",
+      "description": "Lets the hanger swing freely on the shoulder so the coupling hangs plumb",
+      "requirements": [
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-005",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-018-hinge-fit",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal",
+      "wear"
+     ],
+     "method": "worst_case"
+    }
+   }
+  },
+  {
+   "id": "IF-022",
+   "from": "GHA-0002",
+   "to": "GHA-0103",
+   "type": "mounting",
+   "description": "Class S: the ISO 7379 shoulder screw (GHA-0103, d1 5 f9, @bolt-s) passes through both fork lugs of the rotating ring (GHA-0002) and carries the hinge; the shoulder stands still in the lugs and the prevailing-torque nut (@nut-s) clamps the lugs on it (ASM-011). Crush-rib locating fit (detail-ring-thread, replacing the 5 H11 intent that had no allowance for the +/-0.5 mm print band): three tapered ribs per lug in a 6.0 relief bore, rib-tip circle 4.45 +/-0.5, so the shoulder (4.960/4.990) is gripped from 0.01 mm at the +0.5 print to 1.04 mm on the diameter at the -0.5 print, over the 19.8 mm lug span; a 1.0 mm conical rib lead-in at every lug face guides it; it is pressed through in the bench vise or drawn in by the nut (s-bolt, m-bolt), an estimated 130 N at the nominal print and up to about 190 N at the tight corner (fully plastic rib contact, an upper bound, not measured).",
+   "limits": {
+    "locating_fit": {
+     "fit": "crush-rib locating fit, three rib tips per lug 4.45 +/-0.5 on the ISO 7379 5 f9 shoulder: 0.01 to 1.04 mm interference on the diameter",
+     "hole": {
+      "PN": "GHA-0002",
+      "feature": "lug_rib_tip"
+     },
+     "shaft": {
+      "PN": "GHA-0103",
+      "occurrence": "@bolt-s",
+      "feature": "shoulder"
+     },
+     "engagement_length_mm": 19.8,
+     "limits_mm": {
+      "hole": [
+       3.95,
+       4.95
+      ],
+      "shaft": [
+       4.96,
+       4.99
+      ],
+      "decision": "DR-042"
+     },
+     "note": "DR-042, no ISO class on a printed bore: three ribs per lug, 0.8 mm at the base and 0.2 mm at the tip, at 120, 180 and 240 deg from the print top (+Y), so no rib flank faces more than 39 deg down; toward the print top (along the shaft) the relief flat 2.5 above the axis, just outside the largest shoulder, locates it; 6.0 relief bore (hinge_bore) clears the largest shoulder at its -0.5 print and leaves 1.5 mm of lug wall; at most 67 % of the 0.775 mm rib height is crushed. Axis in the layer plane; no XY hole calibration exists, so the band is the DR-042 one. GHA-0002 critical surface lug_ribs.",
+     "axial_retainer": {
+      "type": "nut",
+      "parts": [
+       "@nut-s"
+      ]
+     }
+    }
+   },
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "decision",
+       "reference": "DR-006 snap-ring capture and hinge hardware",
+       "decision": "DR-006"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Carries the hanger load from the shoulder screw into the ring lugs",
+      "requirements": [
+       "REQ-007",
+       "REQ-009"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-007",
+     "REQ-009"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost.",
+    "variation": {
+     "stack_case": "if-022-lug-bore-fit",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal"
+     ],
+     "method": "worst_case"
+    }
+   }
+  }
+ ],
+ "decisions": [
+  "DR-005",
+  "DR-006",
+  "DR-007",
+  "DR-046",
+  "DR-048",
+  "DR-053",
+  "DR-055",
+  "DR-062"
+ ],
+ "history": [
+  {
+   "version": "v1",
+   "change": "added",
+   "params": [
+    {
+     "name": "d1",
+     "from": null,
+     "to": 5.0
+    },
+    {
+     "name": "head_d",
+     "from": null,
+     "to": 8.5
+    },
+    {
+     "name": "head_k",
+     "from": null,
+     "to": 5.0
+    },
+    {
+     "name": "l1",
+     "from": null,
+     "to": 20.0
+    },
+    {
+     "name": "thread_l",
+     "from": null,
+     "to": 8.0
+    },
+    {
+     "name": "x_head",
+     "from": null,
+     "to": -9.9
+    },
+    {
+     "name": "y_pin",
+     "from": null,
+     "to": 37.0
+    },
+    {
+     "name": "z_pin",
+     "from": null,
+     "to": -38.5
+    }
+   ]
+  },
+  {
+   "version": "v2",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v5",
+   "change": "changed",
+   "params": [
+    {
+     "name": "head_d",
+     "from": 8.5,
+     "to": 9.0
+    },
+    {
+     "name": "head_k",
+     "from": 5.0,
+     "to": 4.0
+    }
+   ]
+  },
+  {
+   "version": "v6",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v22",
+   "change": "changed",
+   "params": []
+  }
+ ]
+}

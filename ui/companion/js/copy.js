@@ -1,0 +1,313 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// Every fixed label, template, empty state and tooltip on the companion page. Components hold no string
+// literals of their own: they take one from here and fill it with record fields. A template is a function
+// of record values; it adds no claim the record does not hold.
+
+export const copy = {
+  product: "benchhand",
+  docTitle: "benchhand · companion",
+  skip: "Skip to the model",
+  theme: { label: "Dark theme" },
+
+  phases: {
+    label: "Where the design stands",
+    openTip: (title) => `Open the ${title.toLowerCase()} page`,
+    titles: {
+      brief: "Brief",
+      choose: "Design",
+      develop: "Develop and verify",
+      issue: "Issue a revision",
+      make: "Make and test",
+    },
+    current: "Current",
+    done: "Done",
+    notReached: "Not reached",
+    off: "Off",
+    approved: (dr) => `Approved · ${dr}`,
+    chosen: (title, dr) => `${title} · ${dr}`,
+    stale: "Out of date",
+    staleTip: (decision, version, items) => `What ${decision} committed to changed on ${version}: ${items}. Confirm it again in chat.`,
+    staleList: (made, observed) => `Committed on ${made}. Changed on ${observed}:`,
+    staleAgain: "Confirm it again in chat.",
+    basisItem: (item) => {
+      const [kind, id] = item.includes(":") ? item.split(/:(.*)/s) : [null, item];
+      if (kind === "variant") return "The chosen variant";
+      if (kind === "scores") return `Scores of candidate ${id}`;
+      if (kind === "interface") return `Interface ${id}`;
+      if (kind === "requirement") return `Requirement ${id}`;
+      if (kind === "verification") return `Verification plan of ${id}`;
+      return item;
+    },
+  },
+
+  blocker: {
+    status: (gate) => `${gate} blocked`,
+    count: (n) => `${n} ${n === 1 ? "blocker" : "blockers"}`,
+    popTitle: (gate, version) => `${gate} · ${version}`,
+    lineLabel: (gate, check, severity, codes, version, n) =>
+      `${gate}: ${check}${severity ? `, ${severity}` : ""}, ${codes}, ${version}, ${n} ${n === 1 ? "finding" : "findings"}. Open in Checks`,
+    findings: (n) => `${n} ${n === 1 ? "finding" : "findings"}`,
+  },
+  milestones: { design_freeze: "Design freeze", release: "Issue" },
+  glossary: {
+    "Design freeze": "The version you commit as the design. It needs every full check to pass.",
+    Issue: "Releasing a frozen version with its files as a revision.",
+  },
+
+  live: {
+    label: "Live updates",
+    open: "Live",
+    busy: "Live · receiving",
+    closed: "Not connected",
+    closedTip: "No live updates. Reload the page to reconnect.",
+    connecting: "Connecting",
+    follow: "Follow latest",
+    followTip: "Show each new version as soon as the agent releases it.",
+    building: (v, pct) => `Building ${v} · ${pct}%`,
+    announceBuild: (v) => `Building ${v}`,
+    released: (v) => `${v} is ready`,
+    ready: (v) => `${v} ready`,
+    checkDone: (family, v, result) => `${family} on ${v}: ${result}`,
+    announceRelease: (v) => `${v} released. The model now shows ${v}.`,
+  },
+
+  viewer: {
+    region: "Model",
+    canvas: (v) => `3D model of ${v}`,
+    title: (v) => v,
+    comparedWith: (base) => `compared with ${base}`,
+    nearestModel: (v) => `model ${v}`,
+    modes: { label: "Compare", single: "Single", overlay: "Overlay", side: "Side by side" },
+    base: "Compare with",
+    noModel: (v) => `No 3D model for ${v}`,
+    noModelNext: (v) => `Show ${v}`,
+    noModelHint: (v) => `${v} is the nearest version with a model.`,
+    loading: (v) => `Loading ${v}`,
+    error: (v) => `The ${v} model didn't load`,
+    retry: "Try again",
+    fit: "Fit model to view",
+    labels: "Part labels",
+    labelsShort: "Labels",
+    labelsTip: "Part labels on the model, on or off (L)",
+    selectShort: "Highlight",
+    full: "Full screen",
+    fullOn: "Full screen (F)",
+    fullOff: "Leave full screen (F or Esc)",
+    selectColour: "Selection color",
+    selectColourTip: "Highlight selected parts on the model. Off, they keep their own paint.",
+    hiddenCount: (n) => `${n} hidden`,
+    showAll: "Show all",
+    showAllTip: "Show every hidden part again",
+    more: (n) => `+${n} more`,
+    less: "Show less",
+    moreLabel: (pn, n) => `Show ${n} more changes on ${pn}`,
+    lessLabel: (pn) => `Show fewer changes on ${pn}`,
+    noCompare: "No comparison",
+    camera: "Move camera",
+    orbit: { left: "Turn left", right: "Turn right", up: "Tilt up", down: "Tilt down" },
+    pan: { left: "Pan left", right: "Pan right", up: "Pan up", down: "Pan down" },
+    padRows: { turn: "Turn", pan: "Pan", zoom: "Zoom" },
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    keys: ". Arrow keys turn, Shift and arrows pan, plus and minus zoom, 0 fits. Shift-click adds a part to the selection. Escape clears it.",
+    legend: "Colors on the model",
+    paint: { changed: "Changed", added: "Added", removed: "Removed", fail: "Failed", warn: "Not verified", select: "Selected" },
+    paramChange: (from, to) => `${from} → ${to}`,
+    change: { added: "added", removed: "removed" },
+  },
+
+  timeline: {
+    label: "Versions",
+    stepName: (v, parts) => `${v}, ${parts.join(", ")}`,
+    model: "3D model",
+    noModel: "no 3D model",
+    gate: (gate, state, dr) => `${gate} ${state} · ${dr}`,
+    building: (v) => `${v}, building`,
+    base: "compared",
+  },
+
+  tabs: { label: "Record of the shown version", changes: "Changes", checks: "Checks", parts: "Parts", files: "Files" },
+
+  changes: {
+    heading: (from, to) => `${from} → ${to}`,
+    parts: "Parts",
+    noDiff: (from, to) => `No recorded diff between ${from} and ${to}`,
+    partSet: "Part list",
+    noChange: (from, to) => `No part changed between ${from} and ${to}`,
+    samePartList: (from, to) => `${from} and ${to} list the same parts`,
+    noBase: (v) => `No version before ${v}`,
+    off: (v) => `${v} on its own. Choose a version in Compare with to see what changed.`,
+    change: { changed: "Changed", added: "Added", removed: "Removed" },
+    records: "Record files",
+    fieldSep: "·",
+    empty: "none",
+    was: "was",
+    now: "now",
+  },
+
+  checks: {
+    heading: (v) => `Checks on ${v}`,
+    families: {
+      "assembly-access": "Assembly access",
+      cad: "CAD validity",
+      fea: "Load simulation",
+      sweep: "Motion sweep",
+      process: "Process",
+      "stop-reaction": "Stop reaction",
+    },
+    familyTip: {
+      "assembly-access": "Can each part and tool reach its place in assembly order.",
+      cad: "Each solid is valid and closed.",
+      fea: "Stress and safety factor under the recorded loads.",
+      sweep: "Clearance between parts over each joint's range.",
+    },
+    outcome: { pass: "passed", fail: "failed", unknown: "not verified", not_applicable: "not applicable" },
+    passedOf: (n, total) => `${n} of ${total} passed`,
+    noResult: (v) => `No result on ${v}`,
+    none: (v) => `No check ran on ${v}`,
+    groups: {
+      blocked: "Insertion path blocked",
+      tool: "Tool envelope missing",
+      unproven: "Path not proven clear",
+      other: "Other findings",
+    },
+    segments: (n) => `${n} ${n === "1" ? "segment" : "segments"}`,
+    producer: (p) => `Run by ${p}`,
+    severity: { major: "Major", minor: "Minor", critical: "Critical" },
+    detail: {
+      subject: "Subject",
+      operation: "Operation",
+      code: "Finding",
+      message: "Uncertainty",
+      consequence: "Consequence",
+      remedy: "Remedy",
+      evidence: "Evidence",
+    },
+    evidenceOpen: (name) => `${name} in Files`,
+    findingsOf: (n) => `${n} ${n === 1 ? "finding" : "findings"}`,
+  },
+
+  status: { fail: "Failed", warn: "Not verified", pass: "Passed", nodata: "No result" },
+
+  parts: {
+    heading: (v, n) => `Parts on ${v} · ${n}`,
+    made: "Made",
+    bought: "Bought",
+    reference: "Reference geometry",
+    referenceTip: "Customer equipment drawn for fit. Not supplied.",
+    params: "Parameters",
+    paramsOf: (v) => `Values on ${v}`,
+    noParams: "No parameters recorded",
+    material: "Material",
+    withUnit: (value, unit) => `${value} ${unit}`,
+    compared: (from, to) => `Changed from ${from} to ${to}`,
+    metrics: "Measured",
+    metricNames: { volume_mm3: "Volume", area_mm2: "Surface area", size: "Bounding box" },
+    units: { mm3: "mm³", mm2: "mm²", mm: "mm" },
+    size: (x, y, z) => `${x} × ${y} × ${z}`,
+    showAll: "Show all parts",
+    showAllTip: "Show every part",
+    hideAllTip: "Hide every part",
+    hiddenOf: (n, total) => `${n} of ${total} hidden`,
+    show: (pn) => `Show ${pn} on the model`,
+    showTip: (pn) => `Show ${pn}`,
+    hideTip: (pn) => `Hide ${pn}`,
+    details: (pn) => `Details of ${pn}`,
+    selectTip: (title) => `${title}. Shift-click or Shift and an arrow key adds to the selection.`,
+    selectedCount: (n) => `${n} selected`,
+  },
+
+  files: {
+    heading: (v) => `Files for ${v}`,
+    groups: { model: "Models", drawing: "Drawings", print: "Print plates", report: "Reports", guide: "Guides" },
+    download: (name, size) => `Download ${name}, ${size}`,
+    open: (name) => `Open ${name}`,
+    none: (v) => `No files recorded for ${v}`,
+    all: "Download all",
+    allTip: (n, v, size) => `${n} files for ${v} in one zip, ${size} before packing`,
+    allName: (project, v) => `${project}-${v}.zip`,
+    fetching: (done, total) => `Fetching ${done} of ${total}`,
+    packing: "Packing the zip",
+    saved: (name) => `${name} saved`,
+    failed: (name) => `${name} didn't download. Start the record server and try again.`,
+    retry: "Try again",
+  },
+
+  lightbox: {
+    open: (caption) => `Open ${caption}`,
+    close: "Close (Esc)",
+    prev: "Previous image",
+    next: "Next image",
+    position: (n, total) => `${n} of ${total}`,
+    actual: "Full size, 1:1 (Z)",
+    actualShort: "1:1",
+    fit: "Fit to window (Z)",
+    fitShort: "Fit",
+  },
+
+  pick: {
+    hint: (n, total, pn) => `${n} of ${total} · ${pn}`,
+    menu: (n) => `${n} parts here`,
+    equipment: "Customer equipment",
+  },
+
+  layout: {
+    handle: "Record column width",
+    handleTip: "Drag, or use the arrow keys, to resize. Double-click resets.",
+  },
+
+  page: {
+    back: "Workbench",
+    backTip: "Back to the model and the record (Esc)",
+    docTitle: (title) => `${title} · benchhand companion`,
+  },
+
+  brief: {
+    intent: "Intent",
+    purpose: "Purpose",
+    users: "Users",
+    decided: (dr, date) => `${dr} · ${date}`,
+    refs: "Refers to",
+    requirementsOf: (n) => `Requirements · ${n}`,
+    cols: { id: "Id", text: "Requirement", priority: "Priority", verified: "Verified by" },
+    priority: { must: "Must", should: "Should", may: "May" },
+    method: { T: "Test", A: "Analysis", I: "Inspection", D: "Demonstration" },
+  },
+
+  develop: {
+    heading: (n) => `Versions · ${n}`,
+    caption: "Each built version, newest first, with its check outcomes summed over its checks",
+    version: "Version",
+    cols: { pass: "Passed", fail: "Failed", unknown: "Not verified", not_applicable: "N/A" },
+    open: (v) => `Open ${v} in the workbench`,
+    noChecks: "No check results",
+  },
+
+  choose: {
+    heading: "Design",
+    designs: (n) => `Designs · ${n}`,
+    variants: (dr) => (dr ? `Variant gate · ${dr}` : "Variant gate"),
+    chosenIn: (dr) => (dr ? `Chosen · ${dr}` : "Chosen"),
+    notChosenIn: (dr) => (dr ? `Not chosen · ${dr}` : "Not chosen"),
+    undecided: "No decision yet",
+    keyFigures: (name) => `${name}: scores on the criteria that weigh most`,
+    outOf: (n) => `${n} of 5`,
+    study: (id) => `Concept study · ${id}`,
+    score: "Score",
+    scoreTip: "Each criterion scores 1 to 5. Weighted is weight × score ÷ 5. The weights add up to 100.",
+    scoreOf: (name) => `Score of ${name}`,
+    cols: { criterion: "Criterion", weight: "Weight", score: "Score", weighted: "Weighted" },
+    totalRow: "Total",
+    image: (name) => `Concept sketch: ${name}`,
+  },
+
+  load: {
+    record: "The record",
+    error: (what) => `${what} didn't load`,
+    retry: "Try again",
+  },
+  units: { kb: (n) => `${n} kB`, mb: (n) => `${n} MB` },
+};

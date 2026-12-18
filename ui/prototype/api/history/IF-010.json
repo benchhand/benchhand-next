@@ -1,0 +1,393 @@
+{
+ "id": "IF-010",
+ "history": [
+  {
+   "version": "v3",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Each NdFeB disc magnet (10 x 5 mm) presses flush into a 10 mm pocket 5 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits; the same pocket and fit serve every magnet. The press fit must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force) so a release leaves the magnets in their pockets; the printed pocket diameter is tuned with a fit coupon at L3 and the pull-out is part of the REQ-007 checks before use."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0102"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-003"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-003 controlled breakaway: the release class is set by the magnet pairs"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Holds each magnet in its pocket through every release"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-005"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-010"
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.type",
+     "from": null,
+     "to": "press_fit"
+    },
+    {
+     "path": "limits.press_fit.engagement_length_mm",
+     "from": null,
+     "to": 5.0
+    },
+    {
+     "path": "limits.press_fit.fit",
+     "from": null,
+     "to": "10 H7/n6"
+    },
+    {
+     "path": "limits.press_fit.note",
+     "from": null,
+     "to": "ISO 286 intent for the printed pocket; applies to all 8 magnet pockets (@mag-sh1/2 in @hanger-s, @mag-sc1/2 in @tab-s, @mag-mh1/2 in @hanger-m, @mag-mc1/2 in @tab-m)"
+    },
+    {
+     "path": "limits.press_fit.pair[0]",
+     "from": null,
+     "to": "@mag-sh1"
+    },
+    {
+     "path": "limits.press_fit.pair[1]",
+     "from": null,
+     "to": "@hanger-s"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0005 and GHA-0006 magnet pockets"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v5",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Each NdFeB disc magnet (10 x 5 mm) presses flush into a 10 mm pocket 5 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits; the same pocket and fit serve every magnet. The press fit must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force) so a release leaves the magnets in their pockets; the printed pocket diameter is tuned with a fit coupon at L3 and the pull-out is part of the REQ-007 checks before use.",
+     "to": "Each NdFeB disc magnet (10 x 5 mm) is bonded with epoxy, flush with the coupling face, in a 10.15 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupon of at least 50 N at 40 deg C before use."
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.decision",
+     "from": null,
+     "to": "DR-026"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": null,
+     "to": "adhesive"
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": null,
+     "to": 5.0
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": null,
+     "to": "10 H11/h9"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": null,
+     "to": "slip pocket printed at about 10.15 mm for an epoxy bond; applies to all 8 pockets; the magnet tolerance is measured before the coupon"
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": null,
+     "to": "@mag-sh1"
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": null,
+     "to": "@hanger-s"
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.type",
+     "from": "press_fit",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.engagement_length_mm",
+     "from": 5.0,
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.fit",
+     "from": "10 H7/n6",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.note",
+     "from": "ISO 286 intent for the printed pocket; applies to all 8 magnet pockets (@mag-sh1/2 in @hanger-s, @mag-sc1/2 in @tab-s, @mag-mh1/2 in @hanger-m, @mag-mc1/2 in @tab-m)",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.pair[0]",
+     "from": "@mag-sh1",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.pair[1]",
+     "from": "@hanger-s",
+     "to": null
+    }
+   ]
+  },
+  {
+   "version": "v7",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Each NdFeB disc magnet (10 x 5 mm) is bonded with epoxy, flush with the coupling face, in a 10.15 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupon of at least 50 N at 40 deg C before use.",
+     "to": "Each NdFeB disc magnet (10 x 5 mm) is bonded with epoxy, flush with the coupling face, in a 10.08 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use."
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "10 H11/h9",
+     "to": "10 H11/h11"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "slip pocket printed at about 10.15 mm for an epoxy bond; applies to all 8 pockets; the magnet tolerance is measured before the coupon",
+     "to": "slip pocket printed at 10.08 mm (inside H11) for an epoxy bond; applies to all 8 pockets; the magnet tolerance is measured before the coupon"
+    }
+   ]
+  },
+  {
+   "version": "v9",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Each NdFeB disc magnet (10 x 5 mm) is bonded with epoxy, flush with the coupling face, in a 10.08 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use.",
+     "to": "Each NdFeB disc magnet (10 x 5 mm) is bonded with Bison Kombi Metaal 2K epoxy (art. 6305951; 1:1, cures 24 h at 20 deg C or warmer, not below +5 deg C; service -40 to +120 deg C per the maker), flush with the coupling face, in a 10.08 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use."
+    }
+   ]
+  },
+  {
+   "version": "v10",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Each NdFeB disc magnet (10 x 5 mm) is bonded with Bison Kombi Metaal 2K epoxy (art. 6305951; 1:1, cures 24 h at 20 deg C or warmer, not below +5 deg C; service -40 to +120 deg C per the maker), flush with the coupling face, in a 10.08 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use.",
+     "to": "Each NdFeB disc magnet (10 x 5 mm) is bonded with Bison Kombi Metaal 2K epoxy (art. 6305951; Bison TDS of 2026-07-10, https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf: 1:1, 45 min pot life at +20 deg C, 10 h handling time, final strength after 24 h, worked and cured between +5 and +35 deg C, service -40 to +120 deg C) in a 10.08 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). Each part is bonded on the bench, coupling face up: a flat steel plate on release film pulls each magnet up flush with the coupling face while the epoxy cures. The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use."
+    }
+   ]
+  },
+  {
+   "version": "v12",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0005"
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": null,
+     "to": "magnet_pocket"
+    },
+    {
+     "path": "limits.locating_fit.hole.occurrence",
+     "from": null,
+     "to": "@hanger-s"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "slip pocket printed at 10.08 mm (inside H11) for an epoxy bond; applies to all 8 pockets; the magnet tolerance is measured before the coupon",
+     "to": "slip pocket printed at 10.08 mm (inside H11) for an epoxy bond; this fit binds the 4 hanger pockets (GHA-0005, both classes), IF-019 binds the 4 tab pockets; the magnet tolerance is measured before the coupon"
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": "@mag-sh1",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": "@hanger-s",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": null,
+     "to": "GHA-0102"
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": null,
+     "to": "magnet_od"
+    },
+    {
+     "path": "limits.locating_fit.shaft.occurrence",
+     "from": null,
+     "to": "@mag-sh1"
+    }
+   ]
+  },
+  {
+   "version": "v13",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Each NdFeB disc magnet (10 x 5 mm) is bonded with Bison Kombi Metaal 2K epoxy (art. 6305951; Bison TDS of 2026-07-10, https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf: 1:1, 45 min pot life at +20 deg C, 10 h handling time, final strength after 24 h, worked and cured between +5 and +35 deg C, service -40 to +120 deg C) in a 10.08 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). Each part is bonded on the bench, coupling face up: a flat steel plate on release film pulls each magnet up flush with the coupling face while the epoxy cures. The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use.",
+     "to": "Each NdFeB disc magnet (10 x 5 mm) is bonded with Bison Kombi Metaal 2K epoxy (art. 6305951; Bison TDS of 2026-07-10, https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf: 1:1, 45 min pot life at +20 deg C, 10 h handling time, final strength after 24 h, worked and cured between +5 and +35 deg C, service -40 to +120 deg C) in a 10.08 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). Each part is bonded on the bench, coupling face up: the magnet seats on the pocket standoffs (0.2 mm tall, leaving a 0.2 mm glue gap under it), flush with the coupling face, and a flat plate or weight on release film holds it while the epoxy cures. The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use."
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Each NdFeB disc magnet (10 x 5 mm) is bonded with Bison Kombi Metaal 2K epoxy (art. 6305951; Bison TDS of 2026-07-10, https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf: 1:1, 45 min pot life at +20 deg C, 10 h handling time, final strength after 24 h, worked and cured between +5 and +35 deg C, service -40 to +120 deg C) in a 10.08 mm slip pocket 5.2 mm deep in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). Each part is bonded on the bench, coupling face up: the magnet seats on the pocket standoffs (0.2 mm tall, leaving a 0.2 mm glue gap under it), flush with the coupling face, and a flat plate or weight on release film holds it while the epoxy cures. The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use.",
+     "to": "Each NdFeB disc magnet (10 x 5 mm) is bonded with Bison Kombi Metaal 2K epoxy (art. 6305951; Bison TDS of 2026-07-10, https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf: 1:1, 45 min pot life at +20 deg C, 10 h handling time, final strength after 24 h, worked and cured between +5 and +35 deg C, service -40 to +120 deg C) in a 10.6 +/-0.5 mm clearance pocket 5.2 mm deep, the glue gap filled by the epoxy (DR-040) in the hanger plate or the tie tab, 2 per part and 8 in the two class kits (DR-026). Each part is bonded on the bench, coupling face up: the magnet seats on the pocket standoffs (0.2 mm tall, leaving a 0.2 mm glue gap under it), flush with the coupling face, and a flat plate or weight on release film holds it while the epoxy cures. The bond must hold each magnet against the pull of its partner at contact (about 25 N, supplier adhesive force, unverified): pull-out coupons of at least 50 N at -10 deg C and at 40 deg C before use."
+    },
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "assembly"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "adhesive"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-010-pocket-fit"
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "10 H11/h11",
+     "to": "10.6 +/-0.5 adhesive-filled clearance"
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": "GHA-0005",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": "magnet_pocket",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.occurrence",
+     "from": "@hanger-s",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "slip pocket printed at 10.08 mm (inside H11) for an epoxy bond; this fit binds the 4 hanger pockets (GHA-0005, both classes), IF-019 binds the 4 tab pockets; the magnet tolerance is measured before the coupon",
+     "to": "adhesive-filled clearance, not an ISO 286 fit: pocket 10.6 +/-0.5 mm (the FDM print band), magnet 10.0 +/-0.1 mm (ASM-007); radial glue gap 0 to 0.6 mm with the magnet centred, up to 1.2 mm on the far side when it sits against the wall. Bison Kombi Metaal TDS (https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf, read 2026-11-25): gap filling 'zeer goed', consumption quoted for a 1 mm layer; no maximum bond line is stated"
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": null,
+     "to": "@mag-sh1"
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": null,
+     "to": "@hanger-s"
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": "GHA-0102",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": "magnet_od",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.occurrence",
+     "from": "@mag-sh1",
+     "to": null
+    }
+   ]
+  }
+ ]
+}

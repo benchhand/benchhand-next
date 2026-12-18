@@ -1,0 +1,162 @@
+{
+ "_note": "MOCK. Stage facts the preview host would serve (ADR-0011: guidance comes from the server). `completes` says, for a stage with no gate, when it completes. `notice` and `panel` mark example content the record does not hold. The stage names, purposes, gates and edges come from flow.yaml via /api/flow. No entry asks the user anything.",
+ "stages": {
+  "ground": {
+   "completes": "No gate. The stage completes when the use case is recorded.",
+   "data": [
+    "GET /api/project (use_case)",
+    "GET /api/requirements (open_questions)"
+   ]
+  },
+  "intent": {
+   "data": [
+    "GET /api/flow (gate intent)",
+    "GET /api/decisions"
+   ]
+  },
+  "specify": {
+   "completes": "No gate. The stage completes when the requirements and connections are recorded.",
+   "data": [
+    "GET /api/requirements",
+    "GET /api/interfaces"
+   ]
+  },
+  "concept": {
+   "data": [
+    "GET /api/concepts",
+    "GET /api/decisions"
+   ]
+  },
+  "layout": {
+   "data": [
+    "GET /api/assembly",
+    "GET /api/versions (checks)"
+   ]
+  },
+  "parts": {
+   "data": [
+    "GET /api/parts/<PN>",
+    "GET /api/diff"
+   ]
+  },
+  "detail": {
+   "data": [
+    "GET /api/versions (checks)",
+    "GET /api/interfaces (limits)",
+    "GET /api/files/<version>"
+   ]
+  },
+  "bom": {
+   "completes": "No gate. The quantities must match the assembly before analysis starts.",
+   "notice": "Example quantity check — this stage has not been reached.",
+   "panel": {
+    "title": "Quantities against assembly",
+    "columns": [
+     "Item",
+     "Detail",
+     "Example result"
+    ],
+    "rows": [
+     [
+      "22 listed parts",
+      "24 placements in the assembly",
+      "Match"
+     ],
+     [
+      "GHA-0120",
+      "Listed since v33",
+      "Match"
+     ],
+     [
+      "GHA-0112",
+      "4 listed; 4 placed",
+      "Match"
+     ]
+    ]
+   },
+   "data": [
+    "GET /api/bom"
+   ]
+  },
+  "analysis": {
+   "notice": "Recorded analysis cases. The analysis review has not started.",
+   "data": [
+    "GET /api/analysis"
+   ]
+  },
+  "critique": {
+   "completes": "No gate. The stage completes when both reviews return a result.",
+   "notice": "Example findings — no reviews recorded.",
+   "panel": {
+    "title": "Review findings",
+    "columns": [
+     "Item",
+     "Detail",
+     "Severity"
+    ],
+    "rows": [
+     [
+      "MECH-01",
+      "Hanger hinge pin shears at 3× rated load; margin 1.4",
+      "Major"
+     ],
+     [
+      "DFM-03",
+      "Push-tube nose wall: 0.7 mm; printing minimum: 0.8 mm",
+      "Minor"
+     ],
+     [
+      "DFM-05",
+      "Collar seat needs print supports at 45°",
+      "Minor"
+     ]
+    ]
+   },
+   "data": []
+  },
+  "reconcile": {
+   "completes": "No gate. The stage completes when every finding has an outcome.",
+   "notice": "Example outcomes — these are not recorded decisions.",
+   "panel": {
+    "title": "Finding outcomes",
+    "columns": [
+     "Item",
+     "Detail",
+     "Outcome"
+    ],
+    "rows": [
+     [
+      "MECH-01",
+      "Pin diameter: 4 mm → 5 mm in v37",
+      "Fixed"
+     ],
+     [
+      "DFM-03",
+      "Exception recorded in DR-058",
+      "Accepted"
+     ],
+     [
+      "DFM-05",
+      "Left for print setup",
+      "Deferred"
+     ]
+    ]
+   },
+   "data": []
+  },
+  "design_freeze": {
+   "notice": "Not reached. No final version selected.",
+   "data": [
+    "GET /api/flow (gate design_freeze)",
+    "GET /api/files/<version>"
+   ]
+  },
+  "release": {
+   "notice": "Not reached. No release approved.",
+   "data": [
+    "GET /api/flow (gate release)",
+    "GET /api/files/<version>"
+   ]
+  }
+ }
+}

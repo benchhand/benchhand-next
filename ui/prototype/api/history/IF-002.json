@@ -1,0 +1,183 @@
+{
+ "id": "IF-002",
+ "history": [
+  {
+   "version": "v1",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Two releasable ratchet ties (REL250S, GHA-0110) pass through the tab's two tunnels, 28 mm apart along the bundle, and cinch the bundle into a 120 deg V seat (10 to 35 mm bundles; under 12 mm open, Q-030). Each tie opens at its release tab, so no connector passes through a closed loop. The bundle must not slip along its axis at a pull up to the release class force (REQ-003). The tab detaches from the hanger at its release force (IF-006)."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "harness bundle (10 to 35 mm outer diameter)"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "SPECIFY answer to Q-015: \"Firm hold + strain relief\""
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost; cable jacket material varies by user."
+    },
+    {
+     "path": "functional.failure_consequence.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].reference",
+     "from": null,
+     "to": "GROUND failure answer and Q-015 answer"
+    },
+    {
+     "path": "functional.failure_consequence.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.failure_consequence.value",
+     "from": null,
+     "to": "The bundle slides or drops; a pull reaches the power box connectors or the harness snags."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Holds the bundle firmly in the tab's V seat"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-003"
+    },
+    {
+     "path": "functional.functions[0].requirements[1]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "functional.loads[0]",
+     "from": null,
+     "to": "harness_weight"
+    },
+    {
+     "path": "functional.loads[1]",
+     "from": null,
+     "to": "harness_snag_pull"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-001"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-003"
+    },
+    {
+     "path": "functional.requirements[2]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-002"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "drop tie tab V seat (two releasable ratchet ties through the tab tunnels)"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v6",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Two releasable ratchet ties (REL250S, GHA-0110) pass through the tab's two tunnels, 28 mm apart along the bundle, and cinch the bundle into a 120 deg V seat (10 to 35 mm bundles; under 12 mm open, Q-030). Each tie opens at its release tab, so no connector passes through a closed loop. The bundle must not slip along its axis at a pull up to the release class force (REQ-003). The tab detaches from the hanger at its release force (IF-006).",
+     "to": "Two releasable cable ties (HellermannTyton RT250S, GHA-0110) pass through the tab's two tunnels, 28 mm apart along the bundle, and cinch the bundle into a 120 deg V seat (10 to 35 mm bundles; under 12 mm open, Q-030). Each tie opens at its release tab, so no connector passes through a closed loop. The bundle must not slip along its axis at a pull up to the release class force (REQ-003). The tab detaches from the hanger at its release force (IF-006)."
+    }
+   ]
+  },
+  {
+   "version": "v19",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Two releasable cable ties (HellermannTyton RT250S, GHA-0110) pass through the tab's two tunnels, 28 mm apart along the bundle, and cinch the bundle into a 120 deg V seat (10 to 35 mm bundles; under 12 mm open, Q-030). Each tie opens at its release tab, so no connector passes through a closed loop. The bundle must not slip along its axis at a pull up to the release class force (REQ-003). The tab detaches from the hanger at its release force (IF-006).",
+     "to": "Two narrow releasable cable ties (7.6 mm wide, GHA-0113, DR-044) pass through the tab's two tunnels, centred 23.1 mm apart along the bundle next to the magnet band, and cinch the bundle into the tab's V seat (10 to 35 mm bundles; under 12 mm open, Q-030). Each tie opens at its release tab, so no connector passes through a closed loop. The bundle must not slip along its axis at a pull up to the release class force (REQ-003). The tab detaches from the hanger at its release force (IF-006)."
+    },
+    {
+     "path": "to",
+     "from": "drop tie tab V seat (two releasable ratchet ties through the tab tunnels)",
+     "to": "drop tie tab V seat (two narrow releasable ties through the tab tunnels)"
+    }
+   ]
+  }
+ ]
+}

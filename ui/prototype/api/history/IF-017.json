@@ -1,0 +1,589 @@
+{
+ "id": "IF-017",
+ "history": [
+  {
+   "version": "v7",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class M: the collar (GHA-0021) clamps the counterweight shaft through the slitted TPU ring (GHA-0024) on the 35 mm reference shaft (smaller shafts through a class M sleeve), closed by the M4 pinch screw (GHA-0106) on a washer (GHA-0105) in a heat-set insert (GHA-0107). It fits and comes off with a hex key and does not modify the mount."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0021"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "GROUND answer: snag consequence \"Major\""
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost on smooth steel."
+    },
+    {
+     "path": "functional.failure_consequence.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].date",
+     "from": null,
+     "to": "2026-11-23"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].kind",
+     "from": null,
+     "to": "user"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].origin",
+     "from": null,
+     "to": "user (project owner)"
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].reference",
+     "from": null,
+     "to": "GROUND failure answer"
+    },
+    {
+     "path": "functional.failure_consequence.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.failure_consequence.value",
+     "from": null,
+     "to": "The anchor slides or drops and the harness can snag."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Holds the anchor on the shaft without axial slip or rotation (fixed variant) under the harness load"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "structural"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.functions[0].requirements[1]",
+     "from": null,
+     "to": "REQ-007"
+    },
+    {
+     "path": "functional.functions[1].description",
+     "from": null,
+     "to": "Places the anchor at the shaft root, nearest the RA axis"
+    },
+    {
+     "path": "functional.functions[1].function",
+     "from": null,
+     "to": "locating"
+    },
+    {
+     "path": "functional.functions[1].requirements[0]",
+     "from": null,
+     "to": "REQ-001"
+    },
+    {
+     "path": "functional.loads[0]",
+     "from": null,
+     "to": "harness_weight"
+    },
+    {
+     "path": "functional.loads[1]",
+     "from": null,
+     "to": "harness_snag_pull"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-001"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-002"
+    },
+    {
+     "path": "functional.requirements[2]",
+     "from": null,
+     "to": "REQ-004"
+    },
+    {
+     "path": "functional.requirements[3]",
+     "from": null,
+     "to": "REQ-005"
+    }
+   ]
+  },
+  {
+   "version": "v12",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": null,
+     "to": "captured"
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": null,
+     "to": 33.0
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": null,
+     "to": "39 H9/h9"
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0021"
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": null,
+     "to": "shaft_bore"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": null,
+     "to": "Outer fit of the class M clamp stack (proposed by detail-clamp-m). With the ring bore on the 35 mm shaft (35 H9/h9, IF-901) the two clearances are each at most 0.124 mm, 0.248 mm in all, inside the 0.477 mm diametral closure of the 1.5 mm hub slit; ISO 286 intent for printed features, calibrated at L3; IF-901 is a placeholder id for the inner fit"
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": null,
+     "to": "GHA-0024"
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": null,
+     "to": "ring_od"
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-017-clamp-stack"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "Outer fit of the class M clamp stack (proposed by detail-clamp-m). With the ring bore on the 35 mm shaft (35 H9/h9, IF-901) the two clearances are each at most 0.124 mm, 0.248 mm in all, inside the 0.477 mm diametral closure of the 1.5 mm hub slit; ISO 286 intent for printed features, calibrated at L3; IF-901 is a placeholder id for the inner fit",
+     "to": "Outer fit of the class M clamp stack (proposed by detail-clamp-m). With the ring bore on the 35 mm shaft (35 H9/h9, IF-024) the two clearances are each at most 0.124 mm, 0.248 mm in all, inside the 0.477 mm diametral closure of the 1.5 mm hub slit; ISO 286 intent for printed features, calibrated at L3; the inner fit is IF-024; the collar bore is hand-reamed to H9 after printing (DR-041)"
+    }
+   ]
+  },
+  {
+   "version": "v16",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M: the collar (GHA-0021) clamps the counterweight shaft through the slitted TPU ring (GHA-0024) on the 35 mm reference shaft (smaller shafts through a class M sleeve), closed by the M4 pinch screw (GHA-0106) on a washer (GHA-0105) in a heat-set insert (GHA-0107). It fits and comes off with a hex key and does not modify the mount.",
+     "to": "Class M V-seat clamp (DR-043): the collar (GHA-0021) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the whole 20.6 mm hub, and two brass knurled thumbscrews (GHA-0109, @thumb-m1 and @thumb-m2) in the two M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 and @insert-m2, IF-009) push the shaft into the V. The screws stand parallel to the V bisector, 4.5 mm either side of it (DR-043 as amended), so their 12 mm heads stay 1.0 mm apart; each flat tip meets the shaft at its edge 2.8 mm off the shaft's top line, and its push leans 9.2 deg (35 mm) to 12.4 deg (26 mm) off the bisector, 29 deg with a friction coefficient of 0.3, inside the 45 deg half-angle, so both V faces stay loaded and the two screws lean opposite ways. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the two screw tips, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). The thumbscrews are stock lengths (lead decision): the M4 x 20 (GHA-0109) serves shafts from 27.8 to 35 mm and the M4 x 25 variant 26 to 27.8 mm. The stack case if-017-clamp-stack judges the screw travel: the M4 x 20 tip reaches the smallest shaft it serves before the head meets the boss, and at the 35 mm shaft the tip lies below the insert so the whole 8.1 mm insert length stays engaged."
+    },
+    {
+     "path": "functional.assembly_operations[0]",
+     "from": null,
+     "to": "m-collar"
+    },
+    {
+     "path": "functional.assembly_operations[1]",
+     "from": null,
+     "to": "m-thumb-1"
+    },
+    {
+     "path": "functional.assembly_operations[2]",
+     "from": null,
+     "to": "m-thumb-2"
+    },
+    {
+     "path": "functional.assembly_operations[3]",
+     "from": null,
+     "to": "m-seat-check"
+    },
+    {
+     "path": "functional.decisions[0]",
+     "from": null,
+     "to": "DR-043"
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Holds the anchor on the shaft without axial slip or rotation (fixed variant) under the harness load",
+     "to": "Holds the anchor on the shaft without axial slip or rotation under the harness load, by two line contacts in the V and two hand-tightened thumbscrews (DR-043, ASM-013)"
+    },
+    {
+     "path": "functional.functions[1].description",
+     "from": "Places the anchor at the shaft root, nearest the RA axis",
+     "to": "Places the anchor at the shaft root, nearest the RA axis, on every class M shaft from 26 to 35 mm"
+    },
+    {
+     "path": "functional.functions[1].requirements[1]",
+     "from": null,
+     "to": "REQ-008"
+    },
+    {
+     "path": "functional.requirements[5]",
+     "from": null,
+     "to": "REQ-008"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": "thermal",
+     "to": "assembly"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": "captured",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": 33.0,
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "39 H9/h9",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": "GHA-0021",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": "shaft_bore",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "Outer fit of the class M clamp stack (proposed by detail-clamp-m). With the ring bore on the 35 mm shaft (35 H9/h9, IF-024) the two clearances are each at most 0.124 mm, 0.248 mm in all, inside the 0.477 mm diametral closure of the 1.5 mm hub slit; ISO 286 intent for printed features, calibrated at L3; the inner fit is IF-024; the collar bore is hand-reamed to H9 after printing (DR-041)",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": "GHA-0024",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": "ring_od",
+     "to": null
+    }
+   ]
+  },
+  {
+   "version": "v18",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M V-seat clamp (DR-043): the collar (GHA-0021) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the whole 20.6 mm hub, and two brass knurled thumbscrews (GHA-0109, @thumb-m1 and @thumb-m2) in the two M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 and @insert-m2, IF-009) push the shaft into the V. The screws stand parallel to the V bisector, 4.5 mm either side of it (DR-043 as amended), so their 12 mm heads stay 1.0 mm apart; each flat tip meets the shaft at its edge 2.8 mm off the shaft's top line, and its push leans 9.2 deg (35 mm) to 12.4 deg (26 mm) off the bisector, 29 deg with a friction coefficient of 0.3, inside the 45 deg half-angle, so both V faces stay loaded and the two screws lean opposite ways. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the two screw tips, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). The thumbscrews are stock lengths (lead decision): the M4 x 20 (GHA-0109) serves shafts from 27.8 to 35 mm and the M4 x 25 variant 26 to 27.8 mm. The stack case if-017-clamp-stack judges the screw travel: the M4 x 20 tip reaches the smallest shaft it serves before the head meets the boss, and at the 35 mm shaft the tip lies below the insert so the whole 8.1 mm insert length stays engaged.",
+     "to": "Class M V-seat clamp (DR-043, layout A): the collar (GHA-0021) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the whole 18.0 mm hub, and two brass knurled thumbscrews (GHA-0112, DIN 653 M4 x 20, head 14 x 3.5; @thumb-m1 and @thumb-m2) in the two M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 and @insert-m2, IF-009) push the shaft into the V. Both screws stand at one station, mid-hub (20.5 mm, 9.0 mm off the mount face), each axis 15 deg to one side of the V centre line and aimed at a point 3.65 mm below the collar axis on that line (between the 26 and 35 mm shaft centres), so the two 14 mm heads stay at least 3.0 mm apart. Every class M shaft centre lies within 0.95 mm of each screw axis, inside the 1.7 mm flat of the flat end, so each end meets the shaft face-on: contact angle 0 deg (the shaft normal at the contact runs along the screw axis) at 26, 30 and 35 mm, the push leans 15 deg off the centre line, 31.7 deg with a friction coefficient of 0.3, inside the 45 deg half-angle, so both V faces stay loaded; the two pushes lean opposite ways and their resultant lies on the centre line. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the two screw ends, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). The collar's mount face stands 11.5 mm off the mount body. The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). The thumbscrews are stock lengths: the M4 x 20 (GHA-0112) serves shafts from 27.35 to 35 mm and an M4 x 25 variant (DIN 464, a PN the lead adds) 26 to 27.35 mm. The stack case if-017-clamp-stack judges the screw travel: the M4 x 20 end reaches the smallest shaft it serves before the head meets the boss, and at the 35 mm shaft the end lies below the insert so the whole 8.1 mm insert length stays engaged."
+    }
+   ]
+  },
+  {
+   "version": "v19",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M V-seat clamp (DR-043, layout A): the collar (GHA-0021) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the whole 18.0 mm hub, and two brass knurled thumbscrews (GHA-0112, DIN 653 M4 x 20, head 14 x 3.5; @thumb-m1 and @thumb-m2) in the two M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 and @insert-m2, IF-009) push the shaft into the V. Both screws stand at one station, mid-hub (20.5 mm, 9.0 mm off the mount face), each axis 15 deg to one side of the V centre line and aimed at a point 3.65 mm below the collar axis on that line (between the 26 and 35 mm shaft centres), so the two 14 mm heads stay at least 3.0 mm apart. Every class M shaft centre lies within 0.95 mm of each screw axis, inside the 1.7 mm flat of the flat end, so each end meets the shaft face-on: contact angle 0 deg (the shaft normal at the contact runs along the screw axis) at 26, 30 and 35 mm, the push leans 15 deg off the centre line, 31.7 deg with a friction coefficient of 0.3, inside the 45 deg half-angle, so both V faces stay loaded; the two pushes lean opposite ways and their resultant lies on the centre line. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the two screw ends, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). The collar's mount face stands 11.5 mm off the mount body. The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). The thumbscrews are stock lengths: the M4 x 20 (GHA-0112) serves shafts from 27.35 to 35 mm and an M4 x 25 variant (DIN 464, a PN the lead adds) 26 to 27.35 mm. The stack case if-017-clamp-stack judges the screw travel: the M4 x 20 end reaches the smallest shaft it serves before the head meets the boss, and at the 35 mm shaft the end lies below the insert so the whole 8.1 mm insert length stays engaged.",
+     "to": "Class M V-seat clamp with a standoff (DR-043 layout A, DR-045): the collar (GHA-0021) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the 18.0 mm hub and the 9.4 mm standoff (27.4 mm in all), and three brass knurled thumbscrews (GHA-0112, DIN 653 M4 x 20, head 14 x 3.5; @thumb-m1, @thumb-m2 and @thumb-m3) in three M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 to @insert-m3, IF-009) push the shaft into the V. The angled pair stands at one station on the hub (22.5 mm at the zero pose, 11.0 mm from the hub's mount-side end), each axis 15 deg to one side of the V centre line and aimed at a point 3.65 mm below the collar axis on that line; the centre screw stands on the V centre line on the standoff, 12.4 mm toward the mount from the pair (10.1 mm at the zero pose). Every class M shaft centre lies within 0.95 mm of each angled axis and on the centre axis, so every flat end meets the shaft face-on: contact angle 0 deg at 26, 30 and 35 mm for all three screws; the angled pushes lean 15 deg off the centre line (31.7 deg with a friction coefficient of 0.3) and the centre push lies on it (16.7 deg with friction), all inside the 45 deg half-angle, so both V faces stay loaded; the resultant lies on the centre line, 16.7 deg off it at most when every tip's friction acts the same way round. The 14 mm heads keep at least 1.1 mm from each other at every class M size, and the centre head 1.1 mm from the mount body face. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the three screw ends, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). The anchor slides along the shaft until the standoff end face rests on the class M mount body face (GHA-0902), which puts the hinge axis 35.0 mm from that face (J-025 at -2.0 mm; the record models the end face 0.1 mm off the face so every hub station stays on the 0.2 mm layer grid, and seated it is 34.9 mm); the standoff only locates and carries no clamp load. The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). The thumbscrews are stock lengths: the M4 x 20 (GHA-0112) serves shafts from 27.35 to 35 mm in the angled pair and from 28.1 to 35 mm in the centre station, where its head must also clear the crest plane by 0.5 mm; an M4 x 25 variant (DIN 464, a PN the lead adds) serves 26 to 27.35 mm in the pair and 26 to 28.1 mm in the centre. The stack case if-017-clamp-stack judges the screw travel: the M4 x 20 end reaches the smallest shaft it serves before the head meets the boss, and at the 35 mm shaft every end lies below its insert so the whole 8.1 mm insert length stays engaged."
+    },
+    {
+     "path": "functional.assembly_operations[3]",
+     "from": "m-seat-check",
+     "to": "m-thumb-3"
+    },
+    {
+     "path": "functional.assembly_operations[4]",
+     "from": null,
+     "to": "m-seat-check"
+    },
+    {
+     "path": "functional.decisions[1]",
+     "from": null,
+     "to": "DR-045"
+    }
+   ]
+  },
+  {
+   "version": "v24",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M V-seat clamp with a standoff (DR-043 layout A, DR-045): the collar (GHA-0021) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the 18.0 mm hub and the 9.4 mm standoff (27.4 mm in all), and three brass knurled thumbscrews (GHA-0112, DIN 653 M4 x 20, head 14 x 3.5; @thumb-m1, @thumb-m2 and @thumb-m3) in three M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 to @insert-m3, IF-009) push the shaft into the V. The angled pair stands at one station on the hub (22.5 mm at the zero pose, 11.0 mm from the hub's mount-side end), each axis 15 deg to one side of the V centre line and aimed at a point 3.65 mm below the collar axis on that line; the centre screw stands on the V centre line on the standoff, 12.4 mm toward the mount from the pair (10.1 mm at the zero pose). Every class M shaft centre lies within 0.95 mm of each angled axis and on the centre axis, so every flat end meets the shaft face-on: contact angle 0 deg at 26, 30 and 35 mm for all three screws; the angled pushes lean 15 deg off the centre line (31.7 deg with a friction coefficient of 0.3) and the centre push lies on it (16.7 deg with friction), all inside the 45 deg half-angle, so both V faces stay loaded; the resultant lies on the centre line, 16.7 deg off it at most when every tip's friction acts the same way round. The 14 mm heads keep at least 1.1 mm from each other at every class M size, and the centre head 1.1 mm from the mount body face. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the three screw ends, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). The anchor slides along the shaft until the standoff end face rests on the class M mount body face (GHA-0902), which puts the hinge axis 35.0 mm from that face (J-025 at -2.0 mm; the record models the end face 0.1 mm off the face so every hub station stays on the 0.2 mm layer grid, and seated it is 34.9 mm); the standoff only locates and carries no clamp load. The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). The thumbscrews are stock lengths: the M4 x 20 (GHA-0112) serves shafts from 27.35 to 35 mm in the angled pair and from 28.1 to 35 mm in the centre station, where its head must also clear the crest plane by 0.5 mm; an M4 x 25 variant (DIN 464, a PN the lead adds) serves 26 to 27.35 mm in the pair and 26 to 28.1 mm in the centre. The stack case if-017-clamp-stack judges the screw travel: the M4 x 20 end reaches the smallest shaft it serves before the head meets the boss, and at the 35 mm shaft every end lies below its insert so the whole 8.1 mm insert length stays engaged.",
+     "to": "Class M V-seat clamp with a standoff (DR-043, DR-045, DR-050, DR-051): the collar (GHA-0021) sits on the counterweight shaft (26 to 35 mm) in its printed 90 deg V, a line contact on each V face along the 18.0 mm hub and the 9.4 mm standoff (27.4 mm in all), and four brass knurled thumbscrews (DIN 653 M4, head 16 x 3.5) in four M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 to @insert-m4, IF-009) push the shaft into the V. The angled pair (@thumb-m1 at +x and @thumb-m2 at -x, M4 x 25, GHA-0119) stands at one station on the hub (15.8 mm at the zero pose, 13.8 mm from the mount face), each axis 25 deg to one side of the V centre line; the two axes meet on that line 6.05 mm below the collar axis. The two side knobs (@thumb-m3 at +x and @thumb-m4 at -x, M4 x 20, GHA-0112) stand at 16.0 mm at the zero pose (14.0 mm from the mount face), horizontal at the height of the collar axis, in their own side bosses; they are optional, the pair alone holds the collar. The flat end of a pair screw meets the 26 and 30 mm shafts face-on and the 35 mm shaft 2.8 deg off it, so the pair push leans 25 to 27.8 deg off the centre line (44.5 deg with a friction coefficient of 0.3), inside the 45 deg half-angle: both V faces stay loaded. A side knob meets the 35 mm shaft face-on and the 30 and 26 mm shafts 7.0 and 21.0 deg off it, always at or above the shaft centre, so it pushes horizontally or slightly down and cannot lift the shaft out of the V. The 16 mm heads stand 5.8 mm (pair) and 6.0 mm (side knobs) from the mount body face and 8.7 and 8.5 mm from the ring, and each head has at least 8 mm of finger room on two opposite sides at every class M size. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the screw ends, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). A shallow notch on the upper part of each V face at each end of the V (the standoff end and the hub end), beyond every shaft's contact line, will locate a later drop-in V inset (DR-050); two blind peg holes in the standoff end face take the pegs of a later horseshoe shim (DR-052). The anchor slides along the shaft until the standoff end face rests on the class M mount body face (GHA-0902), which puts the hinge axis 35.0 mm from that face (J-025 at -2.0 mm; the record models the end face 0.1 mm off the face so every hub station stays on the 0.2 mm layer grid, and seated it is 34.9 mm); the standoff only locates and carries no clamp load. The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). Fitting order (DR-051): the pair first, the two screws in turn, to full hand torque; then both side knobs to light contact and tightened in turn; then the pair checked again; to remove the collar, loosen the side knobs first. One stock length per position covers the class: the M4 x 25 pair screws and the M4 x 20 side knobs leave at least 0.5 mm under the head at 26 mm and, at 35 mm, every end lies below its insert so the whole 8.1 mm insert length stays engaged. The stack case if-017-clamp-stack judges the screw travel."
+    },
+    {
+     "path": "functional.assembly_operations[4]",
+     "from": "m-seat-check",
+     "to": "m-thumb-4"
+    },
+    {
+     "path": "functional.assembly_operations[5]",
+     "from": null,
+     "to": "m-seat-check"
+    },
+    {
+     "path": "functional.decisions[2]",
+     "from": null,
+     "to": "DR-050"
+    },
+    {
+     "path": "functional.decisions[3]",
+     "from": null,
+     "to": "DR-051"
+    },
+    {
+     "path": "functional.decisions[4]",
+     "from": null,
+     "to": "DR-052"
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Holds the anchor on the shaft without axial slip or rotation under the harness load, by two line contacts in the V and two hand-tightened thumbscrews (DR-043, ASM-013)",
+     "to": "Holds the anchor on the shaft without axial slip or rotation under the harness load, by two line contacts in the V and the hand-tightened thumbscrew pair, with two optional side knobs (DR-043, DR-051, ASM-013)"
+    }
+   ]
+  },
+  {
+   "version": "v25",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M V-seat clamp with a standoff (DR-043, DR-045, DR-050, DR-051): the collar (GHA-0021) sits on the counterweight shaft (26 to 35 mm) in its printed 90 deg V, a line contact on each V face along the 18.0 mm hub and the 9.4 mm standoff (27.4 mm in all), and four brass knurled thumbscrews (DIN 653 M4, head 16 x 3.5) in four M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 to @insert-m4, IF-009) push the shaft into the V. The angled pair (@thumb-m1 at +x and @thumb-m2 at -x, M4 x 25, GHA-0119) stands at one station on the hub (15.8 mm at the zero pose, 13.8 mm from the mount face), each axis 25 deg to one side of the V centre line; the two axes meet on that line 6.05 mm below the collar axis. The two side knobs (@thumb-m3 at +x and @thumb-m4 at -x, M4 x 20, GHA-0112) stand at 16.0 mm at the zero pose (14.0 mm from the mount face), horizontal at the height of the collar axis, in their own side bosses; they are optional, the pair alone holds the collar. The flat end of a pair screw meets the 26 and 30 mm shafts face-on and the 35 mm shaft 2.8 deg off it, so the pair push leans 25 to 27.8 deg off the centre line (44.5 deg with a friction coefficient of 0.3), inside the 45 deg half-angle: both V faces stay loaded. A side knob meets the 35 mm shaft face-on and the 30 and 26 mm shafts 7.0 and 21.0 deg off it, always at or above the shaft centre, so it pushes horizontally or slightly down and cannot lift the shaft out of the V. The 16 mm heads stand 5.8 mm (pair) and 6.0 mm (side knobs) from the mount body face and 8.7 and 8.5 mm from the ring, and each head has at least 8 mm of finger room on two opposite sides at every class M size. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the screw ends, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). A shallow notch on the upper part of each V face at each end of the V (the standoff end and the hub end), beyond every shaft's contact line, will locate a later drop-in V inset (DR-050); two blind peg holes in the standoff end face take the pegs of a later horseshoe shim (DR-052). The anchor slides along the shaft until the standoff end face rests on the class M mount body face (GHA-0902), which puts the hinge axis 35.0 mm from that face (J-025 at -2.0 mm; the record models the end face 0.1 mm off the face so every hub station stays on the 0.2 mm layer grid, and seated it is 34.9 mm); the standoff only locates and carries no clamp load. The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). Fitting order (DR-051): the pair first, the two screws in turn, to full hand torque; then both side knobs to light contact and tightened in turn; then the pair checked again; to remove the collar, loosen the side knobs first. One stock length per position covers the class: the M4 x 25 pair screws and the M4 x 20 side knobs leave at least 0.5 mm under the head at 26 mm and, at 35 mm, every end lies below its insert so the whole 8.1 mm insert length stays engaged. The stack case if-017-clamp-stack judges the screw travel.",
+     "to": "Class M V-seat clamp with a standoff (DR-043, DR-045, DR-050, DR-051): the collar (GHA-0021) sits on the counterweight shaft (26 to 35 mm) in its printed 90 deg V, a line contact on each V face along the 18.0 mm hub and the 9.4 mm standoff (27.4 mm in all), and four brass knurled thumbscrews (DIN 653 M4, head 16 x 3.5) in four M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 to @insert-m4, IF-009) push the shaft into the V. The angled pair (@thumb-m1 at +x and @thumb-m2 at -x, M4 x 25, GHA-0119) stands at one station on the hub (15.8 mm at the zero pose, 13.8 mm from the mount face), each axis 25 deg to one side of the V centre line; the two axes meet on that line 6.05 mm below the collar axis. The two side knobs (@thumb-m3 at +x and @thumb-m4 at -x, M4 x 20, GHA-0112) stand at 16.0 mm at the zero pose (14.0 mm from the mount face), horizontal at the height of the collar axis, in their own side bosses; they are optional, the pair alone holds the collar. The flat end of a pair screw meets the 26 and 30 mm shafts face-on and the 35 mm shaft 2.8 deg off it, so the pair push leans 25 to 27.8 deg off the centre line (44.5 deg with a friction coefficient of 0.3), inside the 45 deg half-angle: both V faces stay loaded. A side knob meets the 35 mm shaft face-on and the 30 and 26 mm shafts 7.0 and 21.0 deg off it, always at or above the shaft centre, so it pushes horizontally or slightly down and cannot lift the shaft out of the V. The 16 mm heads stand 5.8 mm (pair) and 6.0 mm (side knobs) from the mount body face and 8.7 and 8.5 mm from the ring, and each head has at least 8 mm of finger room on two opposite sides at every class M size. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the screw ends, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). A right-triangle groove (legs 1.0 mm, 2.0 mm long, faces normal to the frame axes) on the upper part of each V face at each end of the V (the standoff end and the hub end), beyond every shaft's contact line, will locate a later drop-in V inset (DR-050); two blind peg holes in the standoff end face take the pegs of a later horseshoe shim (DR-052). The anchor slides along the shaft until the standoff end face rests on the class M mount body face (GHA-0902), which puts the hinge axis 35.0 mm from that face (J-025 at -2.0 mm; the record models the end face 0.1 mm off the face so every hub station stays on the 0.2 mm layer grid, and seated it is 34.9 mm); the standoff only locates and carries no clamp load. The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). Fitting order (DR-051): the pair first, the two screws in turn, to full hand torque; then both side knobs to light contact and tightened in turn; then the pair checked again; to remove the collar, loosen the side knobs first. One stock length per position covers the class: the M4 x 25 pair screws and the M4 x 20 side knobs leave at least 0.5 mm under the head at 26 mm and, at 35 mm, every end lies below its insert so the whole 8.1 mm insert length stays engaged. The stack case if-017-clamp-stack judges the screw travel."
+    }
+   ]
+  },
+  {
+   "version": "v27",
+   "change": "removed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class M V-seat clamp with a standoff (DR-043, DR-045, DR-050, DR-051): the collar (GHA-0021) sits on the counterweight shaft (26 to 35 mm) in its printed 90 deg V, a line contact on each V face along the 18.0 mm hub and the 9.4 mm standoff (27.4 mm in all), and four brass knurled thumbscrews (DIN 653 M4, head 16 x 3.5) in four M4 heat-set inserts opposite the V (GHA-0107, @insert-m1 to @insert-m4, IF-009) push the shaft into the V. The angled pair (@thumb-m1 at +x and @thumb-m2 at -x, M4 x 25, GHA-0119) stands at one station on the hub (15.8 mm at the zero pose, 13.8 mm from the mount face), each axis 25 deg to one side of the V centre line; the two axes meet on that line 6.05 mm below the collar axis. The two side knobs (@thumb-m3 at +x and @thumb-m4 at -x, M4 x 20, GHA-0112) stand at 16.0 mm at the zero pose (14.0 mm from the mount face), horizontal at the height of the collar axis, in their own side bosses; they are optional, the pair alone holds the collar. The flat end of a pair screw meets the 26 and 30 mm shafts face-on and the 35 mm shaft 2.8 deg off it, so the pair push leans 25 to 27.8 deg off the centre line (44.5 deg with a friction coefficient of 0.3), inside the 45 deg half-angle: both V faces stay loaded. A side knob meets the 35 mm shaft face-on and the 30 and 26 mm shafts 7.0 and 21.0 deg off it, always at or above the shaft centre, so it pushes horizontally or slightly down and cannot lift the shaft out of the V. The 16 mm heads stand 5.8 mm (pair) and 6.0 mm (side knobs) from the mount body face and 8.7 and 8.5 mm from the ring, and each head has at least 8 mm of finger room on two opposite sides at every class M size. One collar takes every class M shaft from 26 to 35 mm: the 35 mm reference shaft (GHA-0911) sits centred on the collar axis, a 30 mm shaft 3.54 mm and a 26 mm shaft 6.36 mm off it toward the V. No ISO fit applies and there is no printed fit: the shaft touches only the two V faces and the screw ends, and the round journal bore under the bearing clears it by at least 0.84 mm at every listed size (0.59 at a bore printed 0.5 under). A right-triangle groove (legs 1.0 mm, 2.0 mm long, faces normal to the frame axes) on the upper part of each V face at each end of the V (the standoff end and the hub end), beyond every shaft's contact line, will locate a later drop-in V inset (DR-050); two blind peg holes in the standoff end face take the pegs of a later horseshoe shim (DR-052). The anchor slides along the shaft until the standoff end face rests on the class M mount body face (GHA-0902), which puts the hinge axis 35.0 mm from that face (J-025 at -2.0 mm; the record models the end face 0.1 mm off the face so every hub station stays on the 0.2 mm layer grid, and seated it is 34.9 mm); the standoff only locates and carries no clamp load. The screws are tightened and loosened by hand with no tool, and their brass ends leave no mark on the shaft (REQ-004). Fitting order (DR-051): the pair first, the two screws in turn, to full hand torque; then both side knobs to light contact and tightened in turn; then the pair checked again; to remove the collar, loosen the side knobs first. One stock length per position covers the class: the M4 x 25 pair screws and the M4 x 20 side knobs leave at least 0.5 mm under the head at 26 mm and, at 35 mm, every end lies below its insert so the whole 8.1 mm insert length stays engaged. The stack case if-017-clamp-stack judges the screw travel.",
+     "to": null
+    },
+    {
+     "path": "from",
+     "from": "GHA-0021",
+     "to": null
+    },
+    {
+     "path": "functional.assembly_operations[0]",
+     "from": "m-collar",
+     "to": null
+    },
+    {
+     "path": "functional.assembly_operations[1]",
+     "from": "m-thumb-1",
+     "to": null
+    },
+    {
+     "path": "functional.assembly_operations[2]",
+     "from": "m-thumb-2",
+     "to": null
+    },
+    {
+     "path": "functional.assembly_operations[3]",
+     "from": "m-thumb-3",
+     "to": null
+    },
+    {
+     "path": "functional.assembly_operations[4]",
+     "from": "m-thumb-4",
+     "to": null
+    },
+    {
+     "path": "functional.assembly_operations[5]",
+     "from": "m-seat-check",
+     "to": null
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": "user_declared",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].date",
+     "from": "2026-11-23",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": "user",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].origin",
+     "from": "user (project owner)",
+     "to": null
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": "GROUND answer: snag consequence \"Major\"",
+     "to": null
+    },
+    {
+     "path": "functional.critical.status",
+     "from": "known",
+     "to": null
+    },
+    {
+     "path": "functional.critical.value",
+     "from": true,
+     "to": null
+    },
+    {
+     "path": "functional.decisions[0]",
+     "from": "DR-043",
+     "to": null
+    },
+    {
+     "path": "functional.decisions[1]",
+     "from": "DR-045",
+     "to": null
+    },
+    {
+     "path": "functional.decisions[2]",
+     "from": "DR-050",
+     "to": null
+    },
+    {
+     "path": "functional.decisions[3]",
+     "from": "DR-051",
+     "to": null
+    },
+    {
+     "path": "functional.decisions[4]",
+     "from": "DR-052",
+     "to": null
+    },
+    {
+     "path": "functional.environment",
+     "from": "-10 to 40 deg C, dew and frost on smooth steel.",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.basis",
+     "from": "user_declared",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].date",
+     "from": "2026-11-23",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].kind",
+     "from": "user",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].origin",
+     "from": "user (project owner)",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.sources[0].reference",
+     "from": "GROUND failure answer",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.status",
+     "from": "known",
+     "to": null
+    },
+    {
+     "path": "functional.failure_consequence.value",
+     "from": "The anchor slides or drops and the harness can snag.",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": "Holds the anchor on the shaft without axial slip or rotation under the harness load, by two line contacts in the V and the hand-tightened thumbscrew pair, with two optional side knobs (DR-043, DR-051, ASM-013)",
+     "to": null
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": "structural",
+     "to": null
+    }
+   ]
+  }
+ ]
+}
