@@ -80,7 +80,10 @@ class Surface(StrEnum):
 @dataclass(frozen=True, kw_only=True)
 class CallContext:
     """What trusted edge code knows about one call (FR-024, FR-065). The named roots are the folders of
-    ``user-config``, ``package`` and ``provider``; a root the call has no folder for is None."""
+    ``user-config``, ``package`` and ``provider``; a root the call has no folder for is None or empty. ``package`` has
+    a folder for each part of benchhand's installed package data: the ``benchhand`` package, the built-in providers
+    and the packaged CEL profiles. ``provider`` has one folder for each provider package discovery verified, never a
+    site-packages folder itself nor a package that isn't a provider's (spec 002, FR-046). Each is tried in order."""
 
     project_root: Path | None
     session_id: str
@@ -88,8 +91,8 @@ class CallContext:
     benchhand_version: str
     surface: Surface
     user_config_root: Path | None = None
-    package_root: Path | None = None
-    provider_root: Path | None = None
+    package_roots: tuple[Path, ...] = ()
+    provider_roots: tuple[Path, ...] = ()
     state_dir: Path | None = None
     """The user state directory the edge read from ``BENCHHAND_STATE_DIR``, or None for the platform's user state
     folder (spec 011, FR-045; spec 003, FR-042). The core reads no environment variable of its own.
