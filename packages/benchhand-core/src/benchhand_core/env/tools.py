@@ -10,9 +10,16 @@ spec 008's machine finding lands (bhn-xl9n) the checks stay in the payload, with
 
 The body reports its inputs to the call's ``ToolReport`` (FR-058): each configuration file the loader read, through
 the run's inputs, and ``design/product.yaml`` when the FEA gate read it, under the project, with the digest of the
-bytes it read. The provider manifests, the supported FreeCAD list and the host configurations are not read yet: their
-owners' checks are placeholders that read nothing (spec 010, spec 28, spec 41), so nothing of them is reported.
-STUB(bhn-grp9): the manifest and environment checks report them when spec 010's runtime lands.
+bytes it read. The supported FreeCAD list and the host configurations are not read yet: their owners' checks are
+placeholders that read nothing (spec 28, spec 41), so nothing of them is reported. The provider checks read the
+manifests through the host's inspection, so the body reports each manifest the host read (``input_files``), under
+the root the host places it in (``provider`` for an installed one) with the digest of the bytes discovery
+validated: a change to a manifest changes the stamp. This opens no provider input for a lease and starts nothing.
+
+The provider checks are those of the run's provider host, which the edge gives (``providers``), with the names of the
+CLI's core commands (``reserved``), which no provider is mounted under: a provider named like one shows
+``cli.provider_name_reserved`` in its manifest check (FR-053). A run with no host, such as one outside a project, has
+no provider checks.
 
 It installs, downloads and starts nothing (FR-023), and reads no environment variable of its own: the edge gives the
 environment its one probe, ``uv --version``, runs in."""
@@ -20,7 +27,9 @@ environment its one probe, ``uv --version``, runs in."""
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Collection, Sequence
 from pathlib import Path
+from typing import Protocol
 
 from benchhand_contracts.models.env.doctor_schema import DoctorInput, DoctorReport, DoctorStatus
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
@@ -28,12 +37,23 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.middleware.build import RunInputs
+from benchhand_core.providers.inputs import InputFile
 from benchhand_core.record.rules import run_limits
 
-from .checks import ConfigCheck, phase3_sources
+from .checks import CheckSource, ConfigCheck, phase3_sources
 from .doctor import DoctorService
+from .providers import Places, ProviderView, provider_checks, provider_names
 
-__all__ = ["VERDICT_OF_STATUS", "env_doctor_body"]
+__all__ = ["VERDICT_OF_STATUS", "DoctorProviders", "env_doctor_body"]
+
+
+class DoctorProviders(ProviderView, Protocol):
+    """What the doctor reads of the run's provider host: its inspection and input check, and the files it read."""
+
+    def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
+        """Each settings and manifest file the host read, with its root, path and the digest it validated."""
+        ...
+
 
 VERDICT_OF_STATUS = {
     DoctorStatus.pass_: Verdict.pass_,
@@ -70,26 +90,61 @@ def _report_reads(call: CallState, root: Path, reads: dict[str, bytes]) -> None:
             call.report.unstampable = "a file the doctor read was removed after it was read"
 
 
-def env_doctor_body(inputs: RunInputs) -> ToolBody:
-    """The body of ``env.doctor``. It builds its sources on each call, from the call's project root."""
+def _report_manifests(call: CallState, host: DoctorProviders | None) -> None:
+    """Report each manifest ``host`` read, under its root with the digest discovery validated (FR-058). The
+    settings files are the run's own report (``report_config``). A refused one is kept as the report's refusal; one
+    gone since its read leaves the call unstampable."""
+    if host is None:
+        return
+    for file in host.input_files():
+        if file.kind != "manifest":
+            continue
+        try:
+            call.report.pre_read_input(file.root, file.path, sha256=file.sha256)
+        except InputOutsideRoots:
+            continue
+        except FileNotFoundError:
+            call.report.unstampable = "a provider manifest the doctor read was removed after it was read"
+
+
+def _providers(
+    host: ProviderView | None, reserved: Collection[str], places: Places
+) -> tuple[tuple[CheckSource, ...], tuple[str, ...]]:
+    """The provider sources of ``host`` and the provider names it reports now, or none of either without a host."""
+    if host is None:
+        return (), ()
+    return provider_checks(host, reserved, places), provider_names(host.inspect())
+
+
+def env_doctor_body(
+    inputs: RunInputs, *, providers: DoctorProviders | None = None, reserved: Collection[str] = ()
+) -> ToolBody:
+    """The body of ``env.doctor``. It builds its sources on each call, from the call's project root and the
+    providers ``providers`` reports then, with ``reserved`` the core commands' names (FR-053)."""
 
     def body(call: CallState) -> Envelope:
         _arguments(call)
         inputs.report_config(call)
         reads: dict[str, bytes] = {}
+        places = Places(call.context.project_root, inputs.home)
+        provider_sources, names = _providers(providers, reserved, places)
         sources = phase3_sources(
             environ=inputs.environ,
             config=ConfigCheck(inputs.config_findings, inputs.limits),
             project_root=call.context.project_root,
+            providers=provider_sources,
             on_read=reads.__setitem__,
         )
-        service = DoctorService(sources, benchhand_version=call.context.benchhand_version)
+        service = DoctorService(
+            sources, benchhand_version=call.context.benchhand_version, provider_names=names
+        )
         # STUB(bhn-mfw8): no FreeCAD lookup exists, so no run finds an unlisted version and results_unknown stays
         # false; ``allow_unsupported`` takes effect with spec 28's check (FR-029).
         with run_limits.in_force(yaml_bytes=inputs.yaml_max_bytes):  # the FEA check reads product.yaml
             report = service.run()
         if call.context.project_root is not None:
             _report_reads(call, call.context.project_root, reads)
+        _report_manifests(call, providers)
         return _envelope(report)
 
     return body
