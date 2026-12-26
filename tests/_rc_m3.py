@@ -37,8 +37,9 @@ never on prose:
    `not_applicable`, as its plugin isn't run (bhn-lykus); each joint's `joint_sweep` gives one result per side, a
    fixed one `not_applicable`, and a pass only with its measured travel; each load case's `fea.strength` is never
    `pass`, and with no gmsh and ccx on the host both `fea.*` results are `unknown` with `fea.solver_missing`, else
-   they are evidence of their outcome (tests/_fea_evidence.py); `cad.document`, whose FreeCAD document is M4's, is
-   never `pass`;
+   they are evidence of their outcome (tests/_fea_evidence.py); a project with no load case gives each `fea.*` its flow
+   lists once, on the project, `not_applicable` with `fea.no_load_case`; `cad.document`, whose FreeCAD document is
+   M4's, is never `pass`;
 6. `flow.guide` after each build gives the stage it gave before, with a next action; end of input ends each server
    with exit status 0.
 """
@@ -63,6 +64,7 @@ from _rc_candidate import Candidate, model_tools_on, user_of
 from _rc_m2 import assert_contained
 from _rc_mcp import Served, open_or_init
 from benchhand_contracts import violations
+from benchhand_core.checks.expected import names
 from benchhand_core.project.ulid import new_ulid
 
 M3_TOOLS = {"model.build", "jobs.status", "jobs.result", "jobs.cancel"}
@@ -92,6 +94,8 @@ SOLVER_TOOLS = ("gmsh", "ccx")
 """The programs `solver-calculix` runs, found in a FreeCAD install or on `PATH`; without both, a load case's results
 are `unknown` with `fea.solver_missing`."""
 SOLVER_MISSING = "fea.solver_missing"
+NO_LOAD_CASE = "fea.no_load_case"
+FEA_CHECKS = ("fea.strength", "fea.stiffness")
 STRENGTH_OUTCOMES = {
     "fea.solver_missing",
     "fea.not_converged",
@@ -478,8 +482,13 @@ def _check_sweep(run: M3Run, build: Build) -> None:
 
 
 def _check_analysis(run: M3Run, build: Build) -> None:
-    """Step 5: each load case's `fea.strength` and `fea.stiffness`, as the host's solver allows."""
+    """Step 5: each load case's `fea.strength` and `fea.stiffness`, as the host's solver allows. A project none of
+    whose parts declares a load case has nothing to analyse: each `fea.*` its flow lists stands on the project,
+    `not_applicable` with `fea.no_load_case`, and none is a pass."""
     rows = [row for row in build.checks if row["check"].startswith("fea.")]
+    if not run.facts.load_cases:
+        _check_no_load_case(run, rows)
+        return
     assert sorted({row["subject"] for row in rows}) == sorted(run.facts.load_cases), rows
     solver = solver_on_path(run.env)
     for case in run.facts.load_cases:
@@ -499,6 +508,21 @@ def _check_analysis(run: M3Run, build: Build) -> None:
             continue
         pn = case.split("/")[0]
         assert fea_faults(found, _strength_mpa(run.project, pn)) == [], found
+
+
+def _check_no_load_case(run: M3Run, rows: list[dict[str, Any]]) -> None:
+    """The `fea.*` rows of a build of a project with no load case: one per check its flow's `[build]` list names,
+    each on the project and declared inapplicable, so a listed check is neither dropped nor credited."""
+    flow = tomllib.loads((run.project / "flow.toml").read_text(encoding="utf-8"))
+    entries = flow.get("build", {}).get("checks", [])
+    listed = [check for check in FEA_CHECKS if any(names(entry, check) for entry in entries)]
+    assert sorted(row["check"] for row in rows) == sorted(listed), rows
+    for row in rows:
+        assert (row["subject"], row["status"], row.get("reason")) == (
+            "project",
+            "not_applicable",
+            NO_LOAD_CASE,
+        ), row
 
 
 def _strength_mpa(project: Path, pn: str) -> float:
