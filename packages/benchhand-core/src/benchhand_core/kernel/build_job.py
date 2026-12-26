@@ -271,8 +271,11 @@ from benchhand_core.kernel.process_stage import (
     PRINT_KERNEL,
     Processes,
     ProcessRun,
+    ReusedProcess,
     StageInputs,
+    joined,
     publish_hints,
+    rerun_stage,
     resolved_machines,
     resolved_materials,
     run_stage,
@@ -281,6 +284,7 @@ from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
     Reused,
+    StoredWith,
     analysis_unpinned,
     evicted,
     header_refusal,
@@ -455,6 +459,9 @@ class _Rows:
     printed: dict[str, tuple[str, int]] = field(default_factory=dict)
     """The sha256 and size of each print file a reused part's entry gave, by its role, as this build published
     it: the only bytes there that count."""
+    rerun: dict[str, ReusedProcess] = field(default_factory=dict)
+    """What each reused part a process plugin serves is run through its plugin again over: its entry's measurements
+    and the print files the build published from it."""
     cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
     """The solves of each part reused with load cases, from its entry."""
     images: bool = False
@@ -745,9 +752,10 @@ def _processes(
     resolved: tuple[PartStages, Mapping[str, Any]],
 ) -> None:
     """Run the process plugins (:mod:`~benchhand_core.kernel.process_stage`) over each made part its kernel built in
-    this build, from the record the build pinned, the machines it read before any part ran and the resolved
-    materials the expected set was made from, then publish ``print/hints.json`` for a build of every part. A call
-    with no plugins runs none, and a cancel first runs no plugin."""
+    this build, and again over each one reused from the part cache, from the record the build pinned, the machines it
+    read before any part ran and the resolved materials the expected set was made from, then publish
+    ``print/hints.json`` for a build of every part. A call with no plugins runs none, and a cancel first runs no
+    plugin."""
     processes = call.processes
     if processes is None:
         return
@@ -761,7 +769,7 @@ def _processes(
     )
     given = StageInputs(
         {pn: (kernels[pn], _process_geometry(pn, built)) for pn in ran},
-        _densities(record, _materials_of(built.pinned), ran),
+        _densities(record, _materials_of(built.pinned), [*ran, *built.rerun]),
         materials,
         built.machines,
         {
@@ -775,6 +783,12 @@ def _processes(
         built.process = run_stage(processes, built.job, {pn: record.parts[pn] for pn in ran}, plan, given)
         built.producers.update(built.process.producers)
         built.findings.extend(built.process.findings)
+    reused = sorted(pn for pn in built.rerun if pn in built.made)
+    if not built.cancelled() and reused:  # no kernel sees them: their entries' measurements and print files
+        parts = {pn: record.parts[pn] for pn in reused}
+        again = rerun_stage(processes.registry, parts, plan, given, built.rerun)
+        built.process = joined(built.process, again)
+        built.findings.extend(again.findings)
     if call.parts is None:  # the hints describe the whole version's FDM parts, as the documents do
         built.hinting = (given, plan.outputs)  # published after the static analysis (:func:`_hinted`)
 
@@ -870,7 +884,8 @@ def _store_printed(built: _Rows) -> None:
             built.pending[pn] = (document, printed)
             continue
         del built.pending[pn]
-        failed = stored(built.reuse.cache, document, printed, made_by)
+        process = StoredWith(process=built.process.measured.get(pn))
+        failed = stored(built.reuse.cache, document, printed, made_by, process)
         if failed is not None:
             built.findings.append(failed)
 
@@ -1016,7 +1031,11 @@ def _store_solved(
             continue
         _bind(built.parts[pn], document)
         failed = stored(
-            built.reuse.cache, document, {**files, **drawn}, made_by, [each for each in found if each]
+            built.reuse.cache,
+            document,
+            {**files, **drawn},
+            made_by,
+            StoredWith([each for each in found if each], built.process.measured.get(pn)),
         )
         if failed is not None:
             built.findings.append(failed)
@@ -1305,6 +1324,9 @@ def _record_reused(
             built.reused[path] = (pn, reused.files[role].sha256)
     if (record := reused.files.get(RECORD_ROLE)) is not None:
         built.records[pn] = record.data
+    if document.processes:  # its plugin runs again over the entry's measurements and print files
+        files = {reused.paths[role]: reused.files[role].data for role in plugin_roles(document)}
+        built.rerun[pn] = ReusedProcess(producer, reused.process, files)
     built.parts[pn] = {
         "pn": pn,
         "source": "reused",

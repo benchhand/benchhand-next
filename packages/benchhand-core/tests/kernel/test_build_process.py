@@ -960,12 +960,10 @@ def test_a_second_build_with_every_part_reused_publishes_each_print_file_from_it
     tmp_path: Path,
 ) -> None:
     """Once a build stored lamp-fdm's parts with their print files, a second build reuses every part and sends no
-    export: each 3MF and STL is the first build's, listed with its part's entry as its producer, outputs_present
-    misses no print role, only ``env/lock.txt``, which no build writes yet, as the first build's does, and the
-    receipt credits. The plugin runs over no reused part, so each of its checks of one, ``fdm.print_readback``
-    among them, reads ``unknown`` with ``check.not_run``: a reused file is never read back as a pass. The two
-    checks exempt before dispatch, ``fdm.enclosure`` and ``fdm.protect_supports`` of a part that protects no face,
-    read ``not_applicable``."""
+    export and no inspect: each 3MF and STL is the first build's, listed with its part's entry as its producer,
+    outputs_present misses no print role, only ``env/lock.txt``, which no build writes yet, as the first build's does,
+    and the receipt credits. The plugin runs again over each reused part, from its entry's measurements and print
+    files, so each of its checks gives the result the first build gave, ``fdm.print_readback`` among them."""
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp")).version
     first = _built(project, version, ProcessFake(), keys=Accessor())
@@ -976,24 +974,143 @@ def test_a_second_build_with_every_part_reused_publishes_each_print_file_from_it
     receipt = _json(done.job.folder / "receipt.json")
     entries = {row["pn"]: row.get("entry") for row in receipt["parts"]}
     assert {row["source"] for row in receipt["parts"]} == {"reused"}
-    assert [hook for *_, hook in kernel.requests if hook == "kernel/export"] == []
+    assert [hook for *_, hook in kernel.requests if hook in {"kernel/export", "kernel/inspect"}] == []
     listed = {row["role"]: row for row in receipt["outputs"]}
     for role in PRINTS:
         pn = role.removeprefix("print/").rsplit(".", 1)[0]
         stored = hashlib.sha256((first.job.folder / role).read_bytes()).hexdigest()
         assert (listed[role]["producer"], listed[role]["sha256"]) == (entries[pn], stored)
     assert _missing_roles(done) == _missing_roles(first) == ["env/lock.txt"]  # no build writes the lock yet
-    fdm = _fdm(done)
-    assert {pn for _, pn in fdm} == set(MADE)
-    exempt = {key: fdm.pop(key) for key in [key for key in fdm if key[0] == "fdm.enclosure"]}
-    assert set(exempt.values()) == {("not_applicable", "enclosure.not_required")}  # planned, not run
-    unprotected = {key: fdm.pop(key) for key in [key for key in fdm if key[0] == "fdm.protect_supports"]}
-    assert set(unprotected.values()) == {
-        ("not_applicable", "protect.none")
-    }  # protects no face: planned, not run
-    assert set(fdm.values()) == {("unknown", "check.not_run")}
-    assert {fdm[("fdm.print_readback", pn)] for pn in MADE} == {("unknown", "check.not_run")}
+    assert _fdm(done) == _fdm(first)
+    assert {_fdm(done)[("fdm.print_readback", pn)] for pn in MADE} == {("pass", None)}
+    assert not [each for each in done.findings if each.code == "build.process_unrun"]
     assert _credit(project, done) is None
+
+
+PASSING = {
+    "fdm.enclosure": ("not_applicable", "enclosure.not_required"),
+    "fdm.fits_build_volume": ("pass", None),
+    "fdm.material_supported": ("pass", None),
+    # A sampled wall bounds nothing from below, so it never passes: it reads the wall the kernel measured.
+    "fdm.min_feature": ("unknown", "wall.sampled"),
+    "fdm.nozzle_layer": ("pass", None),
+    "fdm.print_readback": ("pass", None),
+    "fdm.protect_supports": ("not_applicable", "protect.none"),
+    "fdm.temperatures": ("pass", None),
+}
+"""Each ``fdm.*`` result of a made part of :func:`_passing`'s lamp, by check: its status and reason."""
+
+
+def _passing(tmp_path: Path) -> tuple[World, str]:
+    """The lamp saved with h2d listing petg and each made part hinting a 0.4 mm nozzle and 0.2 mm layers, so every
+    ``fdm.*`` check that can pass on a sampled wall passes."""
+    project = world(tmp_path, lamp=True)
+    machines = project.library / "machines.toml"
+    machines.write_bytes(
+        machines.read_bytes().replace(b"bed_max_c = 120\n", b'bed_max_c = 120\nmaterials = ["petg"]\n')
+    )
+    for pn in MADE:
+        file = project.folder / "parts" / pn / "part.toml"
+        text = file.read_text()
+        assert text.count('orientation = "as-modelled"') == 1
+        file.write_text(text + "nozzle_mm = 0.4\nlayer_height_mm = 0.2\n")
+    return project, saved(project.save("the lamp, hinted")).version
+
+
+def test_a_reused_part_s_process_checks_give_the_results_the_build_that_stored_it_gave(
+    tmp_path: Path,
+) -> None:
+    """A part built, then reused in a second build, gets the same ``fdm.*`` results in both: the checks that need a
+    measurement read it from the entry, which the lookup verified by its sha256, and no kernel measures the part
+    again. Before bead bhn-lykus, each read ``unknown`` with ``check.not_run`` once the part was reused."""
+    project, version = _passing(tmp_path)
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    kernel = ProcessFake()
+
+    done = _built(project, version, kernel, keys=Accessor())
+
+    expected = {(check, pn): found for pn in MADE for check, found in PASSING.items()}
+    assert _fdm(first) == expected
+    assert {row["source"] for row in _json(done.job.folder / "receipt.json")["parts"]} == {"reused"}
+    assert _fdm(done) == expected
+    assert kernel.requests == []  # no kernel measures or exports a reused part
+    assert _credit(project, done) is None
+
+
+def _entry_files(project: World, done: BuildDone, pn: str) -> tuple[str, Path]:
+    key = {row["pn"]: row["key"] for row in _json(done.job.folder / "receipt.json")["parts"]}[pn]
+    return key, _cache(project) / key
+
+
+def _unrun(done: BuildDone, pn: str) -> list[str]:
+    return [
+        each.message for each in done.findings if each.code == "build.process_unrun" and each.subject == pn
+    ]
+
+
+def test_a_reused_part_whose_entry_lacks_a_measurement_reads_unknown_naming_why(tmp_path: Path) -> None:
+    """A wall the kernel didn't measure when the part was stored isn't in its entry: once the part is reused,
+    ``fdm.min_feature`` reads ``unknown`` with ``measurement.missing``, never a pass, and the build says the entry
+    holds no wall measurement. An entry stored before entries held their plugin's measurements gives none of them:
+    each check that needs one reads unknown, and the build says so."""
+    project, version = _passing(tmp_path)
+    first = _built(project, version, ProcessFake(unknown=frozenset({"wall_thickness"})), keys=Accessor())
+    key, _ = _entry_files(project, first, "LMP-0001")
+
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+
+    assert {row["source"] for row in _json(done.job.folder / "receipt.json")["parts"]} == {"reused"}
+    assert _fdm(done)[("fdm.min_feature", "LMP-0001")] == ("unknown", "measurement.missing")
+    assert _fdm(done) == _fdm(first)
+    assert _unrun(done, "LMP-0001") == [
+        f"LMP-0001 was reused from part-cache/{key}, whose entry holds no wall measurement (wall_thickness), so "
+        "the plugin's checks that need it read unknown"
+    ]
+
+
+def test_a_reused_part_whose_entry_holds_no_process_measurements_credits_none_of_them(tmp_path: Path) -> None:
+    """An entry with no ``process.json``, as one stored before bead bhn-lykus: the part is reused, and each check
+    that needs a measurement reads unknown, naming why; the ones that need none, of the machine and the material,
+    still give their result."""
+    project, version = _passing(tmp_path)
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    key, folder = _entry_files(project, first, "LMP-0001")
+    entry = _json(folder / "entry.json")
+    del entry["process_sha256"]
+    (folder / "entry.json").write_text(json.dumps(entry))
+    (folder / "process.json").unlink()
+
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+
+    fdm = {check: found for (check, pn), found in _fdm(done).items() if pn == "LMP-0001"}
+    assert fdm == PASSING | {
+        "fdm.fits_build_volume": ("unknown", "measurement.missing"),
+        "fdm.min_feature": ("unknown", "measurement.missing"),
+        "fdm.print_readback": ("unknown", "readback.missing"),
+    }
+    why = (
+        f"LMP-0001 was reused from part-cache/{key}, whose entry holds no measurements of its process plugin"
+    )
+    assert set(_unrun(done, "LMP-0001")) == {f"{why}, so the plugin's checks that need it read unknown"}
+
+
+def test_an_entry_whose_process_measurements_were_altered_is_never_reused(tmp_path: Path) -> None:
+    """A ``process.json`` that isn't the bytes its entry records damages the entry: the part is built and measured
+    again, so an altered measurement credits nothing."""
+    project, version = _passing(tmp_path)
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    key, folder = _entry_files(project, first, "LMP-0001")
+    process = folder / "process.json"
+    process.write_bytes(process.read_bytes().replace(b'"sampled"', b'"measured"'))
+
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+
+    rows = {row["pn"]: row["source"] for row in _json(done.job.folder / "receipt.json")["parts"]}
+    assert rows.pop("LMP-0001") == "built"
+    assert set(rows.values()) == {"reused"}
+    damaged = [each.path for each in done.findings if each.code == "cache.entry_damaged"]
+    assert damaged == [f"part-cache/{key}"]
+    assert _fdm(done) == _fdm(first)
 
 
 def test_an_entry_whose_stored_print_file_was_altered_is_never_reused(tmp_path: Path) -> None:
