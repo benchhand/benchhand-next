@@ -146,12 +146,14 @@ class _Handlers:
 
     async def initialized(self, ctx: ServerRequestContext[Any, Any], _params: NotificationParams) -> None:
         """Fix the discovery deadline at the client's ``initialized``, and ask a client that advertised ``roots``
-        for them, outside any tool call (FR-009, FR-026)."""
+        for them, outside any tool call (FR-009, FR-026). Either way the project bound then has its provider host
+        made, so its warm-up starts at the bind and not at the first tool call (bead bhn-qmn20): a client that can't be
+        asked binds the working directory at once."""
         profile = ClientProfile.of(ctx.session)
         self._discovery.start(profile)
         if profile.advertises_roots:
             await self._discovery.ask(ctx.session)
-            await anyio.to_thread.run_sync(self._edge.start_bound_host)
+        await anyio.to_thread.run_sync(self._edge.start_bound_host)
 
     async def roots_changed(self, ctx: ServerRequestContext[Any, Any], _params: NotificationParams) -> None:
         """Ask again for the roots of a client whose roots changed, while nothing is bound (FR-026)."""
@@ -162,7 +164,10 @@ class _Handlers:
     async def list_tools(
         self, ctx: ServerRequestContext[Any, Any], _params: PaginatedRequestParams | None
     ) -> ListToolsResult:
-        self._discovery.start(ClientProfile.of(ctx.session))
+        profile = ClientProfile.of(ctx.session)
+        self._discovery.start(profile)
+        if not profile.advertises_roots:  # its first request bound the working directory: start its warm-up
+            await anyio.to_thread.run_sync(self._edge.start_bound_host)
         return ListToolsResult(tools=[tool.model_copy(deep=True) for tool in self._tools])
 
     async def call_tool(

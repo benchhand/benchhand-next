@@ -949,7 +949,12 @@ def _runtime(
         bound = limits.bound(root)
         return _provider_host(bound.loaded, replace(roots, project=root), host, bound.limits, limits.cli)
 
-    return ServerRuntime(SessionJobs(session, open_service), SessionHosts(make_host), ChainBuilds())
+    def bound_root() -> Path | None:
+        binding = session.binding()
+        return None if binding is None else binding.root
+
+    hosts = SessionHosts(make_host, bound_root)
+    return ServerRuntime(SessionJobs(session, open_service), hosts, ChainBuilds())
 
 
 def _runtime_inputs(

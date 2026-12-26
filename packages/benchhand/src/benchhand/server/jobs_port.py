@@ -145,22 +145,34 @@ class SessionHosts:
     ``warm``, set by the edge once it exists, starts the warm-up of a host the moment it is made, on a thread of
     its own, as the server's start does for the start host: the host's builds then have the warm inputs their
     preflight keys from (bead bhn-qmn20). The warm-up is never waited for here: a build that asks before it has
-    bound its inputs gets no key and reports ``kernel.reuse_unkeyed``, as before."""
+    bound its inputs gets no key and reports ``kernel.reuse_unkeyed``, as before.
 
-    def __init__(self, make: Callable[[Path], ProviderHost | None]) -> None:
+    ``bound`` gives the root of the session's published binding: a host is made only for it, so a call that asks for
+    the host of another folder, such as one an inspection resolved through a link switched since the bind, is
+    refused and starts no warm-up. Once ``close`` began, no host is made, so none starts a warm-up its close never
+    sees."""
+
+    def __init__(self, make: Callable[[Path], ProviderHost | None], bound: Callable[[], Path | None]) -> None:
         self._make = make
+        self._bound = bound
         self._lock = threading.Lock()
         self._hosts: dict[Path, ProviderHost | None] = {}
+        self._closed = False
         self.warm: Callable[[ProviderHost, Path], None] | None = None
         """What starts the warm-up of a host made for the project at the path, run on its own thread."""
 
     def __call__(self, root: Path) -> ProviderHost | None:
         """The host of ``root``, made once, and its warm-up started when it is; None, and none kept, while its
         project's settings can't be known: the chain refuses its calls, and the host is made from the fixed file on
-        the next ask."""
+        the next ask. None, and nothing made, for a root other than the session's published binding, and once the
+        close began."""
         with self._lock:
+            if self._closed:
+                return None
             if root in self._hosts:
                 return self._hosts[root]
+            if root != self._bound():
+                return None
             try:
                 host = self._make(root)
             except LimitsRefused:
@@ -193,7 +205,9 @@ class SessionHosts:
         return None
 
     def close(self) -> None:
+        """Close every host made, and make none after: a call or a bind that asks later gets None."""
         with self._lock:
+            self._closed = True
             hosts, self._hosts = list(self._hosts.values()), {}
         for host in hosts:
             if host is not None:
