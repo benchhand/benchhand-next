@@ -321,12 +321,12 @@ def test_a_receipt_part_key_the_version_s_source_doesn_t_recompute_fails_outputs
     assert ("outputs_present", "project") in {(pair.check, pair.subject) for pair in prepared.view.failed}
 
 
-def test_a_version_with_assembly_steps_whose_build_plans_no_build_guide_is_release_unplanned_entry(
-    tmp_path: Path,
-) -> None:
+def test_a_version_with_assembly_steps_carries_its_build_guide_in_the_payload(tmp_path: Path) -> None:
+    """The build plans and publishes report/assembly.html for a project with operations (M4.10), so the payload
+    holds it as assembly.html, by the digest the receipt lists."""
     project, version = _built(tmp_path, source=_STEPS)
 
     found = prepare(project.open(), version)
 
-    assert _code(found) == "release.unplanned_entry"
-    assert isinstance(found, Finding) and found.subject == "assembly.html"
+    assert isinstance(found, Prepared), found
+    assert "assembly.html" in {entry.path for entry in found.view.payload}
