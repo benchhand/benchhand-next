@@ -6,8 +6,10 @@
 
 The cache is one folder per key, ``<C>/part-cache/<key>/``, in the project's local store in git's common dir
 (:func:`~benchhand_core.project.store.project_store_dir`), so every worktree of the repository reads the same
-entries and no ref names them. An entry holds ``entry.json`` (``store/part-cache-entry``), ``measurements.json`` and
-each kernel output under ``outputs/``. It holds kernel results, never check results.
+entries and no ref names them. An entry holds ``entry.json`` (``store/part-cache-entry``), ``measurements.json``,
+each kernel output under ``outputs/`` and, for a part a process plugin served, ``process.json``
+(``store/part-cache-process``), the measurements the kernel gave the plugin, whose sha256 ``entry.json`` records. It
+holds kernel results, never check results.
 
 ``part-cache/`` is opened from the common dir with no link followed below it
 (:func:`~benchhand_core.storage.inside.open_folder_below`), and every lookup, publication and removal goes through
@@ -19,9 +21,11 @@ link, or isn't a folder, gives a lookup a miss with ``cache.entry_damaged`` and 
   ``entry.json`` must be strict JSON that the ``store/part-cache-entry`` schema accepts and strict validation reads
   with no coercion; its ``key_document`` must give the key just computed, ``reusable`` be true, the read-back be
   valid with the declared solids, its outputs be exactly the roles the key document lists, each once, and every
-  output and ``measurements.json`` be a regular file of the entry, checked by type and recorded size before it is
-  opened (with ``O_NONBLOCK``, so a FIFO can't stall it) and read with no link followed, with its recorded size
-  and sha256. A key with no entry is a plain miss. Any other failure is a miss with ``cache.entry_damaged``
+  output, ``measurements.json`` and the ``process.json`` it records be a regular file of the entry, checked by type
+  and recorded size before it is opened (with ``O_NONBLOCK``, so a FIFO can't stall it) and read with no link
+  followed, with its recorded size and sha256; ``process.json`` must also be strict JSON of the
+  ``store/part-cache-process`` schema, of the entry's part and of a plugin its key document names. A key with no
+  entry is a plain miss. Any other failure is a miss with ``cache.entry_damaged``
   (info), never credit and never an exception: an entry removed or rewritten while it is read fails the check. An
   entry that holds a pending conflict record (``.conflict.json``) is a plain miss. Once its files verify, the key
   must still name the folder read, with the same ``entry.json``, then still no pending record, and then still the
@@ -73,6 +77,7 @@ from typing import Final
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.part_cache_entry_schema import PartCacheEntry, PartCacheOutput
+from benchhand_contracts.models.store.part_cache_process_schema import PartCacheProcess
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
@@ -94,6 +99,8 @@ __all__ = [
     "ENTRY_FILE",
     "KEEP",
     "MEASUREMENTS_FILE",
+    "PROCESS_FILE",
+    "PROCESS_FORMAT",
     "CachedOutput",
     "Evicted",
     "Hit",
@@ -109,6 +116,11 @@ __all__ = [
 CACHE_DIR: Final = "part-cache"
 ENTRY_FILE: Final = "entry.json"
 MEASUREMENTS_FILE: Final = "measurements.json"
+PROCESS_FILE: Final = "process.json"
+"""The measurements the build that stored the entry ran for the part's process plugin (``store/part-cache-process``),
+whose sha256 ``entry.json`` records as ``process_sha256``."""
+PROCESS_FORMAT: Final = "benchhand.part-cache-process/1"
+PROCESS_SCHEMA: Final = "https://benchhand.dev/contracts/store/part-cache-process.schema.json"
 OUTPUTS_DIR: Final = "outputs"
 ENTRY_FORMAT: Final = "benchhand.part-cache-entry/1"
 ENTRY_SCHEMA: Final = "https://benchhand.dev/contracts/store/part-cache-entry.schema.json"
@@ -180,15 +192,21 @@ class KernelResult:
     findings: Sequence[Finding] = ()
     analyses: Sequence[AnalysisReport] = ()
     """The solver report of each load case, for a part whose key document holds the solver's key."""
+    process: PartCacheProcess | None = None
+    """The measurements the build ran for the part's process plugin, for a part a plugin served, stored as
+    ``process.json``."""
 
 
 @dataclass(frozen=True)
 class Hit:
-    """A verified entry: the entry and exactly the bytes the lookup hashed, each output with its row."""
+    """A verified entry: the entry and exactly the bytes the lookup hashed, each output with its row, and its
+    process plugin's measurements, read from the ``process.json`` whose sha256 it records, None when it records
+    none."""
 
     entry: PartCacheEntry
     outputs: tuple[tuple[PartCacheOutput, bytes], ...]
     measurements: bytes
+    process: PartCacheProcess | None = None
 
 
 @dataclass(frozen=True)
@@ -320,11 +338,30 @@ def _entry_in(folder: int, key: str, document: PartKeyDocument) -> tuple[bytes, 
 
 
 def _payloads(folder: int, entry: PartCacheEntry) -> Hit:
-    """``entry``'s outputs and ``measurements.json`` in the open ``folder``, each its recorded size and sha256, else
-    ``_Damaged``. Reusable or not: eviction checks an entry's files whatever its ``reusable``."""
+    """``entry``'s outputs, ``measurements.json`` and the ``process.json`` it records in the open ``folder``, each
+    its recorded size and sha256, else ``_Damaged``. Reusable or not: eviction checks an entry's files whatever its
+    ``reusable``."""
     measurements = _read_as(folder, MEASUREMENTS_FILE, entry.measurements_sha256, None)
     outputs = tuple((row, _read_as(folder, row.path, row.sha256, row.size)) for row in entry.outputs)
-    return Hit(entry, outputs, measurements)
+    process = None
+    if entry.process_sha256 is not None:
+        process = _process_of(entry, _read_as(folder, PROCESS_FILE, entry.process_sha256, None))
+    return Hit(entry, outputs, measurements, process)
+
+
+def _process_of(entry: PartCacheEntry, data: bytes) -> PartCacheProcess:
+    """The process measurements ``data`` holds: strict JSON the contract's schema accepts, of the entry's part and
+    of a process plugin its key document names, else ``_Damaged``."""
+    try:
+        value = parse_arguments(data, _ENTRY_BOUNDS)
+    except ArgumentsRefused as refused:
+        raise _Damaged(f"its {PROCESS_FILE} isn't strict JSON") from refused
+    if violations(PROCESS_SCHEMA, value):
+        raise _Damaged(f"its {PROCESS_FILE} isn't a store/part-cache-process record")
+    found = PartCacheProcess.model_validate_json(data, strict=True)
+    if found.pn != entry.pn or found.plugin not in (entry.key_document.processes or {}):
+        raise _Damaged(f"its {PROCESS_FILE} isn't of its part and its part's process plugin")
+    return found
 
 
 def _pending(folder: int) -> bool:
@@ -520,6 +557,8 @@ def _entry(key: str, result: KernelResult) -> PartCacheEntry:
     }
     if result.analyses:
         value["analyses"] = [each.model_dump(mode="json", exclude_none=True) for each in result.analyses]
+    if result.process is not None:
+        value["process_sha256"] = hashlib.sha256(_process_bytes(result.process)).hexdigest()
     try:
         return PartCacheEntry.model_validate(value)
     except ValidationError as failure:
@@ -531,13 +570,17 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _entry_bytes(entry: PartCacheEntry) -> bytes:
-    """``entry.json``'s bytes: JSON that keeps each number's type and sign, ``3.0`` and ``-0.0`` as written, so
-    the key document it holds reads back with the key it was stored under. RFC 8785 would write them ``3`` and
-    ``0``."""
+def _entry_bytes(entry: PartCacheEntry | PartCacheProcess) -> bytes:
+    """``entry.json``'s bytes, or ``process.json``'s: JSON that keeps each number's type and sign, ``3.0`` and
+    ``-0.0`` as written, so the key document it holds reads back with the key it was stored under. RFC 8785 would
+    write them ``3`` and ``0``."""
     document = entry.model_dump(mode="json", by_alias=True, exclude_none=True)
     text = json.dumps(document, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
     return text.encode()
+
+
+def _process_bytes(process: PartCacheProcess) -> bytes:
+    return _entry_bytes(process)
 
 
 def _write_entry(folder: int, temporary: Path, entry: PartCacheEntry, result: KernelResult) -> None:
@@ -551,6 +594,8 @@ def _write_entry(folder: int, temporary: Path, entry: PartCacheEntry, result: Ke
     finally:
         os.close(outputs)
     write_new_at(folder, temporary / MEASUREMENTS_FILE, result.measurements)
+    if result.process is not None:
+        write_new_at(folder, temporary / PROCESS_FILE, _process_bytes(result.process))
     write_new_at(folder, temporary / ENTRY_FILE, _entry_bytes(entry))
 
 
