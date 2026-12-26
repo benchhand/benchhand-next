@@ -1195,19 +1195,53 @@ def _reused(
             built.fail(request.pn, changed.code, changed.message, changed.action)
         return documents
     for request in stage.parts:
-        found = _staged_document(request, built)
-        if found is not None and found[1]:
-            _cross(f"staged({request.pn})")
-        refused = header_refusal(request, built.reuse.environments.get(name))
-        if refused is not None:
-            built.fail(request.pn, refused.code, refused.message)
-            continue
-        if found is None:
-            continue
-        document, keyed = found
-        if not keyed or not _reuse_one((name, out_dir), request, document, built):
-            documents[request.pn] = _Staged(request, document, keyed=keyed)
+        staged = _staged_part((name, out_dir), request, built)
+        if staged is not None:
+            documents[request.pn] = staged
     return documents
+
+
+def _staged_part(stage: tuple[KernelName, Path], request: KernelPartRequest, built: _Rows) -> _Staged | None:
+    """One part of ``_reused``: None once it is reused or failed, or when it has no key document; else its request
+    and key document, keyed unless its key doesn't hold the pinned inputs or names a stale lock
+    (:func:`_stale_lock`)."""
+    assert built.reuse is not None  # the caller stages parts only with a reuse
+    name = stage[0]
+    found = _staged_document(request, built)
+    if found is not None and found[1]:
+        _cross(f"staged({request.pn})")
+    refused = header_refusal(request, built.reuse.environments.get(name))
+    if refused is not None:
+        built.fail(request.pn, refused.code, refused.message)
+        return None
+    if found is None:
+        return None
+    document, keyed = found
+    keyed = keyed and not _stale_lock(name, document, built)
+    if keyed and _reuse_one(stage, request, document, built):
+        return None
+    return _Staged(request, document, keyed=keyed)
+
+
+def _stale_lock(name: KernelName, document: PartKeyDocument, built: _Rows) -> bool:
+    """True when the lock of a provider ``document``'s key names, the kernel's, the print exporter's or the solver's,
+    no longer holds the bytes that key was resolved from, read now, before the part is looked up: the part is then
+    built with no key, neither reused nor stored under it, and the build reports that provider's
+    ``kernel.reuse_unkeyed`` once (bead bhn-qmn20)."""
+    assert built.reuse is not None  # the caller checks locks only with a reuse
+    providers = {provider_of(name)}
+    if document.exporter is not None:
+        providers.add(document.exporter.provider)
+    if document.solver is not None:
+        providers.add(SOLVER)
+    stale = False
+    for provider in sorted(providers):
+        finding = built.reuse.stale_lock(provider)
+        if finding is not None:
+            stale = True
+            if finding not in built.findings:
+                built.findings.append(finding)
+    return stale
 
 
 def _staged_document(request: KernelPartRequest, built: _Rows) -> tuple[PartKeyDocument, bool] | None:
