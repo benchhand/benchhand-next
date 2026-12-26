@@ -1,6 +1,6 @@
 # Phase 3: build a saved version, release candidate 9
 
-Status: awaiting the owner's sign-off of rc.9. The M3 gate on `gate-test` doesn't pass yet: `model.build` can't build a project whose parts are all STEP imports (`bhn-jathi`, see [The M3 gate](#the-m3-gate)). The macOS run is pending: this host is Linux, and the lead dispatches `macos.yml`.
+Status: awaiting the owner's sign-off of rc.9. The lead's M3 gate run on `gate-test`, from installed wheels, passes (see [The M3 gate](#the-m3-gate)). The macOS run is pending: this host is Linux, and the lead dispatches `macos.yml`.
 
 Written 2026-12-26 against `main` at `b79d29cfc` (#1403) plus the branch of bead `bhn-ni4ib.27` (M3.R).
 
@@ -124,7 +124,7 @@ env BENCHHAND_GATE_TEST=<gate-test folder> BENCHHAND_RC_DIST=<rc.9 dist> uv run 
 
 or, with every other item of the gate, `env BENCHHAND_GATE_TEST=<gate-test folder> task release-gate -- rc/v0.3.0-rc.9`. `tests/test_gate_m3.py` takes the folder through the M1 gate's checks, and runs `rc9`'s flow on a copy of it. The record itself is never written: the test compares every file's digest after. The input it changes for the cache miss is the first number in the first made FDM part's `[parameters]`, else a `note` in that part's `[hints.fdm]`, which the part key reads. Without `BENCHHAND_GATE_TEST` the test fails as "not run", so only a run on the real record gives the gate credit.
 
-**It fails today.** `gate-test`'s four parts are STEP imports with no `model`, and `model.build` gives a part with no model no kernel request (`kernel/part_plan.py`). The first build fails with `build.request_invalid`, "the version 0.1.0 holds no part with a model to build". That is `bhn-jathi` (P1): an imported part must be staged, read back, exported to print files and placed in the trees like a modelled one. Until it lands, the M3 gate can't pass on the owner's record. The rest of the flow ran only on `lamp-fdm-fea`.
+**It passes.** `gate-test`'s four parts are STEP imports with no `model`. `model.build` builds them since `bhn-jathi` (#1421): each STEP is checked against its saved digest, written back and measured by the kernel, and placed in the trees. The record declares no `[[load_case]]`, so each `fea.*` in the flow list is `not_applicable` on `project` with `fea.no_load_case`, as design-v8.7 §2 expands `fea.*` once per load case. The lead ran it on 2026-12-26 from the release tooling's wheels, and it exited 0.
 
 ### Owner scenario in Claude Code
 
